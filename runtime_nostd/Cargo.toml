@@ -1,0 +1,31 @@
+[package]
+name = "hr_runtime_nostd"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Bare-metal #![no_std] hardware, paging, and kernel runtime for HR-OS"
+repository = "https://github.com/domenukk/hr-os"
+readme = "README.md"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+libhr_common = { path = "../../hr-lang/crates/libhr_common", default-features = false }
+# Cranelift-based compiler for in-OS code compilation
+hr-codegen-cl = { path = "../../hr-lang/hr-codegen-cl" }
+# WebAssembly JIT compiler and WASI runtime — runs .wasm inside the OS
+hr_wasm = { path = "../../hr-lang/hr_wasm" }
+log = { version = "0.4", default-features = false }
+
+[features]
+default = []
+
+[workspace]
+
+[profile.release]
+panic = "abort"
+opt-level = 3
+lto = true
+codegen-units = 1

@@ -1,0 +1,119 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  ast.hr — AST Node Structs and Constants
+~//~  Uses Arena Allocation (indices in global pools) to represent trees.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ --- Expression Kinds ---
+fr d-_-b AST_EXPR_INT ~> 1 >_<
+fr d-_-b AST_EXPR_STR ~> 2 >_<
+fr d-_-b AST_EXPR_BOOL ~> 3 >_<
+fr d-_-b AST_EXPR_VAR ~> 4 >_<
+fr d-_-b AST_EXPR_BINOP ~> 5 >_<
+fr d-_-b AST_EXPR_CALL ~> 6 >_<
+fr d-_-b AST_EXPR_MEMBER ~> 7 >_<
+fr d-_-b AST_EXPR_WITHDRAW ~> 8 >_<
+
+
+~//~ --- Statement Kinds ---
+fr d-_-b AST_STMT_VAR_DECL ~> 1 >_<
+fr d-_-b AST_STMT_ASSIGN ~> 2 >_<
+fr d-_-b AST_STMT_VIBE ~> 3 >_<
+fr d-_-b AST_STMT_BRAINROT ~> 4 >_<
+fr d-_-b AST_STMT_PERFORM ~> 5 >_<
+fr d-_-b AST_STMT_RETURN ~> 6 >_<
+fr d-_-b AST_STMT_EXPR ~> 7 >_<
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Struct: AstExpr
+~//~ ═══════════════════════════════════════════════════════════════
+drip AstExpr {uwu}
+    d-_-b kind      >_<  ~//~ AST_EXPR_*
+    d-_-b int_val   >_<  ~//~ Integer literals or boolean (1/0)
+    $_$ str_val     >_<  ~//~ String literals, variable/function names
+    d-_-b op        >_<  ~//~ Operator kind (BINOP_ADD, etc.)
+    d-_-b left      >_<  ~//~ Index in expr_pool (-1 if none)
+    d-_-b right     >_<  ~//~ Index in expr_pool (-1 if none)
+    d-_-b args_start >_<  ~//~ start index in global ast_args
+    d-_-b args_count >_<  ~//~ number of arguments
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Struct: AstParam
+~//~ ═══════════════════════════════════════════════════════════════
+drip AstParam {uwu}
+    $_$ name        >_<
+    $_$ type_name   >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Struct: AstStmt
+~//~ ═══════════════════════════════════════════════════════════════
+drip AstStmt {uwu}
+    d-_-b kind      >_<  ~//~ AST_STMT_*
+    $_$ name        >_<  ~//~ Variable or function name
+    $_$ type_name   >_<  ~//~ Type annotation (if any)
+    d-_-b expr_id   >_<  ~//~ Index in expr_pool
+    d-_-b cond_id   >_<  ~//~ Index in expr_pool
+    [d-_-b] body    >_<  ~//~ Indices in stmt_pool
+    [d-_-b] else_body >_< ~//~ Indices in stmt_pool
+    [d-_-b] params  >_<  ~//~ Indices in param_pool
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Global Arena Pools
+~//~ ═══════════════════════════════════════════════════════════════
+jk [AstExpr] expr_pool ~> [AstExpr {| kind: 0, int_val: 0, str_val: {{{}}}, op: 0, left: 0, right: 0, args_start: 0, args_count: 0 |}] >_<
+withdraw expr_pool // >_<
+
+jk [d-_-b] ast_args ~> [0] >_<
+withdraw ast_args // >_<
+
+
+jk [AstStmt] stmt_pool ~> [AstStmt {| kind: 0, name: {{{}}}, type_name: {{{}}}, expr_id: 0, cond_id: 0, body: [0], else_body: [0], params: [0] |}] >_<
+withdraw stmt_pool // >_<
+
+jk [AstParam] param_pool ~> [AstParam {| name: {{{}}}, type_name: {{{}}} |}] >_<
+withdraw param_pool // >_<
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Allocators
+~//~ ═══════════════════════════════════════════════════════════════
+cook expr_new |d-_-b kind, d-_-b int_val, $_$ str_val, d-_-b op, d-_-b left, d-_-b right, d-_-b args_start, d-_-b args_count| ~> d-_-b {uwu}
+    jk d-_-b id ~> #expr_pool >_<
+    yeet expr_pool / AstExpr {|
+        kind: kind,
+        int_val: int_val,
+        str_val: str_val,
+        op: op,
+        left: left,
+        right: right,
+        args_start: args_start,
+        args_count: args_count
+    |} // >_<
+    cooked id >_<
+{owo}
+
+cook stmt_new |d-_-b kind, $_$ name, $_$ type_name, d-_-b expr_id, d-_-b cond_id, [d-_-b] body, [d-_-b] else_body, [d-_-b] params| ~> d-_-b {uwu}
+    jk d-_-b id ~> #stmt_pool >_<
+    yeet stmt_pool / AstStmt {|
+        kind: kind,
+        name: name,
+        type_name: type_name,
+        expr_id: expr_id,
+        cond_id: cond_id,
+        body: body,
+        else_body: else_body,
+        params: params
+    |} // >_<
+    cooked id >_<
+{owo}
+
+cook param_new |$_$ name, $_$ type_name| ~> d-_-b {uwu}
+    jk d-_-b id ~> #param_pool >_<
+    yeet param_pool / AstParam {|
+        name: name,
+        type_name: type_name
+    |} // >_<
+    cooked id >_<
+{owo}
+

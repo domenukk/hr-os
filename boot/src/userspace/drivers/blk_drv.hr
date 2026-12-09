@@ -1,0 +1,450 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  userspace/drivers/blk_drv.hr — Userspace Block Device Driver Daemon
+~//~  Runs outside ring 0 as an isolated user-space process daemon.
+~//~  Operates in an event-driven interrupt loop (SYS_IRQ_ATTACH, SYS_IRQ_WAIT,
+~//~  SYS_IRQ_ACK) and IPC message loop (SYS_PORT_RECV, SYS_PORT_SEND)
+~//~  with zero busy-polling.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Syscall Numbers ─────────────────────────────────────────────
+og d-_-b SYS_PORT_SEND    ~> 52 >_<
+og d-_-b SYS_PORT_RECV    ~> 53 >_<
+og d-_-b SYS_PORT_CREATE  ~> 57 >_<
+og d-_-b SYS_PORT_GET_CAP ~> 58 >_<
+og d-_-b SYS_IRQ_ATTACH   ~> 75 >_<
+og d-_-b SYS_IRQ_WAIT     ~> 76 >_<
+og d-_-b SYS_IRQ_ACK      ~> 77 >_<
+
+~//~ ── IPC Message Types ───────────────────────────────────────────
+og d-_-b MSG_TYPE_IRQ            ~> 65 >_<
+og d-_-b BLK_MSG_READ_SECTOR     ~> 1 >_<
+og d-_-b BLK_MSG_WRITE_SECTOR    ~> 2 >_<
+og d-_-b BLK_MSG_READ_SECTORS    ~> 3 >_<
+og d-_-b BLK_MSG_WRITE_SECTORS   ~> 4 >_<
+og d-_-b BLK_MSG_STATUS          ~> 5 >_<
+og d-_-b BLK_RESP_OK             ~> 100 >_<
+og d-_-b BLK_RESP_ERR            ~> 101 >_<
+
+~//~ ── IDE I/O Port Addresses (Primary Controller) ─────────────────
+og d-_-b IDE_DATA        ~> 496 >_<  ~//~ 0x1F0
+og d-_-b IDE_ERROR       ~> 497 >_<  ~//~ 0x1F1
+og d-_-b IDE_SECT_COUNT  ~> 498 >_<  ~//~ 0x1F2
+og d-_-b IDE_LBA_LO      ~> 499 >_<  ~//~ 0x1F3
+og d-_-b IDE_LBA_MID     ~> 500 >_<  ~//~ 0x1F4
+og d-_-b IDE_LBA_HI      ~> 501 >_<  ~//~ 0x1F5
+og d-_-b IDE_DRIVE_HEAD  ~> 502 >_<  ~//~ 0x1F6
+og d-_-b IDE_STATUS      ~> 503 >_<  ~//~ 0x1F7
+og d-_-b IDE_COMMAND     ~> 503 >_<  ~//~ 0x1F7
+og d-_-b IDE_CONTROL     ~> 1014 >_< ~//~ 0x3F6
+
+~//~ ── IDE Hardware Constants & Status Bits ───────────────────────
+og d-_-b IDE_IRQ              ~> 14 >_<
+og d-_-b IDE_STATUS_BSY       ~> 128 >_< ~//~ 0x80
+og d-_-b IDE_STATUS_DRDY      ~> 64 >_<  ~//~ 0x40
+og d-_-b IDE_STATUS_DRQ       ~> 8 >_<   ~//~ 0x08
+og d-_-b IDE_STATUS_ERR       ~> 1 >_<   ~//~ 0x01
+
+og d-_-b IDE_CMD_READ         ~> 32 >_<  ~//~ 0x20
+og d-_-b IDE_CMD_WRITE        ~> 48 >_<  ~//~ 0x30
+og d-_-b SECTOR_SIZE          ~> 512 >_<
+og d-_-b BLK_MAX_LBA28        ~> 268435456 >_<
+og d-_-b BLK_MAX_MMIO_SECTORS ~> 131072 >_<
+og d-_-b BLK_MAX_MULTI_COUNT  ~> 256 >_<
+
+og d-_-b ARCH_X86_64     ~> 1 >_<
+og d-_-b ARCH_AARCH64    ~> 2 >_<
+og d-_-b MMIO_DISK_BASE  ~> 1207959552 >_< ~//~ 0x48000000
+
+~//~ ── Driver State Layout (64 bytes at MEM_BLK_DRV_STATE) ────────
+~//~   offset  0: port_id         (4 bytes) — IPC port
+~//~   offset  4: pid             (4 bytes) — daemon process ID
+~//~   offset  8: initialized     (4 bytes) — ready flag
+~//~   offset 12: sectors_read    (4 bytes) — total read sectors
+~//~   offset 16: sectors_written (4 bytes) — total written sectors
+~//~   offset 20: running         (4 bytes) — daemon active flag
+og d-_-b MEM_BLK_DRV_STATE ~> 8486700 >_<
+og d-_-b MEM_BLK_IPC_BUF   ~> 8486764 >_<
+
+~//~ ── FFI declarations for User-Space Runtime & Syscalls ──────────
+jailbreak {{rust}} {uwu}
+    cook hr_io_write_u8 |d-_-b port, d-_-b val| >_<
+    cook hr_io_read_u8 |d-_-b port| ~> d-_-b >_<
+    cook hr_io_write_u16 |d-_-b port, d-_-b val| >_<
+    cook hr_io_read_u16 |d-_-b port| ~> d-_-b >_<
+    cook hr_memory_write_u8 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u8 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u16 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u16 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u32 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u32 |d-_-b addr| ~> d-_-b >_<
+    cook hr_arch_id || ~> d-_-b >_<
+    cook port_create |d-_-b owner_pid| ~> d-_-b >_<
+    cook port_get_cap |d-_-b port_id| ~> d-_-b >_<
+    cook port_lookup_cap_for_pid |d-_-b port_id, d-_-b holder_pid, d-_-b req_rights| ~> d-_-b >_<
+    cook port_recv |d-_-b port_id, d-_-b caller_pid, d-_-b cap, d-_-b out0, d-_-b out1, d-_-b out2, d-_-b out3, d-_-b out4| ~> d-_-b >_<
+    cook port_send |d-_-b port_id, d-_-b sender_pid, d-_-b cap, d-_-b msg_type, d-_-b p0, d-_-b p1, d-_-b p2, d-_-b p3| ~> d-_-b >_<
+    cook irq_attach |d-_-b irq_num, d-_-b port_id| ~> d-_-b >_<
+    cook irq_wait |d-_-b irq_num, d-_-b caller_pid| ~> d-_-b >_<
+    cook irq_ack |d-_-b irq_num| ~> d-_-b >_<
+    cook proc_add_port |d-_-b pid, d-_-b port_id| >_<
+    cook proc_get_port |d-_-b pid| ~> d-_-b >_<
+    cook userslice_check_read |d-_-b pid, d-_-b ptr, d-_-b len| ~> d-_-b >_<
+    cook userslice_check_write |d-_-b pid, d-_-b ptr, d-_-b len| ~> d-_-b >_<
+    cook hr_pci_blk_is_active || ~> d-_-b >_<
+    cook hr_pci_blk_read_sectors |d-_-b lba, d-_-b count, d-_-b dst_addr| ~> d-_-b >_<
+    cook hr_pci_blk_write_sectors |d-_-b lba, d-_-b count, d-_-b src_addr| ~> d-_-b >_<
+    cook hr_cpu_pause || >_<
+{owo}
+
+cook blk_drv_reply |d-_-b sender_pid, d-_-b driver_pid, d-_-b fallback_cap, d-_-b resp_type, d-_-b r0, d-_-b r1| {uwu}
+    vibe sender_pid <=3 0 {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b target_port ~> proc_get_port sender_pid // >_<
+    vibe target_port </3 0 {uwu}
+        fr d-_-b reply_cap ~> port_lookup_cap_for_pid target_port / driver_pid / 2 // >_<
+        vibe reply_cap !_= 0 {uwu}
+            port_send target_port / driver_pid / reply_cap / resp_type / r0 / r1 / 0 / 0 // >_<
+            cooked >_<
+        {owo}
+    {owo}
+    port_send sender_pid / driver_pid / fallback_cap / resp_type / r0 / r1 / 0 / 0 // >_<
+{owo}
+
+~//~ ── Poll IDE status register until BSY clears (and DRQ sets if required) ──
+cook ide_wait_ready_drq |d-_-b require_drq| ~> d-_-b {uwu}
+    jk d-_-b spins ~> 0 >_<
+    doomscroll spins <3 100000 {uwu}
+        fr d-_-b st ~> hr_io_read_u8 IDE_STATUS // >_<
+        vibe st =_= 255 {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+        vibe (st &> IDE_STATUS_BSY) =_= 0 {uwu}
+            vibe (st &> IDE_STATUS_ERR) !_= 0 {uwu}
+                cooked (0 -_- 5) >_<
+            {owo}
+            vibe (require_drq =_= 0) ||> ((st &> IDE_STATUS_DRQ) !_= 0) {uwu}
+                cooked 0 >_<
+            {owo}
+        {owo}
+        hr_cpu_pause // >_<
+        spins ~> spins +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 5) >_<
+{owo}
+
+~//~ ── Select drive and set LBA ───────────────────────────────────
+cook ide_select_lba |d-_-b lba, d-_-b sector_count| {uwu}
+    fr d-_-b lba_lo  ~> lba &> 255 >_<
+    fr d-_-b lba_mid ~> (lba <>> 8) &> 255 >_<
+    fr d-_-b lba_hi  ~> (lba <>> 16) &> 255 >_<
+    fr d-_-b head    ~> (lba <>> 24) &> 15 >_<
+    fr d-_-b dh      ~> 224 |> head >_<
+    hr_io_write_u8 IDE_DRIVE_HEAD / dh // >_<
+    hr_io_write_u8 IDE_SECT_COUNT / sector_count // >_<
+    hr_io_write_u8 IDE_LBA_LO / lba_lo // >_<
+    hr_io_write_u8 IDE_LBA_MID / lba_mid // >_<
+    hr_io_write_u8 IDE_LBA_HI / lba_hi // >_<
+{owo}
+
+~//~ ── Initialize the userspace block driver daemon ───────────────
+cook blk_drv_init |d-_-b driver_pid| ~> d-_-b {uwu}
+    fr d-_-b port_id ~> port_create driver_pid // >_<
+    vibe port_id <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    irq_attach IDE_IRQ / port_id // >_<
+
+    hr_memory_write_u32 MEM_BLK_DRV_STATE / port_id // >_<
+    hr_memory_write_u32 (MEM_BLK_DRV_STATE +_+ 4) / driver_pid // >_<
+    hr_memory_write_u32 (MEM_BLK_DRV_STATE +_+ 8) / 1 // >_<
+    hr_memory_write_u32 (MEM_BLK_DRV_STATE +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (MEM_BLK_DRV_STATE +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (MEM_BLK_DRV_STATE +_+ 20) / 1 // >_<
+
+    proc_add_port driver_pid / port_id // >_<
+    cooked port_id >_<
+{owo}
+
+~//~ ── Event-Driven Sector Read (Zero Busy-Polling) ────────────────
+cook blk_read_sector |d-_-b lba, d-_-b buf_addr| ~> d-_-b {uwu}
+    vibe (lba <3 0) ||> (lba <=/3 BLK_MAX_LBA28) ||> (buf_addr <=3 0) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+
+    vibe (hr_pci_blk_is_active //) =_= 1 {uwu}
+        cooked (hr_pci_blk_read_sectors lba / 1 / buf_addr //) >_<
+    {owo}
+
+    fr d-_-b vblk_st ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_STATE +_+ 4) // >_<
+    vibe vblk_st =_= 1 {uwu}
+        fr d-_-b v_res ~> virtio_blk_read_sector MEM_VIRTIO_BLK_REQUESTQ / lba / 1 / buf_addr // >_<
+        vibe v_res </3 0 {uwu}
+            cooked 0 >_<
+        {owo}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    vibe hr_arch_id // =_= ARCH_AARCH64 {uwu}
+        vibe lba <=/3 BLK_MAX_MMIO_SECTORS {uwu}
+            cooked (0 -_- 22) >_<
+        {owo}
+        fr d-_-b disk_offset ~> MMIO_DISK_BASE +_+ lba *_* SECTOR_SIZE >_<
+        jk d-_-b mi ~> 0 >_<
+        doomscroll mi <3 SECTOR_SIZE {uwu}
+            fr d-_-b b ~> hr_memory_read_u8 disk_offset +_+ mi // >_<
+            hr_memory_write_u8 buf_addr +_+ mi / b // >_<
+            mi ~> mi +_+ 1 >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b driver_pid ~> hr_memory_read_u32 (MEM_BLK_DRV_STATE +_+ 4) // >_<
+    vibe driver_pid =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    vibe (ide_wait_ready_drq 0 //) <3 0 {uwu}
+        cooked (0 -_- 5) >_<
+    {owo}
+
+    ide_select_lba lba / 1 // >_<
+    hr_io_write_u8 IDE_COMMAND / IDE_CMD_READ // >_<
+
+    irq_wait IDE_IRQ / driver_pid // >_<
+
+    vibe (ide_wait_ready_drq 1 //) <3 0 {uwu}
+        irq_ack IDE_IRQ // >_<
+        cooked (0 -_- 5) >_<
+    {owo}
+
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 256 {uwu}
+        fr d-_-b word ~> hr_io_read_u16 IDE_DATA // >_<
+        fr d-_-b offset ~> i *_* 2 >_<
+        hr_memory_write_u8 buf_addr +_+ offset / (word &> 255) // >_<
+        hr_memory_write_u8 buf_addr +_+ offset +_+ 1 / ((word <>> 8) &> 255) // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    irq_ack IDE_IRQ // >_<
+
+    fr d-_-b rd_cnt ~> hr_memory_read_u32 (MEM_BLK_DRV_STATE +_+ 12) // >_<
+    hr_memory_write_u32 (MEM_BLK_DRV_STATE +_+ 12) / rd_cnt +_+ 1 // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Event-Driven Sector Write (Zero Busy-Polling) ───────────────
+cook blk_write_sector |d-_-b lba, d-_-b buf_addr| ~> d-_-b {uwu}
+    vibe (lba <3 0) ||> (lba <=/3 BLK_MAX_LBA28) ||> (buf_addr <=3 0) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+
+    vibe (hr_pci_blk_is_active //) =_= 1 {uwu}
+        cooked (hr_pci_blk_write_sectors lba / 1 / buf_addr //) >_<
+    {owo}
+
+    fr d-_-b vblk_st_w ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_STATE +_+ 4) // >_<
+    vibe vblk_st_w =_= 1 {uwu}
+        fr d-_-b vw_res ~> virtio_blk_write_sector MEM_VIRTIO_BLK_REQUESTQ / lba / 1 / buf_addr // >_<
+        vibe vw_res </3 0 {uwu}
+            cooked 0 >_<
+        {owo}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    vibe hr_arch_id // =_= ARCH_AARCH64 {uwu}
+        vibe lba <=/3 BLK_MAX_MMIO_SECTORS {uwu}
+            cooked (0 -_- 22) >_<
+        {owo}
+        fr d-_-b disk_offset ~> MMIO_DISK_BASE +_+ lba *_* SECTOR_SIZE >_<
+        jk d-_-b mi ~> 0 >_<
+        doomscroll mi <3 SECTOR_SIZE {uwu}
+            fr d-_-b b ~> hr_memory_read_u8 buf_addr +_+ mi // >_<
+            hr_memory_write_u8 disk_offset +_+ mi / b // >_<
+            mi ~> mi +_+ 1 >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b driver_pid ~> hr_memory_read_u32 (MEM_BLK_DRV_STATE +_+ 4) // >_<
+    vibe driver_pid =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    vibe (ide_wait_ready_drq 0 //) <3 0 {uwu}
+        cooked (0 -_- 5) >_<
+    {owo}
+
+    ide_select_lba lba / 1 // >_<
+    hr_io_write_u8 IDE_COMMAND / IDE_CMD_WRITE // >_<
+
+    vibe (ide_wait_ready_drq 1 //) <3 0 {uwu}
+        cooked (0 -_- 5) >_<
+    {owo}
+
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 256 {uwu}
+        fr d-_-b offset ~> i *_* 2 >_<
+        fr d-_-b lo ~> hr_memory_read_u8 buf_addr +_+ offset // >_<
+        fr d-_-b hi ~> hr_memory_read_u8 buf_addr +_+ offset +_+ 1 // >_<
+        fr d-_-b word ~> lo +_+ (hi <<> 8) >_<
+        hr_io_write_u16 IDE_DATA / word // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    irq_wait IDE_IRQ / driver_pid // >_<
+
+    fr d-_-b wr_ready ~> ide_wait_ready_drq 0 // >_<
+    irq_ack IDE_IRQ // >_<
+
+    vibe wr_ready <3 0 {uwu}
+        cooked (0 -_- 5) >_<
+    {owo}
+
+    fr d-_-b wr_cnt ~> hr_memory_read_u32 (MEM_BLK_DRV_STATE +_+ 16) // >_<
+    hr_memory_write_u32 (MEM_BLK_DRV_STATE +_+ 16) / wr_cnt +_+ 1 // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Read multiple sectors ──────────────────────────────────────
+cook blk_read_sectors |d-_-b lba, d-_-b buf_addr, d-_-b count| ~> d-_-b {uwu}
+    vibe (count <=3 0) ||> (count </3 BLK_MAX_MULTI_COUNT) ||> (lba <3 0) ||> (lba </3 (BLK_MAX_LBA28 -_- count)) ||> (buf_addr <=3 0) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe (hr_pci_blk_is_active //) =_= 1 {uwu}
+        cooked (hr_pci_blk_read_sectors lba / count / buf_addr //) >_<
+    {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 count {uwu}
+        fr d-_-b cur_lba ~> lba +_+ i >_<
+        fr d-_-b cur_buf ~> buf_addr +_+ i *_* SECTOR_SIZE >_<
+        fr d-_-b result ~> blk_read_sector cur_lba / cur_buf // >_<
+        vibe result !_= 0 {uwu}
+            cooked result >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Write multiple sectors ─────────────────────────────────────
+cook blk_write_sectors |d-_-b lba, d-_-b buf_addr, d-_-b count| ~> d-_-b {uwu}
+    vibe (count <=3 0) ||> (count </3 BLK_MAX_MULTI_COUNT) ||> (lba <3 0) ||> (lba </3 (BLK_MAX_LBA28 -_- count)) ||> (buf_addr <=3 0) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe (hr_pci_blk_is_active //) =_= 1 {uwu}
+        cooked (hr_pci_blk_write_sectors lba / count / buf_addr //) >_<
+    {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 count {uwu}
+        fr d-_-b cur_lba ~> lba +_+ i >_<
+        fr d-_-b cur_buf ~> buf_addr +_+ i *_* SECTOR_SIZE >_<
+        fr d-_-b result ~> blk_write_sector cur_lba / cur_buf // >_<
+        vibe result !_= 0 {uwu}
+            cooked result >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Daemon Step (Zero Polling) ──────────────────────────────────
+cook blk_drv_daemon_step |d-_-b port_id, d-_-b driver_pid| ~> d-_-b {uwu}
+    fr d-_-b cap ~> port_get_cap port_id // >_<
+    fr d-_-b sender ~> port_recv port_id / driver_pid / cap / MEM_BLK_IPC_BUF / (MEM_BLK_IPC_BUF +_+ 4) / (MEM_BLK_IPC_BUF +_+ 8) / (MEM_BLK_IPC_BUF +_+ 12) / (MEM_BLK_IPC_BUF +_+ 16) // >_<
+
+    vibe sender <3 0 {uwu}
+        irq_wait IDE_IRQ / driver_pid // >_<
+        irq_ack IDE_IRQ // >_<
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b msg_type ~> hr_memory_read_u32 MEM_BLK_IPC_BUF // >_<
+    fr d-_-b p0 ~> hr_memory_read_u32 (MEM_BLK_IPC_BUF +_+ 4) // >_<
+    fr d-_-b p1 ~> hr_memory_read_u32 (MEM_BLK_IPC_BUF +_+ 8) // >_<
+    fr d-_-b p2 ~> hr_memory_read_u32 (MEM_BLK_IPC_BUF +_+ 12) // >_<
+
+    vibe msg_type =_= MSG_TYPE_IRQ {uwu}
+        vibe sender =_= 0 {uwu}
+            irq_ack IDE_IRQ // >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    vibe sender =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    jk d-_-b check_user ~> 0 >_<
+    vibe (sender </3 1) &&> (sender !_= driver_pid) {uwu}
+        check_user ~> 1 >_<
+    {owo}
+
+    vibe msg_type =_= BLK_MSG_READ_SECTOR {uwu}
+        vibe (check_user =_= 1) &&> ((userslice_check_write sender / p1 / SECTOR_SIZE //) =_= 0) {uwu}
+            blk_drv_reply sender / driver_pid / cap / BLK_RESP_ERR / (0 -_- 14) / 0 // >_<
+            cooked (0 -_- 14) >_<
+        {owo}
+        fr d-_-b res ~> blk_read_sector p0 / p1 // >_<
+        blk_drv_reply sender / driver_pid / cap / BLK_RESP_OK / res / 0 // >_<
+    {owo}
+
+    vibe msg_type =_= BLK_MSG_WRITE_SECTOR {uwu}
+        vibe (check_user =_= 1) &&> ((userslice_check_read sender / p1 / SECTOR_SIZE //) =_= 0) {uwu}
+            blk_drv_reply sender / driver_pid / cap / BLK_RESP_ERR / (0 -_- 14) / 0 // >_<
+            cooked (0 -_- 14) >_<
+        {owo}
+        fr d-_-b res ~> blk_write_sector p0 / p1 // >_<
+        blk_drv_reply sender / driver_pid / cap / BLK_RESP_OK / res / 0 // >_<
+    {owo}
+
+    vibe msg_type =_= BLK_MSG_READ_SECTORS {uwu}
+        vibe (p2 <=3 0) ||> (p2 </3 BLK_MAX_MULTI_COUNT) {uwu}
+            blk_drv_reply sender / driver_pid / cap / BLK_RESP_ERR / (0 -_- 22) / 0 // >_<
+            cooked (0 -_- 22) >_<
+        {owo}
+        vibe (check_user =_= 1) &&> ((userslice_check_write sender / p1 / (p2 *_* SECTOR_SIZE) //) =_= 0) {uwu}
+            blk_drv_reply sender / driver_pid / cap / BLK_RESP_ERR / (0 -_- 14) / 0 // >_<
+            cooked (0 -_- 14) >_<
+        {owo}
+        fr d-_-b res ~> blk_read_sectors p0 / p1 / p2 // >_<
+        blk_drv_reply sender / driver_pid / cap / BLK_RESP_OK / res / 0 // >_<
+    {owo}
+
+    vibe msg_type =_= BLK_MSG_WRITE_SECTORS {uwu}
+        vibe (p2 <=3 0) ||> (p2 </3 BLK_MAX_MULTI_COUNT) {uwu}
+            blk_drv_reply sender / driver_pid / cap / BLK_RESP_ERR / (0 -_- 22) / 0 // >_<
+            cooked (0 -_- 22) >_<
+        {owo}
+        vibe (check_user =_= 1) &&> ((userslice_check_read sender / p1 / (p2 *_* SECTOR_SIZE) //) =_= 0) {uwu}
+            blk_drv_reply sender / driver_pid / cap / BLK_RESP_ERR / (0 -_- 14) / 0 // >_<
+            cooked (0 -_- 14) >_<
+        {owo}
+        fr d-_-b res ~> blk_write_sectors p0 / p1 / p2 // >_<
+        blk_drv_reply sender / driver_pid / cap / BLK_RESP_OK / res / 0 // >_<
+    {owo}
+
+    vibe msg_type =_= BLK_MSG_STATUS {uwu}
+        fr d-_-b rcnt ~> hr_memory_read_u32 (MEM_BLK_DRV_STATE +_+ 12) // >_<
+        fr d-_-b wcnt ~> hr_memory_read_u32 (MEM_BLK_DRV_STATE +_+ 16) // >_<
+        blk_drv_reply sender / driver_pid / cap / BLK_RESP_OK / rcnt / wcnt // >_<
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+~//~ ── Daemon Main Loop ────────────────────────────────────────────
+cook blk_drv_main |d-_-b driver_pid| {uwu}
+    fr d-_-b port_id ~> blk_drv_init driver_pid // >_<
+    vibe port_id <3 0 {uwu}
+        cooked >_<
+    {owo}
+
+    jk d-_-b running ~> hr_memory_read_u32 (MEM_BLK_DRV_STATE +_+ 20) // >_<
+    doomscroll running =_= 1 {uwu}
+        blk_drv_daemon_step port_id / driver_pid // >_<
+        running ~> hr_memory_read_u32 (MEM_BLK_DRV_STATE +_+ 20) // >_<
+    {owo}
+{owo}

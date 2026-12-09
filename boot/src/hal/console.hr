@@ -1,0 +1,129 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  hal/console.hr — Console I/O abstraction layer
+~//~  Write strings without caring which port screams into the void.
+~//~  Wraps serial and VGA output behind the HalConsole kink.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+
+~//~ ── Console kink — text output abstraction ─────────────────────
+~//~ Any device that can emit text satisfies this kink.
+aura HalConsole {uwu}
+    ~//~ Send a single byte
+    cook write_byte |me, d-_-b byte| {uwu} {owo}
+    ~//~ Write a null-terminated string
+    cook write_str |me, $_$ msg| {uwu} {owo}
+    ~//~ Write a number as decimal
+    cook write_num |me, d-_-b num| {uwu} {owo}
+    ~//~ Write a newline (CR+LF for serial, row advance for VGA)
+    cook write_newline |me| {uwu} {owo}
+{owo}
+
+~//~ ── Serial console implementation ─────────────────────────────
+~//~ Wraps SerialPort to satisfy HalConsole.
+
+cook serial_console_create || ~> SerialConsole {uwu}
+    fr SerialPort sp ~> serial_create // >_<
+    cooked SerialConsole {| port: sp |} >_<
+{owo}
+
+lock_in SerialConsole's HalConsole {uwu}
+    cook write_byte |me, d-_-b byte| {uwu}
+        my port's putchar byte // >_<
+    {owo}
+
+    cook write_str |me, $_$ msg| {uwu}
+        my port's print msg // >_<
+    {owo}
+
+    cook write_num |me, d-_-b num| {uwu}
+        my port's print_num num // >_<
+    {owo}
+
+    cook write_newline |me| {uwu}
+        my port's putchar 13 // >_<
+        my port's putchar 10 // >_<
+    {owo}
+{owo}
+
+~//~ ── VGA console implementation ─────────────────────────────────
+~//~ Wraps VgaConsole for text-mode display output.
+~//~ Maintains a cursor position for sequential text output.
+
+~//~ VGA console state in memory (at MEM_HAL_VGA_STATE, 8 bytes)
+~//~   offset 0: cursor_col (4 bytes)
+~//~   offset 4: cursor_row (4 bytes)
+og d-_-b MEM_HAL_VGA_STATE ~> 8454144 >_<
+og d-_-b HAL_VGA_DEFAULT_ATTR ~> 7 >_<
+
+jailbreak {{rust}} {uwu}
+    cook hr_memory_write_u32 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u32 |d-_-b addr| ~> d-_-b >_<
+{owo}
+
+cook vga_console_create |VgaConsole vga| ~> VgaHalConsole {uwu}
+    hr_memory_write_u32 MEM_HAL_VGA_STATE / 0 // >_<
+    hr_memory_write_u32 MEM_HAL_VGA_STATE +_+ 4 / 0 // >_<
+    cooked VgaHalConsole {| display: vga, attr: HAL_VGA_DEFAULT_ATTR |} >_<
+{owo}
+
+lock_in VgaHalConsole's HalConsole {uwu}
+    cook write_byte |me, d-_-b byte| {uwu}
+        jk d-_-b col ~> hr_memory_read_u32 MEM_HAL_VGA_STATE // >_<
+        jk d-_-b row ~> hr_memory_read_u32 MEM_HAL_VGA_STATE +_+ 4 // >_<
+        my display's putchar col / row / byte / my attr // >_<
+        col ~> col +_+ 1 >_<
+        vibe col <=3 VGA_WIDTH {uwu}
+            col ~> 0 >_<
+            row ~> row +_+ 1 >_<
+        {owo}
+        hr_memory_write_u32 MEM_HAL_VGA_STATE / col // >_<
+        hr_memory_write_u32 MEM_HAL_VGA_STATE +_+ 4 / row // >_<
+    {owo}
+
+    cook write_str |me, $_$ msg| {uwu}
+        jk d-_-b col ~> hr_memory_read_u32 MEM_HAL_VGA_STATE // >_<
+        jk d-_-b row ~> hr_memory_read_u32 MEM_HAL_VGA_STATE +_+ 4 // >_<
+        my display's print col / row / msg / my attr // >_<
+        ~//~ Advance cursor by string length
+        jk d-_-b addr ~> msg ~~~> d-_-b >_<
+        jk d-_-b slen ~> 0 >_<
+        jk d-_-b c ~> 67 addr >_<
+        doomscroll c !_= 0 {uwu}
+            slen ~> slen +_+ 1 >_<
+            c ~> 67 (addr +_+ slen) >_<
+        {owo}
+        col ~> col +_+ slen >_<
+        hr_memory_write_u32 MEM_HAL_VGA_STATE / col // >_<
+    {owo}
+
+    cook write_num |me, d-_-b num| {uwu}
+        ~//~ Delegate to serial-style digit printing through write_byte
+        jk d-_-b n ~> num >_<
+        vibe n <3 0 {uwu}
+            my write_byte 45 // >_<
+            n ~> 0 -_- n >_<
+        {owo}
+        vibe n =_= 0 {uwu}
+            my write_byte 48 // >_<
+            cooked >_<
+        {owo}
+        jk d-_-b divisor ~> 1 >_<
+        doomscroll divisor *_* 10 <=3 n {uwu}
+            divisor ~> divisor *_* 10 >_<
+        {owo}
+        doomscroll divisor </3 0 {uwu}
+            jk d-_-b digit ~> n /_/ divisor >_<
+            my write_byte digit +_+ 48 // >_<
+            n ~> n %_% divisor >_<
+            divisor ~> divisor /_/ 10 >_<
+        {owo}
+    {owo}
+
+    cook write_newline |me| {uwu}
+        hr_memory_write_u32 MEM_HAL_VGA_STATE / 0 // >_<
+        fr d-_-b row ~> hr_memory_read_u32 MEM_HAL_VGA_STATE +_+ 4 // >_<
+        hr_memory_write_u32 MEM_HAL_VGA_STATE +_+ 4 / row +_+ 1 // >_<
+    {owo}
+{owo}

@@ -1,0 +1,476 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  compiler_app.hr — Interactive compiler app for HR-OS
+~//~  Reads code from the editor buffer, compiles and runs it.
+~//~  Type code in the editor first, then launch 'compile' to run.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+tax hal's canvas >_<
+tax kernel's interrupts >_<
+
+~//~ CompilerApp is declared in types/structs.hr
+
+cook compiler_app_create || ~> CompilerApp {uwu}
+    cooked CompilerApp {|
+        output_line: 3,
+        running: 1
+    |} >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Read editor buffer length (count until zero byte)
+~//~ ═══════════════════════════════════════════════════════════════
+cook read_editor_buffer_len || ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b ch ~> 67 (MEM_EDITOR_BUF +_+ i) >_<
+    doomscroll ch !_= 0 {uwu}
+        vibe i <=/3 MAX_EDITOR_LEN -_- 1 {uwu}
+            cooked i >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+        ch ~> 67 (MEM_EDITOR_BUF +_+ i) >_<
+    {owo}
+    cooked i >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Parse a decimal number starting at pos in editor buffer
+~//~  Stores final position at MEM_COMPILER_OUT for caller
+~//~ ═══════════════════════════════════════════════════════════════
+cook parse_num_at |d-_-b start, d-_-b buf_len| ~> d-_-b {uwu}
+    jk d-_-b result ~> 0 >_<
+    jk d-_-b i ~> start >_<
+    jk d-_-b has_digits ~> 0 >_<
+    jk d-_-b scanning ~> 1 >_<
+
+    ~//~ Skip whitespace (space=32, newline marker=250)
+    doomscroll i <3 buf_len {uwu}
+        vibe scanning =_= 0 {uwu}
+            i ~> buf_len >_<
+        {owo} mid {uwu}
+            jk d-_-b ch ~> 67 (MEM_EDITOR_BUF +_+ i) >_<
+            vibe ch =_= 32 {uwu}
+                i ~> i +_+ 1 >_<
+            {owo} mid {uwu}
+                vibe ch =_= 250 {uwu}
+                    i ~> i +_+ 1 >_<
+                {owo} mid {uwu}
+                    scanning ~> 0 >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+
+    ~//~ Read digits
+    scanning ~> 1 >_<
+    doomscroll i <3 buf_len {uwu}
+        vibe scanning =_= 0 {uwu}
+            i ~> buf_len >_<
+        {owo} mid {uwu}
+            jk d-_-b ch ~> 67 (MEM_EDITOR_BUF +_+ i) >_<
+            ~//~ Check if ch is a digit (48='0' to 57='9')
+            vibe ch <3 48 {uwu}
+                scanning ~> 0 >_<
+            {owo} mid {uwu}
+                vibe ch </3 57 {uwu}
+                    scanning ~> 0 >_<
+                {owo} mid {uwu}
+                    result ~> result *_* 10 +_+ (ch -_- 48) >_<
+                    has_digits ~> 1 >_<
+                    i ~> i +_+ 1 >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+
+    ~//~ Store the final position in a well-known memory location
+    MEM_COMPILER_OUT 1337 i >_<
+
+    vibe has_digits =_= 0 {uwu}
+        cooked 0 -_- 1 >_<
+    {owo}
+    cooked result >_<
+{owo}
+
+~//~ Read back the position after parse_num_at
+cook get_parse_pos || ~> d-_-b {uwu}
+    cooked 67 MEM_COMPILER_OUT >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Parse operator at position in buffer
+~//~  Returns: 1=add, 2=sub, 3=mul, 4=div, 0=unknown
+~//~ ═══════════════════════════════════════════════════════════════
+cook parse_op_at |d-_-b start, d-_-b buf_len| ~> d-_-b {uwu}
+    jk d-_-b i ~> start >_<
+    jk d-_-b scanning ~> 1 >_<
+
+    ~//~ Skip whitespace
+    doomscroll i <3 buf_len {uwu}
+        vibe scanning =_= 0 {uwu}
+            i ~> buf_len >_<
+        {owo} mid {uwu}
+            jk d-_-b ch ~> 67 (MEM_EDITOR_BUF +_+ i) >_<
+            vibe ch =_= 32 {uwu}
+                i ~> i +_+ 1 >_<
+            {owo} mid {uwu}
+                vibe ch =_= 250 {uwu}
+                    i ~> i +_+ 1 >_<
+                {owo} mid {uwu}
+                    scanning ~> 0 >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+
+    ~//~ We need 3 chars for an operator: x_x
+    vibe i +_+ 2 </3 buf_len {uwu}
+        cooked 0 >_<
+    {owo}
+
+    jk d-_-b c0 ~> 67 (MEM_EDITOR_BUF +_+ i) >_<
+    jk d-_-b c1 ~> 67 (MEM_EDITOR_BUF +_+ i +_+ 1) >_<
+    jk d-_-b c2 ~> 67 (MEM_EDITOR_BUF +_+ i +_+ 2) >_<
+
+    ~//~ Middle char must be '_' (95)
+    vibe c1 !_= 95 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Store position after operator
+    (MEM_COMPILER_OUT) 1337 (i +_+ 3) >_<
+
+    ~//~ +_+ = add (43='+'')
+    vibe c0 =_= 43 {uwu}
+        vibe c2 =_= 43 {uwu}
+            cooked 1 >_<
+        {owo}
+    {owo}
+    ~//~ -_- = sub (45='-')
+    vibe c0 =_= 45 {uwu}
+        vibe c2 =_= 45 {uwu}
+            cooked 2 >_<
+        {owo}
+    {owo}
+    ~//~ *_* = mul (42='*')
+    vibe c0 =_= 42 {uwu}
+        vibe c2 =_= 42 {uwu}
+            cooked 3 >_<
+        {owo}
+    {owo}
+    ~//~ /_/ = div (47='/')
+    vibe c0 =_= 47 {uwu}
+        vibe c2 =_= 47 {uwu}
+            cooked 4 >_<
+        {owo}
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Evaluate expression from editor buffer
+~//~ ═══════════════════════════════════════════════════════════════
+cook eval_editor_expr || ~> d-_-b {uwu}
+    jk d-_-b buf_len ~> read_editor_buffer_len // >_<
+
+    vibe buf_len =_= 0 {uwu}
+        cooked 0 -_- 1 >_<
+    {owo}
+
+    ~//~ Parse first number
+    jk d-_-b result ~> parse_num_at 0 / buf_len // >_<
+    jk d-_-b pos ~> get_parse_pos // >_<
+
+    vibe result =_= (0 -_- 1) {uwu}
+        cooked 0 -_- 1 >_<
+    {owo}
+
+    ~//~ Try to parse operator + operand pairs
+    jk d-_-b parsing ~> 1 >_<
+    doomscroll pos <3 buf_len {uwu}
+        vibe parsing =_= 0 {uwu}
+            pos ~> buf_len >_<
+        {owo} mid {uwu}
+            jk d-_-b op ~> parse_op_at pos / buf_len // >_<
+            vibe op =_= 0 {uwu}
+                parsing ~> 0 >_<
+            {owo} mid {uwu}
+                pos ~> get_parse_pos // >_<
+                jk d-_-b right ~> parse_num_at pos / buf_len // >_<
+                pos ~> get_parse_pos // >_<
+
+                vibe right =_= (0 -_- 1) {uwu}
+                    parsing ~> 0 >_<
+                {owo} mid {uwu}
+                    vibe op =_= 1 {uwu}
+                        result ~> result +_+ right >_<
+                    {owo}
+                    vibe op =_= 2 {uwu}
+                        result ~> result -_- right >_<
+                    {owo}
+                    vibe op =_= 3 {uwu}
+                        result ~> result *_* right >_<
+                    {owo}
+                    vibe op =_= 4 {uwu}
+                        vibe right !_= 0 {uwu}
+                            result ~> result /_/ right >_<
+                        {owo}
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+
+    cooked result >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Token analysis — count character types in buffer
+~//~ ═══════════════════════════════════════════════════════════════
+cook analyze_editor_buffer |VgaConsole vga, d-_-b start_line| ~> d-_-b {uwu}
+    jk d-_-b buf_len ~> read_editor_buffer_len // >_<
+    jk d-_-b line ~> start_line >_<
+
+    vibe buf_len =_= 0 {uwu}
+        vga's print 2 / line / {{(empty buffer - type code in editor first)}} / COLOR_YELLOW // >_<
+        cooked line +_+ 1 >_<
+    {owo}
+
+    ~//~ Count different character types
+    jk d-_-b digit_count ~> 0 >_<
+    jk d-_-b alpha_count ~> 0 >_<
+    jk d-_-b op_count ~> 0 >_<
+    jk d-_-b space_count ~> 0 >_<
+    jk d-_-b i ~> 0 >_<
+
+    doomscroll i <3 buf_len {uwu}
+        jk d-_-b ch ~> 67 (MEM_EDITOR_BUF +_+ i) >_<
+
+        vibe ch =_= 32 {uwu}
+            space_count ~> space_count +_+ 1 >_<
+        {owo}
+        vibe ch <=/3 48 {uwu}
+            vibe ch <3 58 {uwu}
+                digit_count ~> digit_count +_+ 1 >_<
+            {owo}
+        {owo}
+        vibe ch <=/3 65 {uwu}
+            vibe ch <3 91 {uwu}
+                alpha_count ~> alpha_count +_+ 1 >_<
+            {owo}
+        {owo}
+        vibe ch <=/3 97 {uwu}
+            vibe ch <3 123 {uwu}
+                alpha_count ~> alpha_count +_+ 1 >_<
+            {owo}
+        {owo}
+        vibe ch =_= 43 {uwu} op_count ~> op_count +_+ 1 >_< {owo}
+        vibe ch =_= 45 {uwu} op_count ~> op_count +_+ 1 >_< {owo}
+        vibe ch =_= 42 {uwu} op_count ~> op_count +_+ 1 >_< {owo}
+        vibe ch =_= 47 {uwu} op_count ~> op_count +_+ 1 >_< {owo}
+        vibe ch =_= 95 {uwu} op_count ~> op_count +_+ 1 >_< {owo}
+
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    ~//~ Display analysis
+    vga's print 2 / line / {{Buffer length:}} / COLOR_WHITE // >_<
+    vga's print_num 19 / line / buf_len / COLOR_GREEN // >_<
+    line ~> line +_+ 1 >_<
+
+    vga's print 2 / line / {{  Letters:}} / COLOR_WHITE // >_<
+    vga's print_num 14 / line / alpha_count / COLOR_CYAN // >_<
+    line ~> line +_+ 1 >_<
+
+    vga's print 2 / line / {{  Digits:}} / COLOR_WHITE // >_<
+    vga's print_num 14 / line / digit_count / COLOR_CYAN // >_<
+    line ~> line +_+ 1 >_<
+
+    vga's print 2 / line / {{  Operators:}} / COLOR_WHITE // >_<
+    vga's print_num 14 / line / op_count / COLOR_CYAN // >_<
+    line ~> line +_+ 1 >_<
+
+    vga's print 2 / line / {{  Spaces:}} / COLOR_WHITE // >_<
+    vga's print_num 14 / line / space_count / COLOR_CYAN // >_<
+    line ~> line +_+ 1 >_<
+
+    cooked line >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Render the editor buffer content on screen (read-only view)
+~//~ ═══════════════════════════════════════════════════════════════
+cook render_buffer_preview |VgaConsole vga, d-_-b start_line| ~> d-_-b {uwu}
+    jk d-_-b buf_len ~> read_editor_buffer_len // >_<
+    jk d-_-b line ~> start_line >_<
+
+    vga's print 2 / line / {{Source code:}} / COLOR_YELLOW // >_<
+    line ~> line +_+ 1 >_<
+
+    ~//~ Show up to 3 lines of 76 chars each
+    jk d-_-b col ~> 4 >_<
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b lines_shown ~> 0 >_<
+    jk d-_-b showing ~> 1 >_<
+
+    doomscroll i <3 buf_len {uwu}
+        vibe showing =_= 0 {uwu}
+            i ~> buf_len >_<
+        {owo} mid {uwu}
+            vibe lines_shown <=/3 2 {uwu}
+                showing ~> 0 >_<
+            {owo} mid {uwu}
+                jk d-_-b ch ~> 67 (MEM_EDITOR_BUF +_+ i) >_<
+                ~//~ Newline marker (250 = middle dot from editor)
+                vibe ch =_= 250 {uwu}
+                    col ~> 4 >_<
+                    line ~> line +_+ 1 >_<
+                    lines_shown ~> lines_shown +_+ 1 >_<
+                {owo} mid {uwu}
+                    vibe col <3 76 {uwu}
+                        vga's putchar col / line / ch / COLOR_WHITE // >_<
+                        col ~> col +_+ 1 >_<
+                    {owo}
+                {owo}
+                i ~> i +_+ 1 >_<
+            {owo}
+        {owo}
+    {owo}
+
+    ~//~ Account for last line
+    vibe col </3 4 {uwu}
+        line ~> line +_+ 1 >_<
+    {owo}
+
+    cooked line >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  CompilerApp methods
+~//~ ═══════════════════════════════════════════════════════════════
+lock_in CompilerApp {uwu}
+    cook render |me, VgaConsole vga| {uwu}
+        vga's clear COLOR_BG_BLUE // >_<
+
+        ~//~ Title bar
+        vga's hline 0 / 0 / 80 / 32 / COLOR_CYAN // >_<
+        vga's print 2 / 0 / {{HR-Compile v2.0  |  ESC=exit  R=run  A=analyze  J=jit}} / COLOR_YELLOW // >_<
+
+        ~//~ Show the editor buffer content
+        jk d-_-b line ~> render_buffer_preview vga / 2 // >_<
+        line ~> line +_+ 1 >_<
+
+        ~//~ Separator
+        vga's hline 0 / line / 80 / 196 / COLOR_DARK_GRAY // >_<
+        line ~> line +_+ 1 >_<
+        my output_line ~> line >_<
+    {owo}
+
+    cook show_result |me, VgaConsole vga| {uwu}
+        ~//~ Evaluate the expression in the editor buffer
+        jk d-_-b result ~> eval_editor_expr // >_<
+        jk d-_-b line ~> my output_line >_<
+
+        vibe result =_= (0 -_- 1) {uwu}
+            vga's print 2 / line / {{Error: could not evaluate expression}} / COLOR_RED // >_<
+        {owo} mid {uwu}
+            vga's print 2 / line / {{Result:}} / COLOR_GREEN // >_<
+            vga's print_num 12 / line / result / COLOR_WHITE // >_<
+        {owo}
+    {owo}
+
+    cook show_analysis |me, VgaConsole vga| {uwu}
+        jk d-_-b line ~> analyze_editor_buffer vga / my output_line // >_<
+    {owo}
+
+    cook jit_compile_and_run |me, VgaConsole vga| {uwu}
+        jk d-_-b line ~> my output_line >_<
+
+        ~//~ Read editor buffer length
+        jk d-_-b buf_len ~> read_editor_buffer_len // >_<
+        vibe buf_len =_= 0 {uwu}
+            vga's print 2 / line / {{Error: empty buffer}} / COLOR_RED // >_<
+            cooked >_<
+        {owo}
+
+        ~//~ Show status
+        vga's print 2 / line / {{JIT Compiling...}} / COLOR_CYAN // >_<
+        line ~> line +_+ 1 >_<
+
+        ~//~ Call the Rust JIT compiler FFI
+        jk d-_-b code_len ~> hr_jit_compile MEM_EDITOR_BUF / buf_len / MEM_JIT_CODE / MEM_JIT_CODE_MAX // >_<
+
+        vibe code_len <3 0 {uwu}
+            ~//~ Show specific error
+            vibe code_len =_= (0 -_- 1) {uwu}
+                vga's print 2 / line / {{Error: parse error (check syntax)}} / COLOR_RED // >_<
+            {owo}
+            vibe code_len =_= (0 -_- 2) {uwu}
+                vga's print 2 / line / {{Error: code generation failed}} / COLOR_RED // >_<
+            {owo}
+            vibe code_len =_= (0 -_- 3) {uwu}
+                vga's print 2 / line / {{Error: code too large for buffer}} / COLOR_RED // >_<
+            {owo}
+            cooked >_<
+        {owo}
+
+        ~//~ Show compiled code size
+        vga's print 2 / line / {{Generated}} / COLOR_GREEN // >_<
+        vga's print_num 12 / line / code_len / COLOR_WHITE // >_<
+        vga's print 18 / line / {{bytes of x86_64 code}} / COLOR_GREEN // >_<
+        line ~> line +_+ 1 >_<
+
+        ~//~ Execute the compiled code
+        vga's print 2 / line / {{Executing...}} / COLOR_CYAN // >_<
+        jk d-_-b result ~> hr_jit_exec MEM_JIT_CODE // >_<
+        line ~> line +_+ 1 >_<
+
+        ~//~ Show result
+        vga's print 2 / line / {{Result:}} / COLOR_GREEN // >_<
+        vga's print_num 12 / line / result / COLOR_WHITE // >_<
+    {owo}
+{owo}
+
+lock_in CompilerApp's App {uwu}
+    cook on_start |me, VgaConsole vga| {uwu}
+        my render vga // >_<
+    {owo}
+
+    cook on_update |me, VgaConsole vga, Keyboard kb| ~> d-_-b {uwu}
+        jk d-_-b sc ~> kb's poll_scancode // >_<
+        vibe sc <3 0 {uwu}
+            cooked 0 >_<
+        {owo}
+
+        ~//~ ESC to exit
+        vibe sc =_= SC_ESC {uwu}
+            cooked 1 >_<
+        {owo}
+
+        ~//~ R = run/evaluate expression (interpreter)
+        vibe sc =_= SC_R {uwu}
+            my render vga // >_<
+            my show_result vga // >_<
+            cooked 0 >_<
+        {owo}
+
+        ~//~ A = analyze (token stats)
+        vibe sc =_= SC_A {uwu}
+            my render vga // >_<
+            my show_analysis vga // >_<
+            cooked 0 >_<
+        {owo}
+
+        ~//~ J = JIT compile and execute
+        vibe sc =_= SC_J {uwu}
+            my render vga // >_<
+            my jit_compile_and_run vga // >_<
+            cooked 0 >_<
+        {owo}
+
+        cooked 0 >_<
+    {owo}
+{owo}
+

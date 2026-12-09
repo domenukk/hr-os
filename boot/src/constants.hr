@@ -1,0 +1,106 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  constants.hr — Type declarations and hardware constants
+~//~  The foundation of the kernel's type system.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Type Declarations ─────────────────────────────────────────
+
+drip SerialPort {uwu}
+    d-_-b data_port >_<
+    d-_-b lsr_port >_<
+{owo}
+
+drip VgaConsole {uwu}
+    d-_-b base >_<
+    d-_-b width >_<
+    d-_-b height >_<
+{owo}
+
+drip Keyboard {uwu}
+    d-_-b data_port >_<
+    d-_-b status_port >_<
+{owo}
+
+drip Position {uwu}
+    d-_-b x >_<
+    d-_-b y >_<
+{owo}
+
+drip SegmentStore {uwu}
+    d-_-b base_x >_<
+    d-_-b base_y >_<
+{owo}
+
+drip Snake {uwu}
+    d-_-b length >_<
+    d-_-b direction >_<
+    SegmentStore segments >_<
+{owo}
+
+drip Rng {uwu}
+    d-_-b mem_state >_<
+{owo}
+
+drip GameState {uwu}
+    d-_-b score >_<
+    d-_-b speed >_<
+    d-_-b food_x >_<
+    d-_-b food_y >_<
+    d-_-b game_over >_<
+{owo}
+
+~//~ ── VGA Text Mode ─────────────────────────────────────────────
+og d-_-b VGA_BASE    ~> 753664 >_<
+og d-_-b VGA_WIDTH   ~> 80 >_<
+og d-_-b VGA_HEIGHT  ~> 25 >_<
+og d-_-b VGA_SIZE    ~> 4000 >_<
+
+og d-_-b COLOR_WHITE     ~> 15 >_<
+og d-_-b COLOR_GREEN     ~> 10 >_<
+og d-_-b COLOR_RED       ~> 12 >_<
+og d-_-b COLOR_YELLOW    ~> 14 >_<
+og d-_-b COLOR_CYAN      ~> 11 >_<
+og d-_-b COLOR_DARK_GRAY ~> 8 >_<
+og d-_-b COLOR_BG_BLUE   ~> 16 >_<
+
+~//~ ── Serial Port (COM1: 0x3F8) ────────────────────────────────
+og d-_-b COM1_DATA ~> 1016 >_<
+og d-_-b COM1_IER  ~> 1017 >_<
+og d-_-b COM1_FIFO ~> 1018 >_<
+og d-_-b COM1_LCR  ~> 1019 >_<
+og d-_-b COM1_MCR  ~> 1020 >_<
+og d-_-b COM1_LSR  ~> 1021 >_<
+
+~//~ ── PS,2 Keyboard ────────────────────────────────────────────
+og d-_-b KB_DATA   ~> 96 >_<
+og d-_-b KB_STATUS ~> 100 >_<
+
+~//~ ── Scancodes ────────────────────────────────────────────────
+og d-_-b SC_ESC   ~> 1 >_<
+og d-_-b SC_W     ~> 17 >_<
+og d-_-b SC_A     ~> 30 >_<
+og d-_-b SC_S     ~> 31 >_<
+og d-_-b SC_D     ~> 32 >_<
+og d-_-b SC_R     ~> 19 >_<
+og d-_-b SC_UP    ~> 72 >_<
+og d-_-b SC_LEFT  ~> 75 >_<
+og d-_-b SC_DOWN  ~> 80 >_<
+og d-_-b SC_RIGHT ~> 77 >_<
+
+~//~ ── Direction enum values ────────────────────────────────────
+og d-_-b DIR_UP    ~> 0 >_<
+og d-_-b DIR_DOWN  ~> 1 >_<
+og d-_-b DIR_LEFT  ~> 2 >_<
+og d-_-b DIR_RIGHT ~> 3 >_<
+
+~//~ ── Game tuning ──────────────────────────────────────────────
+og d-_-b PLAY_X    ~> 1 >_<
+og d-_-b PLAY_Y    ~> 2 >_<
+og d-_-b PLAY_W    ~> 78 >_<
+og d-_-b PLAY_H    ~> 21 >_<
+og d-_-b MAX_SNAKE ~> 400 >_<
+
+~//~ ── Memory regions for bare-metal data ───────────────────────
+og d-_-b MEM_SNAKE_X   ~> 8388608 >_<
+og d-_-b MEM_SNAKE_Y   ~> 8389008 >_<
+og d-_-b MEM_RNG_STATE ~> 8392704 >_<

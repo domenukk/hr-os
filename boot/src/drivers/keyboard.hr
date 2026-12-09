@@ -1,0 +1,401 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  keyboard.hr — PS/2 keyboard driver (OOP via satisfy)
+~//~  Asks for your input, then judges you.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+tax kernel's ffi >_<
+tax hal's traits >_<
+tax kernel's interrupts >_<
+
+~//~ Factory function
+cook keyboard_create || ~> Keyboard {uwu}
+    cooked Keyboard {| data_port: KB_DATA, status_port: KB_STATUS |} >_<
+{owo}
+
+lock_in Keyboard {uwu}
+    ~//~ Non-blocking poll: returns scancode or -1 if no key
+    cook poll |me| ~> d-_-b {uwu}
+        jk d-_-b status ~> hr_io_read_u8 my status_port // &> 1 >_<
+        vibe status =_= 0 {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+        cooked hr_io_read_u8 my data_port // >_<
+    {owo}
+
+    ~//~ Convert a scancode to a direction constant, or -1 if not a direction
+    cook to_direction |me, d-_-b sc| ~> d-_-b {uwu}
+        vibe sc =_= SC_W   ||> sc =_= SC_UP    {uwu} cooked DIR_UP    >_< {owo}
+        vibe sc =_= SC_S   ||> sc =_= SC_DOWN  {uwu} cooked DIR_DOWN  >_< {owo}
+        vibe sc =_= SC_A   ||> sc =_= SC_LEFT  {uwu} cooked DIR_LEFT  >_< {owo}
+        vibe sc =_= SC_D   ||> sc =_= SC_RIGHT {uwu} cooked DIR_RIGHT >_< {owo}
+        cooked (0 -_- 1) >_<
+    {owo}
+{owo}
+
+~//~ ── Input kink implementation ─────────────────────────────────
+~//~ Keyboard satisfies the HAL Input kink for generic input access.
+lock_in Keyboard's Input {uwu}
+    cook poll_scancode |me| ~> d-_-b {uwu}
+        ~//~ Use interrupt-driven buffer if available
+        jk d-_-b has ~> hr_kb_has_key // >_<
+        vibe has =_= 1 {uwu}
+            cooked hr_kb_get_key // >_<
+        {owo}
+        ~//~ Fallback to polled I/O
+        jk d-_-b status ~> hr_io_read_u8 my status_port // &> 1 >_<
+        vibe status =_= 0 {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+        cooked hr_io_read_u8 my data_port // >_<
+    {owo}
+
+    cook scancode_to_char |me, d-_-b sc| ~> d-_-b {uwu}
+        cooked hr_scancode_to_ascii sc // >_<
+    {owo}
+{owo}
+
+~//~ Direction helper — check if two directions are opposites
+cook dir_opposite |d-_-b a, d-_-b b| ~> vibes {uwu}
+    vibe a =_= DIR_UP    &&> b =_= DIR_DOWN  {uwu} cooked love >_< {owo}
+    vibe a =_= DIR_DOWN  &&> b =_= DIR_UP    {uwu} cooked love >_< {owo}
+    vibe a =_= DIR_LEFT  &&> b =_= DIR_RIGHT {uwu} cooked love >_< {owo}
+    vibe a =_= DIR_RIGHT &&> b =_= DIR_LEFT  {uwu} cooked love >_< {owo}
+    cooked nah >_<
+{owo}
+
+~//~ ── DRV-09: Timestamped Ring Buffering, Fiber Waking & MUX ─────────────
+og d-_-b MEM_KB_RING_BUF ~> 8663040 >_<
+og d-_-b MEM_KB_IED_RING ~> 8664064 >_<
+og d-_-b MEM_KB_STATE    ~> 8664576 >_<
+og d-_-b KB_RING_CAP     ~> 64 >_<
+
+og d-_-b KB_OFF_HEAD     ~> 0 >_<
+og d-_-b KB_OFF_TAIL     ~> 4 >_<
+og d-_-b KB_OFF_COUNT    ~> 8 >_<
+og d-_-b KB_OFF_FIBER_ID ~> 12 >_<
+og d-_-b KB_OFF_VECTOR   ~> 16 >_<
+
+~//~ Initialize Keyboard Ring Buffer
+cook keyboard_init_buffer || ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_KB_STATE +_+ KB_OFF_HEAD) / 0 // >_<
+    hr_memory_write_u32 (MEM_KB_STATE +_+ KB_OFF_TAIL) / 0 // >_<
+    hr_memory_write_u32 (MEM_KB_STATE +_+ KB_OFF_COUNT) / 0 // >_<
+    hr_memory_write_u32 (MEM_KB_STATE +_+ KB_OFF_FIBER_ID) / 0 // >_<
+    hr_memory_write_u32 (MEM_KB_STATE +_+ KB_OFF_VECTOR) / 33 // >_< ~//~ IRQ1 = Vector 33
+    ied_register 33 / IED_FLAG_RING / MEM_KB_IED_RING / 64 // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ Register Fiber to wake on Keyboard interrupt
+cook keyboard_register_fiber_wake |d-_-b fiber_id| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_KB_STATE +_+ KB_OFF_FIBER_ID) / fiber_id // >_<
+    fr d-_-b vec ~> hr_memory_read_u32 (MEM_KB_STATE +_+ KB_OFF_VECTOR) // >_<
+    vibe vec !_= 0 {uwu}
+        ied_register_fiber_waker fiber_id / vec // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Push timestamped scancode event into keyboard ring buffer
+cook keyboard_push_event |d-_-b scancode, d-_-b state, d-_-b timestamp| ~> d-_-b {uwu}
+    fr d-_-b head ~> hr_memory_read_u32 (MEM_KB_STATE +_+ KB_OFF_HEAD) // >_<
+    fr d-_-b tail ~> hr_memory_read_u32 (MEM_KB_STATE +_+ KB_OFF_TAIL) // >_<
+    fr d-_-b next_head ~> (head +_+ 1) %_% KB_RING_CAP >_<
+
+    vibe next_head =_= tail {uwu}
+        cooked 0 >_< ~//~ Buffer full
+    {owo}
+
+    fr d-_-b entry_addr ~> MEM_KB_RING_BUF +_+ (head *_* 16) >_<
+    hr_memory_write_u32 entry_addr / scancode // >_<
+    hr_memory_write_u32 (entry_addr +_+ 4) / state // >_<
+    hr_memory_write_u32 (entry_addr +_+ 8) / timestamp // >_<
+    hr_memory_write_u32 (entry_addr +_+ 12) / 0 // >_<
+
+    hr_memory_write_u32 (MEM_KB_STATE +_+ KB_OFF_HEAD) / next_head // >_<
+    fr d-_-b count ~> hr_memory_read_u32 (MEM_KB_STATE +_+ KB_OFF_COUNT) // >_<
+    hr_memory_write_u32 (MEM_KB_STATE +_+ KB_OFF_COUNT) / count +_+ 1 // >_<
+
+    ~//~ Also push into Universal Input Multiplexer
+    input_mux_push_event 1 / 1 / scancode / state / timestamp // >_<
+
+    ~//~ Trigger IED vector & non-blocking fiber wake
+    fr d-_-b vec ~> hr_memory_read_u32 (MEM_KB_STATE +_+ KB_OFF_VECTOR) // >_<
+    vibe vec !_= 0 {uwu}
+        ied_trigger vec / scancode // >_<
+    {owo}
+
+    cooked 1 >_<
+{owo}
+
+~//~ Pop timestamped scancode event into out_buf (scancode, state, timestamp)
+cook keyboard_pop_event |d-_-b out_buf| ~> d-_-b {uwu}
+    fr d-_-b head ~> hr_memory_read_u32 (MEM_KB_STATE +_+ KB_OFF_HEAD) // >_<
+    fr d-_-b tail ~> hr_memory_read_u32 (MEM_KB_STATE +_+ KB_OFF_TAIL) // >_<
+
+    vibe head =_= tail {uwu}
+        cooked 0 >_< ~//~ Ring buffer empty
+    {owo}
+
+    fr d-_-b entry_addr ~> MEM_KB_RING_BUF +_+ (tail *_* 16) >_<
+    fr d-_-b scancode ~> hr_memory_read_u32 entry_addr // >_<
+    fr d-_-b state ~> hr_memory_read_u32 (entry_addr +_+ 4) // >_<
+    fr d-_-b timestamp ~> hr_memory_read_u32 (entry_addr +_+ 8) // >_<
+
+    vibe out_buf !_= 0 {uwu}
+        hr_memory_write_u32 out_buf / scancode // >_<
+        hr_memory_write_u32 (out_buf +_+ 4) / state // >_<
+        hr_memory_write_u32 (out_buf +_+ 8) / timestamp // >_<
+    {owo}
+
+    fr d-_-b next_tail ~> (tail +_+ 1) %_% KB_RING_CAP >_<
+    hr_memory_write_u32 (MEM_KB_STATE +_+ KB_OFF_TAIL) / next_tail // >_<
+
+    cooked 1 >_<
+{owo}
+
+~//~ Keyboard ISR trigger delivery
+cook keyboard_irq_handler |d-_-b scancode| ~> d-_-b {uwu}
+    fr d-_-b ts ~> hr_get_ticks // >_<
+    jk d-_-b state ~> 1 >_<
+    vibe scancode &> 128 !_= 0 {uwu}
+        state ~> 0 >_< ~//~ Key release
+    {owo}
+    cooked keyboard_push_event scancode / state / ts // >_<
+{owo}
+
+~//~ ── Universal Input Event Multiplexer ───────────────────────────
+og d-_-b MEM_INPUT_MUX_STATE ~> 8667648 >_<
+og d-_-b MEM_INPUT_MUX_BUF   ~> 8668160 >_<
+og d-_-b MUX_RING_CAP        ~> 64 >_<
+
+og d-_-b MUX_OFF_HEAD        ~> 0 >_<
+og d-_-b MUX_OFF_TAIL        ~> 4 >_<
+og d-_-b MUX_OFF_COUNT       ~> 8 >_<
+og d-_-b MUX_OFF_FIBER_ID    ~> 12 >_<
+
+cook input_mux_init || ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_HEAD) / 0 // >_<
+    hr_memory_write_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_TAIL) / 0 // >_<
+    hr_memory_write_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_COUNT) / 0 // >_<
+    hr_memory_write_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_FIBER_ID) / 0 // >_<
+    cooked 1 >_<
+{owo}
+
+cook input_mux_register_fiber |d-_-b fiber_id| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_FIBER_ID) / fiber_id // >_<
+    cooked 0 >_<
+{owo}
+
+cook input_mux_push_event |d-_-b dev_id, d-_-b ev_type, d-_-b code, d-_-b value, d-_-b timestamp| ~> d-_-b {uwu}
+    fr d-_-b head ~> hr_memory_read_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_HEAD) // >_<
+    fr d-_-b tail ~> hr_memory_read_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_TAIL) // >_<
+    fr d-_-b next_head ~> (head +_+ 1) %_% MUX_RING_CAP >_<
+
+    vibe next_head =_= tail {uwu}
+        cooked 0 >_< ~//~ MUX Ring full
+    {owo}
+
+    fr d-_-b entry_addr ~> MEM_INPUT_MUX_BUF +_+ (head *_* 20) >_<
+    hr_memory_write_u32 entry_addr / dev_id // >_<
+    hr_memory_write_u32 (entry_addr +_+ 4) / ev_type // >_<
+    hr_memory_write_u32 (entry_addr +_+ 8) / code // >_<
+    hr_memory_write_u32 (entry_addr +_+ 12) / value // >_<
+    hr_memory_write_u32 (entry_addr +_+ 16) / timestamp // >_<
+
+    hr_memory_write_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_HEAD) / next_head // >_<
+    fr d-_-b count ~> hr_memory_read_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_COUNT) // >_<
+    hr_memory_write_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_COUNT) / count +_+ 1 // >_<
+
+    ~//~ Wake registered MUX fiber if present
+    fr d-_-b fid ~> hr_memory_read_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_FIBER_ID) // >_<
+    vibe fid !_= 0 {uwu}
+        ied_trigger_fiber_wake 33 // >_<
+        ied_trigger_fiber_wake 44 // >_<
+    {owo}
+
+    cooked 1 >_<
+{owo}
+
+cook input_mux_pop_event |d-_-b out_buf| ~> d-_-b {uwu}
+    fr d-_-b head ~> hr_memory_read_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_HEAD) // >_<
+    fr d-_-b tail ~> hr_memory_read_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_TAIL) // >_<
+
+    vibe head =_= tail {uwu}
+        cooked 0 >_< ~//~ MUX Ring empty
+    {owo}
+
+    fr d-_-b entry_addr ~> MEM_INPUT_MUX_BUF +_+ (tail *_* 20) >_<
+    fr d-_-b dev_id ~> hr_memory_read_u32 entry_addr // >_<
+    fr d-_-b ev_type ~> hr_memory_read_u32 (entry_addr +_+ 4) // >_<
+    fr d-_-b code ~> hr_memory_read_u32 (entry_addr +_+ 8) // >_<
+    fr d-_-b value ~> hr_memory_read_u32 (entry_addr +_+ 12) // >_<
+    fr d-_-b timestamp ~> hr_memory_read_u32 (entry_addr +_+ 16) // >_<
+
+    vibe out_buf !_= 0 {uwu}
+        hr_memory_write_u32 out_buf / dev_id // >_<
+        hr_memory_write_u32 (out_buf +_+ 4) / ev_type // >_<
+        hr_memory_write_u32 (out_buf +_+ 8) / code // >_<
+        hr_memory_write_u32 (out_buf +_+ 12) / value // >_<
+        hr_memory_write_u32 (out_buf +_+ 16) / timestamp // >_<
+    {owo}
+
+    fr d-_-b next_tail ~> (tail +_+ 1) %_% MUX_RING_CAP >_<
+    hr_memory_write_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_TAIL) / next_tail // >_<
+
+    cooked 1 >_<
+{owo}
+
+~//~ ── Modernized Typed Event Queue & Safe Non-Blocking Keyboard Driver ───
+drip KeyEvent {uwu}
+    d-_-b scancode >_<
+    d-_-b state >_<
+    d-_-b timestamp >_<
+{owo}
+
+drip SafeKeyboardRing {uwu}
+    d-_-b head >_<
+    d-_-b tail >_<
+    d-_-b count >_<
+    d-_-b capacity >_<
+    d-_-b storage_base >_<
+    d-_-b is_pinned >_<
+{owo}
+
+drip SafeKeyboard {uwu}
+    d-_-b data_port >_<
+    d-_-b status_port >_<
+    SafeKeyboardRing ring >_<
+{owo}
+
+drip InputMuxEvent {uwu}
+    d-_-b dev_id >_<
+    d-_-b ev_type >_<
+    d-_-b code >_<
+    d-_-b value >_<
+    d-_-b timestamp >_<
+{owo}
+
+cook keyboard_safe_create || ~> SafeKeyboard {uwu}
+    keyboard_init_buffer // >_<
+    cooked SafeKeyboard {|
+        data_port: KB_DATA,
+        status_port: KB_STATUS,
+        ring: SafeKeyboardRing {|
+            head: 0,
+            tail: 0,
+            count: 0,
+            capacity: KB_RING_CAP,
+            storage_base: MEM_KB_RING_BUF,
+            is_pinned: 1
+        |}
+    |} >_<
+{owo}
+
+lock_in SafeKeyboard {uwu}
+    ~//~ Safe event push into ring
+    cook push_event |&jk me, d-_-b scancode, d-_-b state, d-_-b timestamp| ~> vibes {uwu}
+        fr d-_-b next_head ~> (my ring's head +_+ 1) %_% my ring's capacity >_<
+        vibe next_head =_= my ring's tail {uwu}
+            cooked nah >_< ~//~ Ring Full
+        {owo}
+
+        fr d-_-b entry_addr ~> my ring's storage_base +_+ (my ring's head *_* 16) >_<
+        hr_memory_write_u32 entry_addr / scancode // >_<
+        hr_memory_write_u32 (entry_addr +_+ 4) / state // >_<
+        hr_memory_write_u32 (entry_addr +_+ 8) / timestamp // >_<
+
+        my ring's head ~> next_head >_<
+        my ring's count ~> my ring's count +_+ 1 >_<
+
+        hr_memory_write_u32 (MEM_KB_STATE +_+ KB_OFF_HEAD) / next_head // >_<
+        hr_memory_write_u32 (MEM_KB_STATE +_+ KB_OFF_COUNT) / my ring's count // >_<
+
+        cooked love >_<
+    {owo}
+
+    ~//~ Safe event pop: Writes directly into a verified &wet KeyEvent reference
+    cook pop_event |&jk me, &jk KeyEvent out_event| ~> vibes {uwu}
+        fr d-_-b head ~> my ring's head >_<
+        fr d-_-b tail ~> my ring's tail >_<
+
+        vibe head =_= tail {uwu}
+            cooked nah >_< ~//~ Ring Empty
+        {owo}
+
+        fr d-_-b entry_addr ~> my ring's storage_base +_+ (tail *_* 16) >_<
+        out_event's scancode ~> hr_memory_read_u32 entry_addr // >_<
+        out_event's state ~> hr_memory_read_u32 (entry_addr +_+ 4) // >_<
+        out_event's timestamp ~> hr_memory_read_u32 (entry_addr +_+ 8) // >_<
+
+        fr d-_-b next_tail ~> (tail +_+ 1) %_% my ring's capacity >_<
+        my ring's tail ~> next_tail >_<
+        my ring's count ~> my ring's count -_- 1 >_<
+
+        hr_memory_write_u32 (MEM_KB_STATE +_+ KB_OFF_TAIL) / next_tail // >_<
+        hr_memory_write_u32 (MEM_KB_STATE +_+ KB_OFF_COUNT) / my ring's count // >_<
+
+        cooked love >_<
+    {owo}
+
+    ~//~ Non-blocking hardware polling
+    cook poll |&jk me| ~> d-_-b {uwu}
+        jk d-_-b status ~> hr_io_read_u8 my status_port // &> 1 >_<
+        vibe status =_= 0 {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+        cooked hr_io_read_u8 my data_port // >_<
+    {owo}
+{owo}
+
+cook keyboard_pop_safe_event |&jk KeyEvent out_event| ~> vibes {uwu}
+    fr d-_-b head ~> hr_memory_read_u32 (MEM_KB_STATE +_+ KB_OFF_HEAD) // >_<
+    fr d-_-b tail ~> hr_memory_read_u32 (MEM_KB_STATE +_+ KB_OFF_TAIL) // >_<
+
+    vibe head =_= tail {uwu}
+        cooked nah >_<
+    {owo}
+
+    fr d-_-b entry_addr ~> MEM_KB_RING_BUF +_+ (tail *_* 16) >_<
+    out_event's scancode ~> hr_memory_read_u32 entry_addr // >_<
+    out_event's state ~> hr_memory_read_u32 (entry_addr +_+ 4) // >_<
+    out_event's timestamp ~> hr_memory_read_u32 (entry_addr +_+ 8) // >_<
+
+    fr d-_-b next_tail ~> (tail +_+ 1) %_% KB_RING_CAP >_<
+    hr_memory_write_u32 (MEM_KB_STATE +_+ KB_OFF_TAIL) / next_tail // >_<
+    fr d-_-b count ~> hr_memory_read_u32 (MEM_KB_STATE +_+ KB_OFF_COUNT) // >_<
+    vibe count </3 0 {uwu}
+        hr_memory_write_u32 (MEM_KB_STATE +_+ KB_OFF_COUNT) / count -_- 1 // >_<
+    {owo}
+
+    cooked love >_<
+{owo}
+
+cook input_mux_pop_safe_event |&jk InputMuxEvent out_event| ~> vibes {uwu}
+    fr d-_-b head ~> hr_memory_read_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_HEAD) // >_<
+    fr d-_-b tail ~> hr_memory_read_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_TAIL) // >_<
+
+    vibe head =_= tail {uwu}
+        cooked nah >_<
+    {owo}
+
+    fr d-_-b entry_addr ~> MEM_INPUT_MUX_BUF +_+ (tail *_* 20) >_<
+    out_event's dev_id ~> hr_memory_read_u32 entry_addr // >_<
+    out_event's ev_type ~> hr_memory_read_u32 (entry_addr +_+ 4) // >_<
+    out_event's code ~> hr_memory_read_u32 (entry_addr +_+ 8) // >_<
+    out_event's value ~> hr_memory_read_u32 (entry_addr +_+ 12) // >_<
+    out_event's timestamp ~> hr_memory_read_u32 (entry_addr +_+ 16) // >_<
+
+    fr d-_-b next_tail ~> (tail +_+ 1) %_% MUX_RING_CAP >_<
+    hr_memory_write_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_TAIL) / next_tail // >_<
+    fr d-_-b count ~> hr_memory_read_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_COUNT) // >_<
+    vibe count </3 0 {uwu}
+        hr_memory_write_u32 (MEM_INPUT_MUX_STATE +_+ MUX_OFF_COUNT) / count -_- 1 // >_<
+    {owo}
+
+    cooked love >_<
+{owo}
+
+

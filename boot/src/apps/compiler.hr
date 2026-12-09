@@ -1,0 +1,483 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  compiler.hr — Userspace HR-Lang Compiler/Interpreter
+~//~  A meta-interpreter: HR-Lang code that interprets HR-Lang.
+~//~  Tokenizes and analyzes a subset of the language using only
+~//~  HR-Lang's available string operations.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Token type constants ──────────────────────────────────────
+og d-_-b TOK_INT     ~> 1 >_<
+og d-_-b TOK_IDENT   ~> 2 >_<
+og d-_-b TOK_OP      ~> 3 >_<
+og d-_-b TOK_KEYWORD ~> 10 >_<
+
+~//~ ── Operator constants for binop ──────────────────────────────
+og d-_-b BINOP_ADD ~> 1 >_<
+og d-_-b BINOP_SUB ~> 2 >_<
+og d-_-b BINOP_MUL ~> 3 >_<
+og d-_-b BINOP_DIV ~> 4 >_<
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Token struct
+~//~ ═══════════════════════════════════════════════════════════════
+drip Token {uwu}
+    d-_-b kind >_<
+    d-_-b int_val >_<
+    $_$ str_val >_<
+{owo}
+
+cook token_new |d-_-b kind, d-_-b int_val, $_$ str_val| ~> Token {uwu}
+    cooked Token {|
+        kind: kind,
+        int_val: int_val,
+        str_val: str_val
+    |} >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Lexer — word-based tokenizer
+~//~  Uses split to break source into words, then classifies each.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ Check if a word is a keyword
+cook is_keyword |$_$ word| ~> vibes {uwu}
+    vibe word =_= {{{og}}} ||> word =_= {{{jk}}} ||> word =_= {{{ngl}}} {uwu}
+        cooked love >_<
+    {owo}
+    vibe word =_= {{{vibe}}} ||> word =_= {{{mid}}} ||> word =_= {{{doomscroll}}} {uwu}
+        cooked love >_<
+    {owo}
+    vibe word =_= {{{cook}}} ||> word =_= {{{cooked}}} ||> word =_= {{{grind}}} {uwu}
+        cooked love >_<
+    {owo}
+    vibe word =_= {{{drip}}} ||> word =_= {{{lock_in}}} ||> word =_= {{{love}}} {uwu}
+        cooked love >_<
+    {owo}
+    vibe word =_= {{{nah}}} ||> word =_= {{{aura}}} ||> word =_= {{{hold}}} {uwu}
+        cooked love >_<
+    {owo}
+    cooked nah >_<
+{owo}
+
+~//~ Check if a word is an operator
+cook is_operator |$_$ word| ~> vibes {uwu}
+    vibe word =_= {{{+_+}}} ||> word =_= {{{-_-}}} ||> word =_= {{{*_*}}} ||> word =_= {{{/_/}}} {uwu}
+        cooked love >_<
+    {owo}
+    cooked nah >_<
+{owo}
+
+~//~ Check if a word is a known number
+cook word_to_num |$_$ word| ~> d-_-b {uwu}
+    vibe word =_= {{{0}}}    {uwu} cooked 0 >_<    {owo}
+    vibe word =_= {{{1}}}    {uwu} cooked 1 >_<    {owo}
+    vibe word =_= {{{2}}}    {uwu} cooked 2 >_<    {owo}
+    vibe word =_= {{{3}}}    {uwu} cooked 3 >_<    {owo}
+    vibe word =_= {{{4}}}    {uwu} cooked 4 >_<    {owo}
+    vibe word =_= {{{5}}}    {uwu} cooked 5 >_<    {owo}
+    vibe word =_= {{{6}}}    {uwu} cooked 6 >_<    {owo}
+    vibe word =_= {{{7}}}    {uwu} cooked 7 >_<    {owo}
+    vibe word =_= {{{8}}}    {uwu} cooked 8 >_<    {owo}
+    vibe word =_= {{{9}}}    {uwu} cooked 9 >_<    {owo}
+    vibe word =_= {{{10}}}   {uwu} cooked 10 >_<   {owo}
+    vibe word =_= {{{20}}}   {uwu} cooked 20 >_<   {owo}
+    vibe word =_= {{{30}}}   {uwu} cooked 30 >_<   {owo}
+    vibe word =_= {{{42}}}   {uwu} cooked 42 >_<   {owo}
+    vibe word =_= {{{50}}}   {uwu} cooked 50 >_<   {owo}
+    vibe word =_= {{{100}}}  {uwu} cooked 100 >_<  {owo}
+    vibe word =_= {{{255}}}  {uwu} cooked 255 >_<  {owo}
+    vibe word =_= {{{1000}}} {uwu} cooked 1000 >_< {owo}
+    cooked 0 -_- 1 >_<
+{owo}
+
+~//~ Classify a single word into a token
+cook classify_word |$_$ word| ~> Token {uwu}
+    vibe is_keyword word // =_= love {uwu}
+        cooked token_new TOK_KEYWORD / 0 / word // >_<
+    {owo}
+    vibe is_operator word // =_= love {uwu}
+        cooked token_new TOK_OP / 0 / word // >_<
+    {owo}
+    jk d-_-b num ~> word_to_num word // >_<
+    vibe num <=/3 0 {uwu}
+        cooked token_new TOK_INT / num / word // >_<
+    {owo}
+    cooked token_new TOK_IDENT / 0 / word // >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Evaluate a binary operation on integers
+~//~ ═══════════════════════════════════════════════════════════════
+cook eval_binop |d-_-b left, d-_-b op, d-_-b right| ~> d-_-b {uwu}
+    vibe op =_= BINOP_ADD {uwu} cooked left +_+ right >_< {owo}
+    vibe op =_= BINOP_SUB {uwu} cooked left -_- right >_< {owo}
+    vibe op =_= BINOP_MUL {uwu} cooked left *_* right >_< {owo}
+    vibe op =_= BINOP_DIV {uwu}
+        vibe right !_= 0 {uwu}
+            cooked left /_/ right >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Map operator word to binop constant
+cook word_to_binop |$_$ word| ~> d-_-b {uwu}
+    vibe word =_= {{{+_+}}} {uwu} cooked BINOP_ADD >_< {owo}
+    vibe word =_= {{{-_-}}} {uwu} cooked BINOP_SUB >_< {owo}
+    vibe word =_= {{{*_*}}} {uwu} cooked BINOP_MUL >_< {owo}
+    vibe word =_= {{{/_/}}} {uwu} cooked BINOP_DIV >_< {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Compilation result — token analysis stats
+~//~ ═══════════════════════════════════════════════════════════════
+drip CompileResult {uwu}
+    vibes ok >_<
+    d-_-b token_count >_<
+    d-_-b keyword_count >_<
+    d-_-b ident_count >_<
+    d-_-b int_count >_<
+    d-_-b op_count >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  compile_and_analyze — Tokenize and analyze source code
+~//~ ═══════════════════════════════════════════════════════════════
+cook compile_and_analyze |$_$ source| ~> CompileResult {uwu}
+    jk chunk ~> source's split {{{ }}} // >_<
+    jk d-_-b tok_count ~> 0 >_<
+    jk d-_-b kw_count ~> 0 >_<
+    jk d-_-b id_count ~> 0 >_<
+    jk d-_-b num_count ~> 0 >_<
+    jk d-_-b operator_count ~> 0 >_<
+
+    grind w <-- chunk {uwu}
+        vibe w's len // </3 0 {uwu}
+            jk Token tok ~> classify_word w // >_<
+            tok_count ~> tok_count +_+ 1 >_<
+
+            vibe tok's kind =_= TOK_KEYWORD {uwu}
+                kw_count ~> kw_count +_+ 1 >_<
+            {owo}
+            vibe tok's kind =_= TOK_IDENT {uwu}
+                id_count ~> id_count +_+ 1 >_<
+            {owo}
+            vibe tok's kind =_= TOK_INT {uwu}
+                num_count ~> num_count +_+ 1 >_<
+            {owo}
+            vibe tok's kind =_= TOK_OP {uwu}
+                operator_count ~> operator_count +_+ 1 >_<
+            {owo}
+        {owo}
+    {owo}
+
+    cooked CompileResult {|
+        ok: tok_count </3 0,
+        token_count: tok_count,
+        keyword_count: kw_count,
+        ident_count: id_count,
+        int_count: num_count,
+        op_count: operator_count
+    |} >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  interpret_expr — Evaluate a simple arithmetic expression
+~//~  Format: "num OP num" or just "num"
+~//~ ═══════════════════════════════════════════════════════════════
+cook interpret_expr |$_$ source| ~> d-_-b {uwu}
+    jk chunk ~> source's split {{{ }}} // >_<
+    jk d-_-b wcount ~> #chunk >_<
+
+    ~//~ Single value
+    vibe wcount =_= 1 {uwu}
+        cooked word_to_num chunk@0 // >_<
+    {owo}
+
+    ~//~ Binary expression: left OP right
+    vibe wcount <=/3 3 {uwu}
+        jk d-_-b left ~> word_to_num chunk@0 // >_<
+        jk d-_-b op ~> word_to_binop chunk@1 // >_<
+        jk d-_-b right ~> word_to_num chunk@2 // >_<
+        cooked eval_binop left / op / right // >_<
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  compile_expr_to_bytes — Compile an expression to x86_64 machine code
+~//~  Generates a list of bytes representing executable instructions.
+~//~ ═══════════════════════════════════════════════════════════════
+cook compile_expr_to_bytes |$_$ source, $_$ target| ~> [d-_-b] {uwu}
+    jk chunk ~> source's split {{{ }}} // >_<
+    jk d-_-b wcount ~> #chunk >_<
+
+    jk [d-_-b] bytes ~> [0] >_<
+    withdraw bytes // >_<
+
+    vibe target =_= {{{x86_64}}} {uwu}
+        ~//~ --- x86_64 Backend ---
+        ~//~ Single value: MOV rax, val; RET
+        vibe wcount =_= 1 {uwu}
+            jk d-_-b val ~> word_to_num chunk@0 // >_<
+
+            ~//~ MOV rax, val (48 B8 [8 bytes])
+            yeet bytes / 72 // >_<
+            yeet bytes / 184 // >_<
+            jk d-_-b vi ~> 0 >_<
+            jk d-_-b temp ~> val >_<
+            doomscroll vi <3 8 {uwu}
+                jk d-_-b byte ~> temp &> 255 >_<
+                yeet bytes / byte // >_<
+                temp ~> temp /_/ 256 >_<
+                vi ~> vi +_+ 1 >_<
+            {owo}
+
+            ~//~ RET (C3)
+            yeet bytes / 195 // >_<
+            cooked bytes >_<
+        {owo}
+
+        ~//~ Binary expression: left OP right
+        vibe wcount <=/3 3 {uwu}
+            jk d-_-b left ~> word_to_num chunk@0 // >_<
+            jk d-_-b op ~> word_to_binop chunk@1 // >_<
+            jk d-_-b right ~> word_to_num chunk@2 // >_<
+
+            ~//~ 1. MOV rax, left (48 B8 [8 bytes])
+            yeet bytes / 72 // >_<
+            yeet bytes / 184 // >_<
+            jk d-_-b vi1 ~> 0 >_<
+            jk d-_-b temp1 ~> left >_<
+            doomscroll vi1 <3 8 {uwu}
+                jk d-_-b byte ~> temp1 &> 255 >_<
+                yeet bytes / byte // >_<
+                temp1 ~> temp1 /_/ 256 >_<
+                vi1 ~> vi1 +_+ 1 >_<
+            {owo}
+
+            ~//~ 2. MOV rcx, right (48 B9 [8 bytes])
+            yeet bytes / 72 // >_<
+            yeet bytes / 185 // >_<
+            jk d-_-b vi2 ~> 0 >_<
+            jk d-_-b temp2 ~> right >_<
+            doomscroll vi2 <3 8 {uwu}
+                jk d-_-b byte ~> temp2 &> 255 >_<
+                yeet bytes / byte // >_<
+                temp2 ~> temp2 /_/ 256 >_<
+                vi2 ~> vi2 +_+ 1 >_<
+            {owo}
+
+            ~//~ 3. Apply operation
+            vibe op =_= BINOP_ADD {uwu}
+                ~//~ ADD rax, rcx (48 01 C8)
+                yeet bytes / 72 // >_<
+                yeet bytes / 1 // >_<
+                yeet bytes / 200 // >_<
+            {owo}
+            vibe op =_= BINOP_SUB {uwu}
+                ~//~ SUB rax, rcx (48 29 C8)
+                yeet bytes / 72 // >_<
+                yeet bytes / 41 // >_<
+                yeet bytes / 200 // >_<
+            {owo}
+            vibe op =_= BINOP_MUL {uwu}
+                ~//~ IMUL rax, rcx (48 0F AF C1)
+                yeet bytes / 72 // >_<
+                yeet bytes / 15 // >_<
+                yeet bytes / 175 // >_<
+                yeet bytes / 193 // >_<
+            {owo}
+            vibe op =_= BINOP_DIV {uwu}
+                ~//~ CQO (48 99)
+                yeet bytes / 72 // >_<
+                yeet bytes / 153 // >_<
+                ~//~ IDIV rcx (48 F7 F9)
+                yeet bytes / 72 // >_<
+                yeet bytes / 247 // >_<
+                yeet bytes / 249 // >_<
+            {owo}
+
+            ~//~ 4. RET (C3)
+            yeet bytes / 195 // >_<
+            cooked bytes >_<
+        {owo}
+    {owo}
+
+    vibe target =_= {{{aarch64}}} {uwu}
+        ~//~ --- AArch64 Backend ---
+        ~//~ Single value: MOV x0, #val; RET
+        vibe wcount =_= 1 {uwu}
+            jk d-_-b val ~> word_to_num chunk@0 // >_<
+            ~//~ mov x0, #val -> 0xD2800000 | (val << 5) | 0
+            jk d-_-b inst ~> 3531603968 +_+ (val <<> 5) >_<
+            
+            yeet bytes / inst &> 255 // >_<
+            yeet bytes / (inst <>> 8) &> 255 // >_<
+            yeet bytes / (inst <>> 16) &> 255 // >_<
+            yeet bytes / (inst <>> 24) &> 255 // >_<
+
+            ~//~ ret -> C0 03 5F D6
+            yeet bytes / 192 // >_<
+            yeet bytes / 3 // >_<
+            yeet bytes / 95 // >_<
+            yeet bytes / 214 // >_<
+            cooked bytes >_<
+        {owo}
+
+        ~//~ Binary expression: left OP right
+        vibe wcount <=/3 3 {uwu}
+            jk d-_-b left ~> word_to_num chunk@0 // >_<
+            jk d-_-b op ~> word_to_binop chunk@1 // >_<
+            jk d-_-b right ~> word_to_num chunk@2 // >_<
+
+            ~//~ 1. mov x0, #left -> 0xD2800000 | (left << 5) | 0
+            jk d-_-b inst1 ~> 3531603968 +_+ (left <<> 5) >_<
+            yeet bytes / inst1 &> 255 // >_<
+            yeet bytes / (inst1 <>> 8) &> 255 // >_<
+            yeet bytes / (inst1 <>> 16) &> 255 // >_<
+            yeet bytes / (inst1 <>> 24) &> 255 // >_<
+
+            ~//~ 2. mov x1, #right -> 0xD2800000 | (right << 5) | 1
+            jk d-_-b inst2 ~> 3531603968 +_+ (right <<> 5) +_+ 1 >_<
+            yeet bytes / inst2 &> 255 // >_<
+            yeet bytes / (inst2 <>> 8) &> 255 // >_<
+            yeet bytes / (inst2 <>> 16) &> 255 // >_<
+            yeet bytes / (inst2 <>> 24) &> 255 // >_<
+
+            ~//~ 3. Apply operation
+            vibe op =_= BINOP_ADD {uwu}
+                ~//~ add x0, x0, x1 -> 0x8B010000 -> 00 00 01 8B
+                yeet bytes / 0 // >_<
+                yeet bytes / 0 // >_<
+                yeet bytes / 1 // >_<
+                yeet bytes / 139 // >_<
+            {owo}
+            vibe op =_= BINOP_SUB {uwu}
+                ~//~ sub x0, x0, x1 -> 0xCB010000 -> 00 00 01 CB
+                yeet bytes / 0 // >_<
+                yeet bytes / 0 // >_<
+                yeet bytes / 1 // >_<
+                yeet bytes / 203 // >_<
+            {owo}
+            vibe op =_= BINOP_MUL {uwu}
+                ~//~ madd x0, x0, x1, xzr -> 0x9B017C00 -> 00 7C 01 9B
+                yeet bytes / 0 // >_<
+                yeet bytes / 124 // >_<
+                yeet bytes / 1 // >_<
+                yeet bytes / 155 // >_<
+            {owo}
+            vibe op =_= BINOP_DIV {uwu}
+                ~//~ sdiv x0, x0, x1 -> 0x9AC10C00 -> 00 0C C1 9A
+                yeet bytes / 0 // >_<
+                yeet bytes / 12 // >_<
+                yeet bytes / 193 // >_<
+                yeet bytes / 154 // >_<
+            {owo}
+
+            ~//~ 4. ret -> C0 03 5F D6
+            yeet bytes / 192 // >_<
+            yeet bytes / 3 // >_<
+            yeet bytes / 95 // >_<
+            yeet bytes / 214 // >_<
+            cooked bytes >_<
+        {owo}
+    {owo}
+
+    cooked bytes >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Compiler info display
+~//~ ═══════════════════════════════════════════════════════════════
+cook compiler_version || ~> $_$ {uwu}
+    cooked {{{HR-Lang Compiler v0.1.0}}} >_<
+{owo}
+
+cook compiler_banner || {uwu}
+    ngl {{{═══════════════════════════════════════}}} >_<
+    ngl compiler_version // >_<
+    ngl {{{  Userspace meta-interpreter for HR-OS}}} >_<
+    ngl {{{═══════════════════════════════════════}}} >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Demo: compile and run sample programs
+~//~ ═══════════════════════════════════════════════════════════════
+cook compiler_demo || {uwu}
+    compiler_banner // >_<
+
+    ~//~ Demo 1: Tokenize and analyze a simple program
+    ngl {{{[Demo 1] Analyzing: og answer 42 ngl answer}}} >_<
+    jk CompileResult r1 ~> compile_and_analyze {{{og answer 42 ngl answer}}} // >_<
+    ngl {{{  Tokens:}}} >_<
+    ngl r1's token_count >_<
+    ngl {{{  Keywords:}}} >_<
+    ngl r1's keyword_count >_<
+    ngl {{{  Identifiers:}}} >_<
+    ngl r1's ident_count >_<
+    ngl {{{  Integers:}}} >_<
+    ngl r1's int_count >_<
+    ngl {{{  Success:}}} >_<
+    ngl r1's ok >_<
+
+    ~//~ Demo 2: Arithmetic via eval_binop
+    ngl {{{[Demo 2] Arithmetic evaluation}}} >_<
+    jk d-_-b sum_val ~> eval_binop 10 / BINOP_ADD / 32 // >_<
+    ngl {{{  10 +_+ 32 =}}} >_<
+    ngl sum_val >_<
+
+    jk d-_-b product ~> eval_binop 6 / BINOP_MUL / 7 // >_<
+    ngl {{{  6 *_* 7 =}}} >_<
+    ngl product >_<
+
+    jk d-_-b diff ~> eval_binop 100 / BINOP_SUB / 42 // >_<
+    ngl {{{  100 -_- 42 =}}} >_<
+    ngl diff >_<
+
+    jk d-_-b quot ~> eval_binop 100 / BINOP_DIV / 4 // >_<
+    ngl {{{  100 /_/ 4 =}}} >_<
+    ngl quot >_<
+
+    ~//~ Demo 3: Evaluate expressions through interpret_expr
+    ngl {{{[Demo 3] Interpreting expressions}}} >_<
+    jk d-_-b r3a ~> interpret_expr {{{10 +_+ 20}}} // >_<
+    ngl {{{  10 +_+ 20 =}}} >_<
+    ngl r3a >_<
+
+    jk d-_-b r3b ~> interpret_expr {{{7 *_* 6}}} // >_<
+    ngl {{{  7 *_* 6 =}}} >_<
+    ngl r3b >_<
+
+    jk d-_-b r3c ~> interpret_expr {{{42}}} // >_<
+    ngl {{{  42 =}}} >_<
+    ngl r3c >_<
+
+    ~//~ Demo 4: Analyze a complex program
+    ngl {{{[Demo 4] Analyzing complex program}}} >_<
+    jk CompileResult r4 ~> compile_and_analyze {{{cook factorial jk n 10 doomscroll n vibe n cooked ngl result}}} // >_<
+    ngl {{{  Tokens:}}} >_<
+    ngl r4's token_count >_<
+    ngl {{{  Keywords:}}} >_<
+    ngl r4's keyword_count >_<
+    ngl {{{  Identifiers:}}} >_<
+    ngl r4's ident_count >_<
+
+    ~//~ Demo 5: Division and edge case
+    ngl {{{[Demo 5] Division and edge cases}}} >_<
+    jk d-_-b r5 ~> eval_binop 100 / BINOP_DIV / 0 // >_<
+    ngl {{{  100 /_/ 0 (div by zero) =}}} >_<
+    ngl r5 >_<
+
+    ngl {{{═══════════════════════════════════════}}} >_<
+    ngl {{{  All demos completed successfully!}}} >_<
+    ngl {{{═══════════════════════════════════════}}} >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Entry point — run the demo when executed directly
+~//~ ═══════════════════════════════════════════════════════════════
+compiler_demo // >_<

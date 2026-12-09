@@ -1,0 +1,375 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  apps/supervisor.hr — Hardened Microkernel Process Supervisor
+~//~  Exact full-name matching, kernel-only sender==0 + DONE death
+~//~  verification, old port recycling, exponential backoff, and full
+~//~  re-application of IRQ privs, badged caps, and 128-bit sandbox.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ Policy entry layout (32 bytes = SUPERVISOR_POLICY_SIZE):
+~//~   +0:  pid              (u32)
+~//~   +4:  max_retries      (u32, 0 = unlimited)
+~//~   +8:  retry_count      (u32)
+~//~   +12: name_addr        (u32)
+~//~   +16: next_retry_tick  (u64, exponential crash-loop backoff)
+~//~   +24: last_port_id     (u32, recycled on crash)
+~//~   +28: deferred_pending (u32, 1 if awaiting backoff expiry)
+
+og d-_-b SUP_MSG_BUF       ~> 8880000 >_<
+og d-_-b SUP_POLL_BUF      ~> 8880000 >_<
+og d-_-b SUP_SB_W0_BASE    ~> 5443 >_<
+og d-_-b SUP_SB_W0_PIPE    ~> 10240 >_<
+og d-_-b SUP_SB_W0_SOCK    ~> 133169152 >_<
+og d-_-b SUP_SB_W0_FS      ~> 3221225472 >_<
+og d-_-b SUP_SB_W1_DAEMON  ~> 2251292800 >_<
+og d-_-b SUP_SB_W1_BROWSER ~> 2184183936 >_<
+og d-_-b SUP_SB_W2_VMO     ~> 67617023 >_<
+og d-_-b SUP_SB_W2_IRQ     ~> 14080 >_<
+og d-_-b SUP_MAX_BACKOFF   ~> 640 >_<
+
+cook supervisor_init |d-_-b sup_pid| ~> d-_-b {uwu}
+    fr d-_-b port_id ~> port_create sup_pid // >_<
+    vibe port_id <3 0 {uwu} cooked (0 -_- 1) >_< {owo}
+    hr_memory_write_u32 MEM_SUPERVISOR_STATE / port_id // >_<
+    hr_memory_write_u32 (MEM_SUPERVISOR_STATE +_+ 4) / sup_pid // >_<
+    hr_memory_write_u32 (MEM_SUPERVISOR_STATE +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (MEM_SUPERVISOR_STATE +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (MEM_SUPERVISOR_STATE +_+ 20) / 0 // >_<
+    proc_add_port sup_pid / port_id // >_<
+    hr_memory_write_u32 (MEM_SUPERVISOR_STATE +_+ 8) / 1 // >_<
+    cooked port_id >_<
+{owo}
+
+cook supervisor_add_policy |d-_-b child_pid, d-_-b max_retries, d-_-b name_addr| ~> d-_-b {uwu}
+    vibe (child_pid <=3 1) ||> (max_retries <3 0) {uwu} cooked (0 -_- 1) >_< {owo}
+    fr d-_-b count ~> hr_memory_read_u32 (MEM_SUPERVISOR_STATE +_+ 20) // >_<
+    vibe count <=/3 MAX_SUPERVISED_PROCS {uwu} cooked (0 -_- 1) >_< {owo}
+    fr d-_-b entry ~> MEM_SUPERVISOR_POLICY +_+ (count *_* SUPERVISOR_POLICY_SIZE) >_<
+    hr_memory_write_u32 entry / child_pid // >_<
+    hr_memory_write_u32 (entry +_+ 4) / max_retries // >_<
+    hr_memory_write_u32 (entry +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (entry +_+ 12) / name_addr // >_<
+    hr_memory_write_u64 (entry +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (entry +_+ 24) / (proc_get_port child_pid //) // >_<
+    hr_memory_write_u32 (entry +_+ 28) / 0 // >_<
+    hr_memory_write_u32 (MEM_SUPERVISOR_STATE +_+ 20) / (count +_+ 1) // >_<
+    cooked 0 >_<
+{owo}
+
+cook supervisor_find_policy |d-_-b child_pid| ~> d-_-b {uwu}
+    jk d-_-b count ~> hr_memory_read_u32 (MEM_SUPERVISOR_STATE +_+ 20) // >_<
+    vibe count </3 MAX_SUPERVISED_PROCS {uwu} count ~> MAX_SUPERVISED_PROCS >_< {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 count {uwu}
+        fr d-_-b entry ~> MEM_SUPERVISOR_POLICY +_+ (i *_* SUPERVISOR_POLICY_SIZE) >_<
+        vibe (hr_memory_read_u32 entry //) =_= child_pid {uwu}
+            cooked i >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook supervisor_find_pid_by_name |$_$ target_name| ~> d-_-b {uwu}
+    fr d-_-b target_ptr ~> target_name ~~~> d-_-b >_<
+    jk d-_-b count ~> hr_memory_read_u32 (MEM_SUPERVISOR_STATE +_+ 20) // >_<
+    vibe count </3 MAX_SUPERVISED_PROCS {uwu} count ~> MAX_SUPERVISED_PROCS >_< {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 count {uwu}
+        fr d-_-b entry ~> MEM_SUPERVISOR_POLICY +_+ (i *_* SUPERVISOR_POLICY_SIZE) >_<
+        fr d-_-b na ~> hr_memory_read_u32 (entry +_+ 12) // >_<
+        vibe (supervisor_str_match na / target_ptr //) =_= 1 {uwu}
+            cooked hr_memory_read_u32 entry // >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook supervisor_log_crash |d-_-b crashed_pid, d-_-b policy_idx, SerialPort serial| {uwu}
+    serial's print {{[SUPERVISOR] Process crashed: PID=}} // >_<
+    serial's print_num crashed_pid // >_<
+    vibe (policy_idx <=/3 0) &&> (policy_idx <3 MAX_SUPERVISED_PROCS) {uwu}
+        fr d-_-b entry ~> MEM_SUPERVISOR_POLICY +_+ (policy_idx *_* SUPERVISOR_POLICY_SIZE) >_<
+        fr d-_-b name_addr ~> hr_memory_read_u32 (entry +_+ 12) // >_<
+        vibe name_addr </3 0 {uwu}
+            serial's print {{ name=}} // >_<
+            jk d-_-b ni ~> 0 >_<
+            jk d-_-b nb ~> hr_memory_read_u8 name_addr // >_<
+            doomscroll (nb !_= 0) &&> (ni <3 31) {uwu}
+                serial's putchar nb // >_<
+                ni ~> ni +_+ 1 >_<
+                nb ~> hr_memory_read_u8 (name_addr +_+ ni) // >_<
+            {owo}
+        {owo}
+        serial's print {{ retries=}} // >_<
+        serial's print_num (hr_memory_read_u32 (entry +_+ 8) //) // >_<
+        fr d-_-b max_r ~> hr_memory_read_u32 (entry +_+ 4) // >_<
+        serial's print {{/}} // >_<
+        vibe max_r =_= 0 {uwu}
+            serial's print {{unlimited}} // >_<
+        {owo} mid {uwu}
+            serial's print_num max_r // >_<
+        {owo}
+    {owo}
+    serial's newline // >_<
+{owo}
+
+~//~ Exact bounded NUL-terminated string equality (rejects prefix spoofing like "net_evil"!)
+cook supervisor_str_match |d-_-b s1, d-_-b s2| ~> d-_-b {uwu}
+    vibe (s1 =_= 0) &&> (s2 =_= 0) {uwu} cooked 1 >_< {owo}
+    vibe (s1 <=3 0) ||> (s2 <=3 0) {uwu} cooked 0 >_< {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 64 {uwu}
+        fr d-_-b c1 ~> hr_memory_read_u8 (s1 +_+ i) // >_<
+        fr d-_-b c2 ~> hr_memory_read_u8 (s2 +_+ i) // >_<
+        vibe c1 !_= c2 {uwu} cooked 0 >_< {owo}
+        vibe c1 =_= 0 {uwu} cooked 1 >_< {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Reinitialize daemon by EXACT full name + restore IRQ ACLs, badged caps, and 128-bit sandbox!
+cook supervisor_reinit_driver |d-_-b name_addr, d-_-b new_pid| ~> d-_-b {uwu}
+    vibe (name_addr <=3 0) ||> (new_pid <=3 1) {uwu} cooked (0 -_- 1) >_< {owo}
+    fr d-_-b rw_cap ~> RIGHT_READ |> RIGHT_WRITE >_<
+    fr d-_-b browser_pid ~> supervisor_find_pid_by_name {{cosmobrowse.elf}} // >_<
+
+    vibe (supervisor_str_match name_addr / ({{net_drv}} ~~~> d-_-b) //) =_= 1 {uwu}
+        proc_grant_irq_priv new_pid // >_<
+        fr d-_-b np ~> net_drv_init new_pid // >_<
+        vibe (np </3 0) &&> (browser_pid </3 1) {uwu}
+            port_grant_badged np / new_pid / browser_pid / rw_cap / 10002 // >_<
+        {owo}
+        sandbox_enter_ext new_pid / (SUP_SB_W0_BASE |> SUP_SB_W0_SOCK) / SUP_SB_W1_DAEMON / (SUP_SB_W2_VMO |> SUP_SB_W2_IRQ) / 0 / SANDBOX_DENY_EPERM // >_<
+        cooked np >_<
+    {owo}
+    vibe (supervisor_str_match name_addr / ({{blk_drv}} ~~~> d-_-b) //) =_= 1 {uwu}
+        proc_grant_irq_priv new_pid // >_<
+        fr d-_-b bp ~> blk_drv_init new_pid // >_<
+        fr d-_-b exf_pid ~> supervisor_find_pid_by_name {{exfat_service}} // >_<
+        vibe (bp </3 0) &&> (exf_pid </3 1) {uwu}
+            port_grant_badged bp / new_pid / exf_pid / rw_cap / 4001 // >_<
+        {owo}
+        sandbox_enter_ext new_pid / SUP_SB_W0_BASE / SUP_SB_W1_DAEMON / (SUP_SB_W2_VMO |> SUP_SB_W2_IRQ) / 0 / SANDBOX_DENY_EPERM // >_<
+        cooked bp >_<
+    {owo}
+    vibe (supervisor_str_match name_addr / ({{hid_drv}} ~~~> d-_-b) //) =_= 1 {uwu}
+        proc_grant_irq_priv new_pid // >_<
+        fr d-_-b hp ~> hid_drv_init new_pid // >_<
+        vibe (hp </3 0) &&> (browser_pid </3 1) {uwu}
+            port_grant_badged hp / new_pid / browser_pid / rw_cap / 10003 // >_<
+        {owo}
+        sandbox_enter_ext new_pid / SUP_SB_W0_BASE / SUP_SB_W1_DAEMON / (SUP_SB_W2_VMO |> SUP_SB_W2_IRQ) / 0 / SANDBOX_DENY_EPERM // >_<
+        cooked hp >_<
+    {owo}
+    vibe (supervisor_str_match name_addr / ({{gpu_drv}} ~~~> d-_-b) //) =_= 1 {uwu}
+        proc_grant_irq_priv new_pid // >_<
+        fr d-_-b gp ~> gpu_drv_init new_pid // >_<
+        sandbox_enter_ext new_pid / SUP_SB_W0_BASE / SUP_SB_W1_DAEMON / (SUP_SB_W2_VMO |> SUP_SB_W2_IRQ) / 0 / SANDBOX_DENY_EPERM // >_<
+        cooked gp >_<
+    {owo}
+    vibe (supervisor_str_match name_addr / ({{serial_drv}} ~~~> d-_-b) //) =_= 1 {uwu}
+        proc_grant_irq_priv new_pid // >_<
+        fr d-_-b sp ~> serial_drv_init new_pid // >_<
+        sandbox_enter_ext new_pid / SUP_SB_W0_BASE / SUP_SB_W1_DAEMON / (SUP_SB_W2_VMO |> SUP_SB_W2_IRQ) / 0 / SANDBOX_DENY_EPERM // >_<
+        cooked sp >_<
+    {owo}
+    vibe ((supervisor_str_match name_addr / ({{exfat_service}} ~~~> d-_-b) //) =_= 1) ||> ((supervisor_str_match name_addr / ({{fs_server}} ~~~> d-_-b) //) =_= 1) {uwu}
+        fs_server_init new_pid // >_<
+        fr d-_-b fp ~> fs_server_get_port // >_<
+        fr d-_-b usb_pid ~> supervisor_find_pid_by_name {{usb_storage_srv}} // >_<
+        vibe (fp </3 0) &&> (usb_pid </3 1) {uwu}
+            port_grant_badged fp / new_pid / usb_pid / rw_cap / 5001 // >_<
+        {owo}
+        vibe (fp </3 0) &&> (browser_pid </3 1) {uwu}
+            port_grant_badged fp / new_pid / browser_pid / rw_cap / 10001 // >_<
+        {owo}
+        sandbox_enter_ext new_pid / (SUP_SB_W0_BASE |> SUP_SB_W0_FS) / SUP_SB_W1_DAEMON / SUP_SB_W2_VMO / 0 / SANDBOX_DENY_EPERM // >_<
+        cooked fp >_<
+    {owo}
+    vibe (supervisor_str_match name_addr / ({{usb_storage_srv}} ~~~> d-_-b) //) =_= 1 {uwu}
+        proc_grant_irq_priv new_pid // >_<
+        fr d-_-b up ~> usb_msd_init new_pid // >_<
+        sandbox_enter_ext new_pid / SUP_SB_W0_BASE / SUP_SB_W1_DAEMON / (SUP_SB_W2_VMO |> SUP_SB_W2_IRQ) / 0 / SANDBOX_DENY_EPERM // >_<
+        cooked up >_<
+    {owo}
+    vibe (supervisor_str_match name_addr / ({{hrcode_dbg_srv}} ~~~> d-_-b) //) =_= 1 {uwu}
+        vs6_backend_init new_pid // >_<
+        fr d-_-b dp ~> port_create new_pid // >_<
+        vibe dp </3 0 {uwu}
+            proc_add_port new_pid / dp // >_<
+            vibe browser_pid </3 1 {uwu}
+                port_grant_badged dp / new_pid / browser_pid / rw_cap / 10004 // >_<
+            {owo}
+        {owo}
+        sandbox_enter_ext new_pid / (SUP_SB_W0_BASE |> SUP_SB_W0_PIPE) / SUP_SB_W1_DAEMON / SUP_SB_W2_VMO / 0 / SANDBOX_DENY_EPERM // >_<
+        cooked dp >_<
+    {owo}
+    vibe (supervisor_str_match name_addr / ({{cosmobrowse.elf}} ~~~> d-_-b) //) =_= 1 {uwu}
+        fr d-_-b brp ~> port_create new_pid // >_<
+        vibe brp </3 0 {uwu} proc_add_port new_pid / brp // >_< {owo}
+        sandbox_enter_ext new_pid / (SUP_SB_W0_BASE |> SUP_SB_W0_FS |> SUP_SB_W0_SOCK |> SUP_SB_W0_PIPE) / SUP_SB_W1_BROWSER / SUP_SB_W2_VMO / 0 / SANDBOX_DENY_SIGSYS // >_<
+        cooked brp >_<
+    {owo}
+    ~//~ Unknown service name: still apply tight default confinement, never invoke mismatched driver!
+    sandbox_enter_ext new_pid / SUP_SB_W0_BASE / SUP_SB_W1_DAEMON / SUP_SB_W2_VMO / 0 / SANDBOX_DENY_EPERM // >_<
+    cooked 0 >_<
+{owo}
+
+cook supervisor_backoff_delay |d-_-b retry_count| ~> d-_-b {uwu}
+    jk d-_-b shift ~> retry_count >_<
+    vibe shift <3 0 {uwu} shift ~> 0 >_< {owo}
+    vibe shift </3 6 {uwu} shift ~> 6 >_< {owo}
+    fr d-_-b delay ~> (1 <<> shift) *_* 10 >_<
+    vibe delay </3 SUP_MAX_BACKOFF {uwu} cooked SUP_MAX_BACKOFF >_< {owo}
+    cooked delay >_<
+{owo}
+
+cook supervisor_restart_process |d-_-b policy_idx, SerialPort serial| ~> d-_-b {uwu}
+    vibe (policy_idx <3 0) ||> (policy_idx <=/3 MAX_SUPERVISED_PROCS) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b entry ~> MEM_SUPERVISOR_POLICY +_+ (policy_idx *_* SUPERVISOR_POLICY_SIZE) >_<
+    fr d-_-b old_pid ~> hr_memory_read_u32 entry // >_<
+    fr d-_-b max_retries ~> hr_memory_read_u32 (entry +_+ 4) // >_<
+    fr d-_-b retry_count ~> hr_memory_read_u32 (entry +_+ 8) // >_<
+    vibe (max_retries !_= 0) &&> (retry_count <=/3 max_retries) {uwu}
+        serial's print {{[SUPERVISOR] Max retries exhausted for policy #}} // >_<
+        serial's print_num policy_idx // >_<
+        serial's newline // >_<
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Enforce exponential crash-loop backoff on repeated rapid failures
+    fr d-_-b now_tick ~> hr_get_ticks // >_<
+    fr d-_-b next_allowed ~> hr_memory_read_u64 (entry +_+ 16) // >_<
+    vibe (next_allowed </3 0) &&> (now_tick </3 0) &&> (now_tick <3 next_allowed) {uwu}
+        hr_memory_write_u32 (entry +_+ 28) / 1 // >_<
+        cooked ERR_EAGAIN >_<
+    {owo}
+
+    fr d-_-b name_addr ~> hr_memory_read_u32 (entry +_+ 12) // >_<
+    vibe name_addr <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    ~//~ Recycle old daemon port and zombie process slot so neither ports nor PIDs exhaust!
+    fr d-_-b old_port ~> hr_memory_read_u32 (entry +_+ 24) // >_<
+    vibe old_port </3 0 {uwu}
+        vibe (port_get_owner old_port //) =_= old_pid {uwu}
+            port_destroy old_port / 1 // >_<
+        {owo}
+        hr_memory_write_u32 (entry +_+ 24) / 0 // >_<
+    {owo}
+    fr d-_-b old_base ~> proc_find_base old_pid // >_<
+    vibe old_base !_= 0 {uwu}
+        vibe (hr_memory_read_u32 (old_base +_+ 4) //) =_= PROC_STATE_DONE {uwu}
+            hr_memory_write_u32 (old_base +_+ 4) / PROC_STATE_UNUSED // >_<
+            hr_memory_write_u32 (MEM_PID_SLOT_MAP +_+ ((old_pid &> 63) *_* 4)) / 0 // >_<
+            proc_bump_generation old_pid // >_<
+        {owo}
+    {owo}
+
+    fr d-_-b new_pid ~> proc_create (name_addr ~~~> $_$) // >_<
+    vibe new_pid <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b next_delay ~> supervisor_backoff_delay retry_count // >_<
+    hr_memory_write_u32 (entry +_+ 8) / (retry_count +_+ 1) // >_<
+    hr_memory_write_u32 entry / new_pid // >_<
+    hr_memory_write_u64 (entry +_+ 16) / (now_tick +_+ next_delay) // >_<
+    hr_memory_write_u32 (entry +_+ 28) / 0 // >_<
+    hr_memory_write_u32 (MEM_SUPERVISOR_STATE +_+ 16) / ((hr_memory_read_u32 (MEM_SUPERVISOR_STATE +_+ 16) //) +_+ 1) // >_<
+
+    fr d-_-b new_port ~> supervisor_reinit_driver name_addr / new_pid // >_<
+    vibe new_port </3 0 {uwu}
+        hr_memory_write_u32 (entry +_+ 24) / new_port // >_<
+    {owo} mid {uwu}
+        hr_memory_write_u32 (entry +_+ 24) / (proc_get_port new_pid //) // >_<
+    {owo}
+
+    serial's print {{[SUPERVISOR] Restarted process, new PID=}} // >_<
+    serial's print_num new_pid // >_<
+    serial's newline // >_<
+    cooked new_pid >_<
+{owo}
+
+~//~ Verify crashed_pid is genuinely in PROC_STATE_DONE/ZOMBIE before revoking/restarting!
+cook supervisor_handle_death |d-_-b crashed_pid, SerialPort serial| {uwu}
+    vibe (crashed_pid <=3 1) ||> (crashed_pid <=/3 MAX_PROCS) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b pstate ~> proc_get_state crashed_pid // >_<
+    vibe (pstate !_= PROC_STATE_DONE) &&> (pstate !_= PROC_STATE_ZOMBIE) {uwu}
+        cooked >_<
+    {owo}
+    hr_memory_write_u32 (MEM_SUPERVISOR_STATE +_+ 12) / ((hr_memory_read_u32 (MEM_SUPERVISOR_STATE +_+ 12) //) +_+ 1) // >_<
+    fr d-_-b policy_idx ~> supervisor_find_policy crashed_pid // >_<
+    supervisor_log_crash crashed_pid / policy_idx / serial // >_<
+    cap_revoke_by_pid crashed_pid // >_<
+    irq_detach_pid crashed_pid // >_<
+    vibe policy_idx <=/3 0 {uwu}
+        supervisor_restart_process policy_idx / serial // >_<
+    {owo}
+{owo}
+
+~//~ Process one supervisor IPC message; MSG_TYPE_PROC_DEATH MUST originate from kernel (sender == 0)!
+cook supervisor_handle_msg |d-_-b port_id, d-_-b sup_pid, SerialPort serial| ~> d-_-b {uwu}
+    fr d-_-b cap ~> port_get_cap port_id // >_<
+    fr d-_-b sender ~> port_recv port_id / sup_pid / cap / SUP_MSG_BUF / (SUP_MSG_BUF +_+ 4) / (SUP_MSG_BUF +_+ 8) / (SUP_MSG_BUF +_+ 12) / (SUP_MSG_BUF +_+ 16) // >_<
+    vibe sender <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b msg_type ~> hr_memory_read_u32 SUP_MSG_BUF // >_<
+    fr d-_-b p0 ~> hr_memory_read_u32 (SUP_MSG_BUF +_+ 4) // >_<
+    vibe (msg_type =_= MSG_TYPE_PROC_DEATH) &&> (sender =_= 0) {uwu}
+        supervisor_handle_death p0 / serial // >_<
+        cooked 0 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook supervisor_total_crashes || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 (MEM_SUPERVISOR_STATE +_+ 12) // >_<
+{owo}
+
+cook supervisor_total_restarts || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 (MEM_SUPERVISOR_STATE +_+ 16) // >_<
+{owo}
+
+cook supervisor_policy_count || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 (MEM_SUPERVISOR_STATE +_+ 20) // >_<
+{owo}
+
+cook supervisor_is_ready || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 (MEM_SUPERVISOR_STATE +_+ 8) // >_<
+{owo}
+
+cook supervisor_get_port || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_SUPERVISOR_STATE // >_<
+{owo}
+
+cook supervisor_poll || ~> d-_-b {uwu}
+    vibe (hr_memory_read_u32 (MEM_SUPERVISOR_STATE +_+ 8) //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    jk SerialPort serial ~> serial_create // >_<
+    ~//~ Complete any backoff-deferred restarts whose cooldown has elapsed
+    fr d-_-b now_tick ~> hr_get_ticks // >_<
+    jk d-_-b count ~> hr_memory_read_u32 (MEM_SUPERVISOR_STATE +_+ 20) // >_<
+    vibe count </3 MAX_SUPERVISED_PROCS {uwu} count ~> MAX_SUPERVISED_PROCS >_< {owo}
+    jk d-_-b pi ~> 0 >_<
+    doomscroll pi <3 count {uwu}
+        fr d-_-b entry ~> MEM_SUPERVISOR_POLICY +_+ (pi *_* SUPERVISOR_POLICY_SIZE) >_<
+        vibe (hr_memory_read_u32 (entry +_+ 28) //) !_= 0 {uwu}
+            vibe now_tick <=/3 (hr_memory_read_u64 (entry +_+ 16) //) {uwu}
+                supervisor_restart_process pi / serial // >_<
+            {owo}
+        {owo}
+        pi ~> pi +_+ 1 >_<
+    {owo}
+    fr d-_-b port_id ~> hr_memory_read_u32 MEM_SUPERVISOR_STATE // >_<
+    fr d-_-b sup_pid ~> hr_memory_read_u32 (MEM_SUPERVISOR_STATE +_+ 4) // >_<
+    cooked supervisor_handle_msg port_id / sup_pid / serial // >_<
+{owo}

@@ -1,0 +1,173 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  userspace/fs/exfat_ls.hr — ExFAT directory listing
+~//~  Lists root or arbitrary subdirectory entries into a memory buffer.
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b DIRLIST_ENTRY_SIZE  ~> 64 >_<
+og d-_-b DIRLIST_NAME_MAX    ~> 32 >_<
+og d-_-b DIRLIST_MAX_ENTRIES ~> 375 >_<
+
+~//~ ── List arbitrary directory entries (FAT-chained or NoFatChain) ──
+cook exfat_list_dir_bounded |d-_-b start_cluster, d-_-b stream_flags, d-_-b dir_data_len, d-_-b out_buf, d-_-b max_entries| ~> d-_-b {uwu}
+    vibe (out_buf <=3 0) ||> (max_entries <3 0) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b is_init ~> exfat_is_initialized // >_<
+    fr d-_-b bpc ~> exfat_get_bytes_per_cluster // >_<
+    fr d-_-b cluster_count ~> exfat_get_cluster_count // >_<
+    vibe (is_init =_= 0) ||> (bpc <3 EXFAT_DIR_ENTRY_SIZE) ||> (bpc </3 32768) ||> (cluster_count <=3 0) ||> (cluster_count </3 2147483645) {uwu}
+        cooked (0 -_- 5) >_<
+    {owo}
+    vibe max_entries =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b effective_max ~> max_entries >_<
+    vibe effective_max </3 DIRLIST_MAX_ENTRIES {uwu}
+        effective_max ~> DIRLIST_MAX_ENTRIES >_<
+    {owo}
+
+    fr d-_-b max_cluster_id ~> cluster_count +_+ EXFAT_FIRST_DATA_CLUST >_<
+    vibe (start_cluster <3 EXFAT_FIRST_DATA_CLUST) ||> (start_cluster <=/3 max_cluster_id) {uwu}
+        cooked (0 -_- 5) >_<
+    {owo}
+    fr d-_-b no_fat ~> stream_flags &> 2 >_<
+    jk d-_-b nfc_clusters ~> 1 >_<
+    vibe (no_fat !_= 0) &&> (dir_data_len </3 0) {uwu}
+        nfc_clusters ~> (dir_data_len +_+ bpc -_- 1) /_/ bpc >_<
+    {owo}
+
+    jk d-_-b cur_cluster ~> start_cluster >_<
+    jk d-_-b entry_count ~> 0 >_<
+    jk d-_-b steps ~> 0 >_<
+    jk d-_-b in_file_set ~> 0 >_<
+    jk d-_-b file_attrs ~> 0 >_<
+    jk d-_-b file_size ~> 0 >_<
+    jk d-_-b name_len ~> 0 >_<
+    jk d-_-b name_chars_written ~> 0 >_<
+    jk d-_-b cur_out_addr ~> 0 >_<
+
+    doomscroll cur_cluster !_= EXFAT_FAT_EOC {uwu}
+        vibe (cur_cluster <3 EXFAT_FIRST_DATA_CLUST) ||> (cur_cluster <=/3 max_cluster_id) ||> (cur_cluster =_= EXFAT_FAT_BAD) ||> (steps <=/3 cluster_count) {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+
+        fr d-_-b rd_result ~> exfat_read_cluster cur_cluster / MEM_EXFAT_CLUST // >_<
+        vibe rd_result !_= 0 {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+
+        fr d-_-b entries_per_cluster ~> bpc /_/ EXFAT_DIR_ENTRY_SIZE >_<
+        jk d-_-b ei ~> 0 >_<
+
+        doomscroll ei <3 entries_per_cluster {uwu}
+            fr d-_-b entry_addr ~> MEM_EXFAT_CLUST +_+ ei *_* EXFAT_DIR_ENTRY_SIZE >_<
+            fr d-_-b entry_type ~> hr_memory_read_u8 entry_addr // >_<
+
+            vibe entry_type =_= EXFAT_ENTRY_UNUSED {uwu}
+                cooked entry_count >_<
+            {owo}
+
+            vibe entry_type =_= EXFAT_ENTRY_FILE {uwu}
+                vibe entry_count <=/3 effective_max {uwu}
+                    cooked entry_count >_<
+                {owo}
+                in_file_set ~> 1 >_<
+                name_len ~> 0 >_<
+                name_chars_written ~> 0 >_<
+                file_attrs ~> buf_read_u16 entry_addr / 4 // >_<
+                cur_out_addr ~> out_buf +_+ entry_count *_* DIRLIST_ENTRY_SIZE >_<
+                jk d-_-b zi ~> 0 >_<
+                doomscroll zi <3 DIRLIST_ENTRY_SIZE {uwu}
+                    hr_memory_write_u8 cur_out_addr +_+ zi / 0 // >_<
+                    zi ~> zi +_+ 1 >_<
+                {owo}
+                hr_memory_write_u32 cur_out_addr / file_attrs // >_<
+            {owo}
+
+            vibe entry_type =_= EXFAT_ENTRY_STREAM {uwu}
+                vibe in_file_set =_= 1 {uwu}
+                    name_len ~> hr_memory_read_u8 entry_addr +_+ 3 // >_<
+                    file_size ~> buf_read_u32 entry_addr / 8 // >_<
+                    hr_memory_write_u32 cur_out_addr +_+ 4 / file_size // >_<
+                    in_file_set ~> 2 >_<
+                {owo} mid {uwu}
+                    in_file_set ~> 0 >_<
+                {owo}
+            {owo}
+
+            vibe entry_type =_= EXFAT_ENTRY_FILENAME {uwu}
+                vibe in_file_set =_= 2 {uwu}
+                    jk d-_-b ci ~> 0 >_<
+                    doomscroll ci <3 15 {uwu}
+                        vibe name_chars_written <3 name_len {uwu}
+                            vibe name_chars_written <3 DIRLIST_NAME_MAX -_- 1 {uwu}
+                                fr d-_-b utf16_lo ~> hr_memory_read_u8 entry_addr +_+ 2 +_+ ci *_* 2 // >_<
+                                vibe utf16_lo !_= 0 {uwu}
+                                    hr_memory_write_u8 cur_out_addr +_+ 8 +_+ name_chars_written / utf16_lo // >_<
+                                    name_chars_written ~> name_chars_written +_+ 1 >_<
+                                {owo}
+                            {owo}
+                        {owo}
+                        ci ~> ci +_+ 1 >_<
+                    {owo}
+
+                    jk d-_-b target_name_len ~> name_len >_<
+                    vibe target_name_len </3 (DIRLIST_NAME_MAX -_- 1) {uwu}
+                        target_name_len ~> DIRLIST_NAME_MAX -_- 1 >_<
+                    {owo}
+                    vibe name_chars_written <=/3 target_name_len {uwu}
+                        hr_memory_write_u8 cur_out_addr +_+ 8 +_+ name_chars_written / 0 // >_<
+                        entry_count ~> entry_count +_+ 1 >_<
+                        in_file_set ~> 0 >_<
+                        vibe entry_count <=/3 effective_max {uwu}
+                            cooked entry_count >_<
+                        {owo}
+                    {owo}
+                {owo} mid {uwu}
+                    in_file_set ~> 0 >_<
+                {owo}
+            {owo}
+
+            vibe entry_type !_= EXFAT_ENTRY_FILE {uwu}
+                vibe entry_type !_= EXFAT_ENTRY_STREAM {uwu}
+                    vibe entry_type !_= EXFAT_ENTRY_FILENAME {uwu}
+                        in_file_set ~> 0 >_<
+                    {owo}
+                {owo}
+            {owo}
+
+            ei ~> ei +_+ 1 >_<
+        {owo}
+
+        steps ~> steps +_+ 1 >_<
+        vibe no_fat !_= 0 {uwu}
+            vibe steps <=/3 nfc_clusters {uwu}
+                cur_cluster ~> EXFAT_FAT_EOC >_<
+            {owo} mid {uwu}
+                cur_cluster ~> cur_cluster +_+ 1 >_<
+            {owo}
+        {owo} mid {uwu}
+            fr d-_-b next_cl ~> exfat_get_next_cluster cur_cluster // >_<
+            vibe next_cl =_= cur_cluster {uwu}
+                cooked (0 -_- 5) >_<
+            {owo}
+            vibe next_cl <=/3 0xFFFFFFF8 {uwu}
+                cur_cluster ~> EXFAT_FAT_EOC >_<
+            {owo} mid {uwu}
+                cur_cluster ~> next_cl >_<
+            {owo}
+        {owo}
+    {owo}
+
+    cooked entry_count >_<
+{owo}
+
+~//~ ── List root directory entries (bounded) ──────────────────────
+cook exfat_list_root_dir_bounded |d-_-b out_buf, d-_-b max_entries| ~> d-_-b {uwu}
+    cooked exfat_list_dir_bounded (exfat_get_root_cluster //) / 0 / 0 / out_buf / max_entries // >_<
+{owo}
+
+~//~ ── List root directory entries ────────────────────────────────
+cook exfat_list_root_dir |d-_-b out_buf| ~> d-_-b {uwu}
+    cooked exfat_list_root_dir_bounded out_buf / DIRLIST_MAX_ENTRIES // >_<
+{owo}

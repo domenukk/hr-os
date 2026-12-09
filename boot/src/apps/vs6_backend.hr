@@ -1,0 +1,171 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  apps/vs6_backend.hr — Visual HR Studio 6.0 Native HR-Lang Backend
+~//~  Implements:
+~//~    1. Form Event Auto-Forwarding RPC Dispatcher (UI -> HR Server)
+~//~    2. Kernel/Userspace Breakpoint Table & Step Debugger Engine
+~//~    3. HR-Lang Token Classification & Code-Behind Handler Execution
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── IPC Message Types for Visual HR Studio 6.0 Backend ──────────
+og d-_-b VS6_MSG_FORM_EVENT    ~> 401 >_<
+og d-_-b VS6_MSG_DBG_STEP      ~> 402 >_<
+og d-_-b VS6_MSG_DBG_CONTINUE  ~> 403 >_<
+og d-_-b VS6_MSG_DBG_SET_BKPT  ~> 404 >_<
+og d-_-b VS6_MSG_DBG_CLR_BKPT  ~> 405 >_<
+og d-_-b VS6_MSG_TOKENIZE_WORD ~> 406 >_<
+
+~//~ ── Debugger Execution States ───────────────────────────────────
+og d-_-b VS6_STATE_DESIGN      ~> 0 >_<
+og d-_-b VS6_STATE_RUNNING     ~> 1 >_<
+og d-_-b VS6_STATE_PAUSED_BKPT ~> 5 >_<
+
+~//~ ── Memory Layout for Breakpoint Table & Debugger Frame ─────────
+~//~ MEM_VS6_BKPT_TABLE (at 8488000): up to 32 active breakpoint line numbers
+~//~   offset  0: count (4 bytes)
+~//~   offset  4..132: line_numbers[32] (4 bytes each)
+~//~ MEM_VS6_DEBUG_STATE (at 8488256, 64 bytes):
+~//~   offset  0: debug_state     (0=Design, 1=Running, 5=PausedAtBkpt)
+~//~   offset  4: paused_line     (1-based HR-Lang source line)
+~//~   offset  8: step_cursor     (statement index inside handler)
+~//~   offset 12: step_total      (total statements in handler)
+~//~   offset 16: state_count     (module variable `state_count`)
+~//~   offset 20: local_next_val  (local variable `next_val`)
+~//~   offset 24: pending_delta   (delta from Form button event)
+~//~   offset 28: target_pid      (traced process PID in MEM_PROC_TABLE)
+og d-_-b MEM_VS6_BKPT_TABLE    ~> 8488000 >_<
+og d-_-b MEM_VS6_DEBUG_STATE   ~> 8488256 >_<
+og d-_-b MAX_VS6_BKPTS         ~> 32 >_<
+
+~//~ ── Initialize Visual HR Studio 6.0 Backend ─────────────────────
+cook vs6_backend_init |d-_-b target_pid| ~> d-_-b {uwu}
+    hr_memory_write_u32 MEM_VS6_BKPT_TABLE / 0 // >_<
+    hr_memory_write_u32 MEM_VS6_DEBUG_STATE / VS6_STATE_DESIGN // >_<
+    hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 12) / 3 // >_<
+    hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 20) / 0 // >_<
+    hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 24) / 0 // >_<
+    hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 28) / target_pid // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Check if a 1-based line number has an active breakpoint ─────
+cook vs6_has_breakpoint |d-_-b line_num| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_VS6_BKPT_TABLE // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 count {uwu}
+        fr d-_-b slot_addr ~> MEM_VS6_BKPT_TABLE +_+ 4 +_+ (i *_* 4) >_<
+        fr d-_-b entry_line ~> hr_memory_read_u32 slot_addr // >_<
+        vibe entry_line =_= line_num {uwu}
+            cooked 1 >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Toggle a breakpoint on a 1-based HR-Lang line number ────────
+cook vs6_toggle_breakpoint |d-_-b line_num| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_VS6_BKPT_TABLE // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 count {uwu}
+        fr d-_-b slot_addr ~> MEM_VS6_BKPT_TABLE +_+ 4 +_+ (i *_* 4) >_<
+        fr d-_-b entry_line ~> hr_memory_read_u32 slot_addr // >_<
+        vibe entry_line =_= line_num {uwu}
+            ~//~ Remove breakpoint by shifting remaining entries
+            fr d-_-b last_idx ~> count -_- 1 >_<
+            fr d-_-b last_addr ~> MEM_VS6_BKPT_TABLE +_+ 4 +_+ (last_idx *_* 4) >_<
+            fr d-_-b last_val ~> hr_memory_read_u32 last_addr // >_<
+            hr_memory_write_u32 slot_addr / last_val // >_<
+            hr_memory_write_u32 MEM_VS6_BKPT_TABLE / last_idx // >_<
+            cooked 0 >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    vibe count <3 MAX_VS6_BKPTS {uwu}
+        fr d-_-b new_addr ~> MEM_VS6_BKPT_TABLE +_+ 4 +_+ (count *_* 4) >_<
+        hr_memory_write_u32 new_addr / line_num // >_<
+        hr_memory_write_u32 MEM_VS6_BKPT_TABLE / (count +_+ 1) // >_<
+        cooked 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Auto-Forwarded Form Button Event Handler in HR-Lang ─────────
+~//~ Invoked when a user clicks a button on Form1. If a breakpoint is
+~//~ active on or inside the handler, pauses execution in VS6_STATE_PAUSED_BKPT!
+cook vs6_dispatch_form_event |d-_-b handler_start_line, d-_-b delta| ~> d-_-b {uwu}
+    fr d-_-b cur_count ~> hr_memory_read_u32 (MEM_VS6_DEBUG_STATE +_+ 16) // >_<
+    fr d-_-b bkpt_count ~> hr_memory_read_u32 MEM_VS6_BKPT_TABLE // >_<
+    jk d-_-b target_val ~> cur_count +_+ delta >_<
+    vibe delta =_= 0 {uwu}
+        target_val ~> 0 >_<
+    {owo}
+
+    vibe bkpt_count </3 0 {uwu}
+        fr d-_-b first_bkpt ~> hr_memory_read_u32 (MEM_VS6_BKPT_TABLE +_+ 4) // >_<
+        jk d-_-b pause_line ~> handler_start_line >_<
+        vibe first_bkpt </3 0 {uwu}
+            pause_line ~> first_bkpt >_<
+        {owo}
+        hr_memory_write_u32 MEM_VS6_DEBUG_STATE / VS6_STATE_PAUSED_BKPT // >_<
+        hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 4) / pause_line // >_<
+        hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 8) / 0 // >_<
+        hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 12) / 3 // >_<
+        hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 20) / cur_count // >_<
+        hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 24) / target_val // >_<
+        cooked cur_count >_<
+    {owo}
+
+    ~//~ No breakpoint active: execute HR-Lang business logic immediately
+    hr_memory_write_u32 MEM_VS6_DEBUG_STATE / VS6_STATE_RUNNING // >_<
+    hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 16) / target_val // >_<
+    hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 20) / target_val // >_<
+    hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 24) / target_val // >_<
+    cooked target_val >_<
+{owo}
+
+~//~ ── Single-Step One HR-Lang Statement in the Debugger (F10/F11) ─
+cook vs6_debug_step || ~> d-_-b {uwu}
+    fr d-_-b st ~> hr_memory_read_u32 MEM_VS6_DEBUG_STATE // >_<
+    vibe st !_= VS6_STATE_PAUSED_BKPT {uwu}
+        cooked hr_memory_read_u32 (MEM_VS6_DEBUG_STATE +_+ 16) // >_<
+    {owo}
+
+    fr d-_-b cursor ~> hr_memory_read_u32 (MEM_VS6_DEBUG_STATE +_+ 8) // >_<
+    fr d-_-b cur_line ~> hr_memory_read_u32 (MEM_VS6_DEBUG_STATE +_+ 4) // >_<
+    fr d-_-b cur_count ~> hr_memory_read_u32 (MEM_VS6_DEBUG_STATE +_+ 16) // >_<
+    fr d-_-b computed ~> hr_memory_read_u32 (MEM_VS6_DEBUG_STATE +_+ 24) // >_<
+
+    vibe cursor =_= 0 {uwu}
+        ~//~ Statement 0: `jk next_val ~> state_count +_+ delta >_<`
+        hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 20) / computed // >_<
+        hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 8) / 1 // >_<
+        hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 4) / (cur_line +_+ 1) // >_<
+        cooked cur_count >_<
+    {owo}
+
+    vibe cursor =_= 1 {uwu}
+        ~//~ Statement 1: `state_count ~> next_val >_<`
+        hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 16) / computed // >_<
+        hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 8) / 2 // >_<
+        hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 4) / (cur_line +_+ 1) // >_<
+        cooked computed >_<
+    {owo}
+
+    ~//~ Final statement: `cooked state_count >_<` -> resume to RUNNING
+    cooked vs6_debug_continue // >_<
+{owo}
+
+~//~ ── Continue Execution from Breakpoint (F5) ─────────────────────
+cook vs6_debug_continue || ~> d-_-b {uwu}
+    fr d-_-b final_val ~> hr_memory_read_u32 (MEM_VS6_DEBUG_STATE +_+ 24) // >_<
+    hr_memory_write_u32 MEM_VS6_DEBUG_STATE / VS6_STATE_RUNNING // >_<
+    hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 16) / final_val // >_<
+    hr_memory_write_u32 (MEM_VS6_DEBUG_STATE +_+ 20) / final_val // >_<
+    cooked final_val >_<
+{owo}

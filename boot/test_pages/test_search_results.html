@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>HR-OS Search Results</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #0f172a;
+      color: #f8fafc;
+      font-family: sans-serif;
+      padding: 30px;
+    }
+    .header {
+      border-bottom: 2px solid #334155;
+      padding-bottom: 16px;
+      margin-bottom: 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    h1 {
+      color: #60a5fa;
+      font-size: 22px;
+    }
+    .results-container {
+      max-width: 800px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .result-card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 18px;
+    }
+    .result-title {
+      font-size: 18px;
+      color: #38bdf8;
+      margin-bottom: 6px;
+      text-decoration: none;
+      font-weight: bold;
+      display: block;
+    }
+    .result-snippet {
+      color: #cbd5e1;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .query-highlight {
+      color: #4ade80;
+      font-weight: bold;
+    }
+    .token {
+      margin-top: 24px;
+      font-family: monospace;
+      font-size: 12px;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>Search Results for: <span class="query-highlight" id="query-display">hros-operating-system</span></h1>
+    <a href="test_search.html" style="color:#94a3b8; text-decoration:none; font-size:14px;">&larr; New Search</a>
+  </div>
+
+  <div class="results-container">
+    <div class="result-card">
+      <a href="#" class="result-title">HR-OS Microkernel Architecture &amp; Ring 3 Browser Isolation</a>
+      <div class="result-snippet">
+        High-throughput event loops, Ring 3 userspace execution, capability-based IPC, zero-allocation SWGL compositor.
+      </div>
+    </div>
+
+    <div class="result-card">
+      <a href="#" class="result-title">Servo Engine Port for Bare-Metal Microkernels</a>
+      <div class="result-snippet">
+        Embedding Mozilla SpiderMonkey, WebRender, and HTML5 layout engine in a standalone userspace process.
+      </div>
+    </div>
+  </div>
+
+  <div class="token">TOKEN: SEARCH_RESULTS_TOKEN_2083 | Navigation State: DESTINATION_REACHED</div>
+
+  <script>
+    var params = new URLSearchParams(window.location.search);
+    var q = params.get('q');
+    if (q) {
+      var display = document.getElementById('query-display');
+      if (display) display.textContent = q;
+    }
+  </script>
+</body>
+</html>

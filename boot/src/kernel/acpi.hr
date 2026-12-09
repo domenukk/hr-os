@@ -1,0 +1,198 @@
+~//~ ═══════════════════════════════════════════════════════════════════════════
+~//~  boot/src/kernel/acpi.hr — ACPI 2.0+ RSDP, RSDT/XSDT, MADT & MCFG Discovery
+~//~
+~//~  Scans physical/firmware memory for the ACPI Root System Description Pointer
+~//~  ("RSD PTR "), validates 8-bit table checksums, parses the Multiple APIC
+~//~  Description Table ("APIC" / MADT) for Local APIC, I/O APIC, and enabled
+~//~  per-CPU APIC IDs, and parses the PCI Express Memory Mapped Configuration
+~//~  Table ("MCFG") for the 64-bit PCIe ECAM base address.
+~//~ ═══════════════════════════════════════════════════════════════════════════
+
+~//~ ── ACPI Discovery State Layout (MEM_ACPI_STATE) ────────────────────────────
+og d-_-b MEM_ACPI_STATE        ~> 11999200 >_<
+og d-_-b ACPI_OFF_LAPIC_ADDR   ~> 0 >_<
+og d-_-b ACPI_OFF_IOAPIC_ADDR  ~> 4 >_<
+og d-_-b ACPI_OFF_CPU_COUNT    ~> 8 >_<
+og d-_-b ACPI_OFF_FLAGS        ~> 12 >_<
+og d-_-b ACPI_OFF_ECAM_BASE    ~> 16 >_<
+og d-_-b ACPI_OFF_APIC_IDS     ~> 24 >_<
+og d-_-b ACPI_MAX_CPUS         ~> 64 >_<
+
+~//~ ── ACPI 32-Bit Little-Endian Table Signatures ──────────────────────────────
+~//~ "RSD " = 0x20445352, "PTR " = 0x20525450
+og d-_-b ACPI_SIG_RSDP_LO      ~> 541348690 >_<
+og d-_-b ACPI_SIG_RSDP_HI      ~> 542266448 >_<
+~//~ "RSDT" = 0x54445352, "XSDT" = 0x54445358
+og d-_-b ACPI_SIG_RSDT         ~> 1413763922 >_<
+og d-_-b ACPI_SIG_XSDT         ~> 1413763928 >_<
+~//~ "APIC" = 0x43495041, "MCFG" = 0x4746434D
+og d-_-b ACPI_SIG_MADT         ~> 1128878145 >_<
+og d-_-b ACPI_SIG_MCFG         ~> 1195787085 >_<
+
+~//~ ── MADT Interrupt Controller Structure Types ───────────────────────────────
+og d-_-b MADT_ENTRY_LAPIC      ~> 0 >_<
+og d-_-b MADT_ENTRY_IOAPIC     ~> 1 >_<
+
+~//~ ── acpi_checksum_valid ─────────────────────────────────────────────────────
+~//~ Sums `len` bytes starting at `addr` via `hr_memory_read_u8`.
+~//~ Returns 1 when `(sum & 0xFF) == 0`, else 0.
+cook acpi_checksum_valid |d-_-b addr, d-_-b len| ~> d-_-b {uwu}
+    vibe len <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b sum ~> 0 >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 len {uwu}
+        fr d-_-b b ~> hr_memory_read_u8 (addr +_+ i) // >_<
+        sum ~> sum +_+ b >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    vibe (sum &> 255) =_= 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── acpi_find_rsdp ──────────────────────────────────────────────────────────
+~//~ Scans 16-byte aligned physical memory in `[scan_start, scan_start + scan_len)`
+~//~ for the 8-byte `"RSD PTR "` signature with a valid 20-byte ACPI 1.0 checksum.
+cook acpi_find_rsdp |d-_-b scan_start, d-_-b scan_len| ~> d-_-b {uwu}
+    jk d-_-b off ~> 0 >_<
+    doomscroll (off +_+ 20) <=3 scan_len {uwu}
+        fr d-_-b cand ~> scan_start +_+ off >_<
+        fr d-_-b sig_lo ~> hr_memory_read_u32 cand // >_<
+        fr d-_-b sig_hi ~> hr_memory_read_u32 (cand +_+ 4) // >_<
+        vibe (sig_lo =_= ACPI_SIG_RSDP_LO) &&> (sig_hi =_= ACPI_SIG_RSDP_HI) {uwu}
+            fr d-_-b csum_ok ~> acpi_checksum_valid cand / 20 // >_<
+            vibe csum_ok =_= 1 {uwu}
+                cooked cand >_<
+            {owo}
+        {owo}
+        off ~> off +_+ 16 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── acpi_parse_madt ─────────────────────────────────────────────────────────
+~//~ Verifies the `"APIC"` signature (`0x43495041`), reads Local APIC address at
+~//~ `madt_addr + 36`, walks variable-length MADT records from `madt_addr + 44`
+~//~ to `madt_len`, populates `state_addr` (`lapic_addr` at +0, `ioapic_addr` at +4,
+~//~ `cpu_count` at +8, APIC IDs at +24..), and returns `cpu_count`.
+cook acpi_parse_madt |d-_-b madt_addr, d-_-b state_addr| ~> d-_-b {uwu}
+    fr d-_-b sig ~> hr_memory_read_u32 madt_addr // >_<
+    vibe sig !_= ACPI_SIG_MADT {uwu}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b madt_len ~> hr_memory_read_u32 (madt_addr +_+ 4) // >_<
+    fr d-_-b lapic_addr ~> hr_memory_read_u32 (madt_addr +_+ 36) // >_<
+    jk d-_-b ioapic_addr ~> 0 >_<
+    jk d-_-b cpu_count ~> 0 >_<
+    jk d-_-b pos ~> 44 >_<
+
+    doomscroll (pos +_+ 2) <=3 madt_len {uwu}
+        fr d-_-b rec ~> madt_addr +_+ pos >_<
+        fr d-_-b entry_type ~> hr_memory_read_u8 rec // >_<
+        fr d-_-b entry_len ~> hr_memory_read_u8 (rec +_+ 1) // >_<
+        vibe entry_len <3 2 {uwu}
+            dip >_<
+        {owo}
+
+        vibe entry_type =_= MADT_ENTRY_LAPIC {uwu}
+            fr d-_-b apic_id ~> hr_memory_read_u8 (rec +_+ 3) // >_<
+            fr d-_-b flags ~> hr_memory_read_u32 (rec +_+ 4) // >_<
+            vibe (flags &> 1) !_= 0 {uwu}
+                vibe cpu_count <3 ACPI_MAX_CPUS {uwu}
+                    hr_memory_write_u8 (state_addr +_+ ACPI_OFF_APIC_IDS +_+ cpu_count) / apic_id // >_<
+                {owo}
+                cpu_count ~> cpu_count +_+ 1 >_<
+            {owo}
+        {owo}
+
+        vibe entry_type =_= MADT_ENTRY_IOAPIC {uwu}
+            ioapic_addr ~> hr_memory_read_u32 (rec +_+ 4) // >_<
+        {owo}
+
+        pos ~> pos +_+ entry_len >_<
+    {owo}
+
+    hr_memory_write_u32 (state_addr +_+ ACPI_OFF_LAPIC_ADDR) / lapic_addr // >_<
+    hr_memory_write_u32 (state_addr +_+ ACPI_OFF_IOAPIC_ADDR) / ioapic_addr // >_<
+    hr_memory_write_u32 (state_addr +_+ ACPI_OFF_CPU_COUNT) / cpu_count // >_<
+    cooked cpu_count >_<
+{owo}
+
+~//~ ── acpi_parse_mcfg ─────────────────────────────────────────────────────────
+~//~ Verifies the `"MCFG"` signature (`0x4746434D`), reads the 64-bit PCIe ECAM
+~//~ base address at `mcfg_addr + 44`, stores it at `state_addr + 16`, and
+~//~ returns the ECAM base address.
+cook acpi_parse_mcfg |d-_-b mcfg_addr, d-_-b state_addr| ~> d-_-b {uwu}
+    fr d-_-b sig ~> hr_memory_read_u32 mcfg_addr // >_<
+    vibe sig !_= ACPI_SIG_MCFG {uwu}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b ecam_base ~> hr_memory_read_u64 (mcfg_addr +_+ 44) // >_<
+    hr_memory_write_u64 (state_addr +_+ ACPI_OFF_ECAM_BASE) / ecam_base // >_<
+    cooked ecam_base >_<
+{owo}
+
+~//~ ── acpi_parse_rsdt_xsdt ────────────────────────────────────────────────────
+~//~ Walks RSDT (32-bit entries) or XSDT (64-bit entries) referenced by `rsdp_addr`
+~//~ and dispatches discovered MADT ("APIC") and MCFG ("MCFG") tables.
+cook acpi_parse_rsdt_xsdt |d-_-b rsdp_addr, d-_-b state_addr| ~> d-_-b {uwu}
+    vibe rsdp_addr <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b rev ~> hr_memory_read_u8 (rsdp_addr +_+ 15) // >_<
+    jk d-_-b root_addr ~> hr_memory_read_u32 (rsdp_addr +_+ 16) // >_<
+    jk d-_-b entry_stride ~> 4 >_<
+
+    vibe rev <=/3 2 {uwu}
+        fr d-_-b xsdt_addr ~> hr_memory_read_u64 (rsdp_addr +_+ 24) // >_<
+        vibe xsdt_addr </3 0 {uwu}
+            root_addr ~> xsdt_addr >_<
+            entry_stride ~> 8 >_<
+        {owo}
+    {owo}
+
+    vibe root_addr <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b root_sig ~> hr_memory_read_u32 root_addr // >_<
+    vibe (root_sig !_= ACPI_SIG_RSDT) &&> (root_sig !_= ACPI_SIG_XSDT) {uwu}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b total_len ~> hr_memory_read_u32 (root_addr +_+ 4) // >_<
+    jk d-_-b pos ~> 36 >_<
+    jk d-_-b tables_found ~> 0 >_<
+
+    doomscroll (pos +_+ entry_stride) <=3 total_len {uwu}
+        jk d-_-b tbl_addr ~> 0 >_<
+        vibe entry_stride =_= 8 {uwu}
+            tbl_addr ~> hr_memory_read_u64 (root_addr +_+ pos) // >_<
+        {owo} mid {uwu}
+            tbl_addr ~> hr_memory_read_u32 (root_addr +_+ pos) // >_<
+        {owo}
+
+        vibe tbl_addr </3 0 {uwu}
+            fr d-_-b tbl_sig ~> hr_memory_read_u32 tbl_addr // >_<
+            vibe tbl_sig =_= ACPI_SIG_MADT {uwu}
+                acpi_parse_madt tbl_addr / state_addr // >_<
+                tables_found ~> tables_found +_+ 1 >_<
+            {owo}
+            vibe tbl_sig =_= ACPI_SIG_MCFG {uwu}
+                acpi_parse_mcfg tbl_addr / state_addr // >_<
+                tables_found ~> tables_found +_+ 1 >_<
+            {owo}
+        {owo}
+
+        pos ~> pos +_+ entry_stride >_<
+    {owo}
+
+    hr_memory_write_u32 (state_addr +_+ ACPI_OFF_FLAGS) / tables_found // >_<
+    cooked tables_found >_<
+{owo}
+

@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>HR-OS Real-World Dashboard: Live Clock &amp; Telemetry</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #0b0f19;
+      color: #e2e8f0;
+      font-family: DejaVu Sans, system-ui, sans-serif;
+      padding: 24px;
+    }
+    .navbar {
+      background: #1e293b;
+      border-bottom: 2px solid #3b82f6;
+      padding: 14px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-radius: 8px;
+      margin-bottom: 24px;
+    }
+    .nav-brand {
+      font-size: 20px;
+      font-weight: bold;
+      color: #60a5fa;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .live-badge {
+      background: #ef4444;
+      color: white;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 3px 8px;
+      border-radius: 12px;
+      animation: none;
+    }
+    @keyframes blinkLive {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+    .clock-display {
+      font-family: monospace;
+      font-size: 16px;
+      color: #38bdf8;
+      background: #0f172a;
+      padding: 5px 12px;
+      border-radius: 6px;
+      border: 1px solid #0284c7;
+    }
+    .grid {
+      display: flex;
+      gap: 14px;
+      max-width: 1000px;
+      margin: 0 auto;
+    }
+    .card {
+      flex: 1;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .card-title {
+      font-size: 12px;
+      color: #94a3b8;
+      text-transform: uppercase;
+      font-weight: 600;
+      margin-bottom: 10px;
+    }
+    .metric-value {
+      font-size: 26px;
+      font-weight: bold;
+      color: #4ade80;
+      font-family: monospace;
+      margin-bottom: 8px;
+    }
+    /* Dynamic rotating radar */
+    @keyframes radarSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .radar-circle {
+      width: 90px;
+      height: 90px;
+      border-radius: 50%;
+      border: 2px dashed #06b6d4;
+      margin: 8px auto;
+      position: relative;
+      animation: none;
+    }
+    .radar-sweep {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      width: 50%;
+      height: 50%;
+      background-color: #0369a1;
+      border-right: 2px solid #38bdf8;
+      transform-origin: bottom left;
+    }
+    /* Animated mini charts */
+    .bar-chart {
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      height: 70px;
+      padding-top: 10px;
+    }
+    .bar {
+      flex: 1;
+      background: #3b82f6;
+      border-radius: 4px 4px 0 0;
+      transition: height 0.3s ease;
+    }
+    .footer {
+      margin-top: 30px;
+      text-align: center;
+      color: #64748b;
+      font-size: 12px;
+      font-family: monospace;
+    }
+  </style>
+</head>
+<body style="background-color: #0b0f19; color: #e2e8f0; padding: 12px 14px;">
+  <div class="navbar" style="background-color: #1e293b; padding: 10px 16px; margin-bottom: 14px;">
+    <div class="nav-brand">
+      <span style="font-size: 16px;">HR-OS Cluster Control Center</span>
+      <span class="live-badge" style="background-color: #ef4444;">LIVE MONITOR</span>
+    </div>
+    <div class="clock-display" id="system-clock" style="background-color: #0f172a;">12:00:00.000</div>
+  </div>
+
+  <div class="grid" style="display: flex; gap: 10px;">
+    <div class="card" style="flex: 1; background-color: #1e293b; padding: 12px;">
+      <div class="card-title">Event Loop Heartbeat</div>
+      <div class="metric-value" id="heartbeat-metric">58 FPS</div>
+      <div style="font-size: 11px; color: #94a3b8;">Continuously ticking via setInterval.</div>
+    </div>
+
+    <div class="card" style="flex: 1; background-color: #1e293b; padding: 12px; align-items: center;">
+      <div class="card-title" style="align-self: flex-start; display: flex; justify-content: space-between; width: 100%;">
+        <span>Radar Scanner</span>
+        <span style="color: #4ade80; font-size: 10px;">● ACTIVE SCAN</span>
+      </div>
+      <div class="radar-circle" id="radar-circle" style="background-color: #0f172a;">
+        <div class="radar-sweep" id="radar-sweep" style="background-color: #0369a1;"></div>
+        <div style="position: absolute; top: 20px; left: 55px; width: 6px; height: 6px; border-radius: 50%; background-color: #4ade80;" id="radar-target-1"></div>
+        <div style="position: absolute; top: 58px; left: 26px; width: 5px; height: 5px; border-radius: 50%; background-color: #38bdf8;" id="radar-target-2"></div>
+      </div>
+      <div style="font-size: 11px; color: #38bdf8; font-weight: bold; margin-top: 6px;">Active 360° Radar Sweep</div>
+    </div>
+
+    <div class="card" style="flex: 1; background-color: #1e293b; padding: 12px;">
+      <div class="card-title">Memory Allocation</div>
+      <div class="metric-value" style="color: #38bdf8;" id="mem-metric">48.2 MB</div>
+      <div class="bar-chart" id="chart">
+        <div class="bar" style="height: 40%; background-color: #3b82f6;"></div>
+        <div class="bar" style="height: 70%; background-color: #3b82f6;"></div>
+        <div class="bar" style="height: 55%; background-color: #3b82f6;"></div>
+        <div class="bar" style="height: 85%; background-color: #3b82f6;"></div>
+        <div class="bar" style="height: 60%; background-color: #3b82f6;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    TOKEN: DASHBOARD_SCENARIO_TOKEN_5510 | Persistent userspace engine session active
+  </div>
+
+  <script>
+    var ticks = 0;
+    var clockElem = document.getElementById('system-clock');
+    var hbElem = document.getElementById('heartbeat-metric');
+    var bars = document.querySelectorAll('.bar');
+
+    function tickDashboard() {
+      ticks++;
+      var now = new Date();
+      if (clockElem) {
+        clockElem.textContent = now.toTimeString().split(' ')[0] + "." + String(now.getMilliseconds()).padStart(3, '0');
+      }
+      if (hbElem) {
+        hbElem.textContent = (58 + (ticks % 4)) + " FPS";
+      }
+      var rSweep = document.getElementById('radar-sweep');
+      if (rSweep) {
+        rSweep.style.transform = 'rotate(' + ((ticks * 12) % 360) + 'deg)';
+      }
+      if (bars.length > 0 && ticks % 5 === 0) {
+        bars.forEach(function(b) {
+          b.style.height = (20 + Math.floor(Math.random() * 75)) + "%";
+        });
+      }
+    }
+    tickDashboard();
+  </script>
+</body>
+</html>

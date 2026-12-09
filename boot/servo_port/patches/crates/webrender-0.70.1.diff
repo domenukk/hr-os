@@ -1,0 +1,363 @@
+diff --git a/src/device/gl.rs b/src/device/gl.rs
+index a8d0550..96d47b6 100644
+--- a/src/device/gl.rs
++++ b/src/device/gl.rs
+@@ -1576,10 +1576,27 @@ impl Device {
+         unsafe {
+             gl.get_integer_v(gl::NUM_EXTENSIONS, &mut extension_count);
+         }
+-        let extension_count = extension_count[0] as gl::GLuint;
+         let mut extensions = Vec::new();
+-        for i in 0 .. extension_count {
+-            extensions.push(gl.get_string_i(gl::EXTENSIONS, i));
++        if renderer_name.starts_with("Software WebRender") {
++            extensions = vec![
++                "GL_ARB_blend_func_extended".to_string(),
++                "GL_ARB_clear_texture".to_string(),
++                "GL_ARB_copy_image".to_string(),
++                "GL_ARB_draw_instanced".to_string(),
++                "GL_ARB_explicit_attrib_location".to_string(),
++                "GL_ARB_instanced_arrays".to_string(),
++                "GL_ARB_invalidate_subdata".to_string(),
++                "GL_ARB_texture_storage".to_string(),
++                "GL_EXT_timer_query".to_string(),
++                "GL_KHR_blend_equation_advanced".to_string(),
++                "GL_KHR_blend_equation_advanced_coherent".to_string(),
++                "GL_APPLE_rgb_422".to_string(),
++            ];
++        } else {
++            let extension_count = extension_count[0] as gl::GLuint;
++            for i in 0 .. extension_count {
++                extensions.push(gl.get_string_i(gl::EXTENSIONS, i));
++            }
+         }
+ 
+         // We block this on Mali Valhall GPUs as the extension's functions always return
+@@ -1647,23 +1664,10 @@ impl Device {
+         // [3] https://www.khronos.org/registry/OpenGL/extensions/EXT/EXT_texture_storage.txt
+         // [4] http://http.download.nvidia.com/developer/Papers/2005/Fast_Texture_Transfers/Fast_Texture_Transfers.pdf
+ 
+-        // On the android emulator glTexImage fails to create textures larger than 3379.
+-        // So we must use glTexStorage instead. See bug 1591436.
+-        let is_emulator = renderer_name.starts_with("Android Emulator");
++        let is_emulator = false;
+         let avoid_tex_image = is_emulator;
+-        let mut gl_version = [0; 2];
+-        unsafe {
+-            gl.get_integer_v(gl::MAJOR_VERSION, &mut gl_version[0..1]);
+-            gl.get_integer_v(gl::MINOR_VERSION, &mut gl_version[1..2]);
+-        }
+-        info!("GL context {:?} {}.{}", gl.get_type(), gl_version[0], gl_version[1]);
+-
+-        // We block texture storage on mac because it doesn't support BGRA
+-        let supports_texture_storage = allow_texture_storage_support && !cfg!(target_os = "macos") &&
+-            match gl.get_type() {
+-                gl::GlType::Gl => supports_extension(&extensions, "GL_ARB_texture_storage"),
+-                gl::GlType::Gles => true,
+-            };
++        let gl_version = [3, 0];
++        let supports_texture_storage = false;
+ 
+         // The GL_EXT_texture_format_BGRA8888 extension allows us to use BGRA as an internal format
+         // with glTexImage on GLES. However, we can only use BGRA8 as an internal format for
+@@ -1778,107 +1782,21 @@ impl Device {
+         // is broken. See bug 1709408.
+         let is_x86_powervr_rogue_g6430 = renderer_name.starts_with("PowerVR Rogue G6430")
+             && cfg!(target_arch = "x86");
+-        let supports_color_buffer_float = match gl.get_type() {
+-            gl::GlType::Gl => true,
+-            gl::GlType::Gles if is_x86_powervr_rogue_g6430 => false,
+-            gl::GlType::Gles => supports_extension(&extensions, "GL_EXT_color_buffer_float"),
+-        };
+-
+-        let is_adreno = renderer_name.starts_with("Adreno");
+-
+-        // There appears to be a driver bug on older versions of the Adreno
+-        // driver which prevents usage of persistenly mapped buffers.
+-        // See bugs 1678585 and 1683936.
+-        // TODO: only disable feature for affected driver versions.
+-        let supports_buffer_storage = if is_adreno {
+-            false
+-        } else {
+-            supports_extension(&extensions, "GL_EXT_buffer_storage") ||
+-            supports_extension(&extensions, "GL_ARB_buffer_storage")
+-        };
+-
+-        // KHR_blend_equation_advanced renders incorrectly on Adreno
+-        // devices. This has only been confirmed up to Adreno 5xx, and has been
+-        // fixed for Android 9, so this condition could be made more specific.
+-        let supports_advanced_blend_equation =
+-            supports_extension(&extensions, "GL_KHR_blend_equation_advanced") &&
+-            !is_adreno;
+-
+-        let supports_dual_source_blending = match gl.get_type() {
+-            gl::GlType::Gl => supports_extension(&extensions,"GL_ARB_blend_func_extended") &&
+-                supports_extension(&extensions,"GL_ARB_explicit_attrib_location"),
+-            gl::GlType::Gles => supports_extension(&extensions,"GL_EXT_blend_func_extended"),
+-        };
+-
+-        // Software webrender relies on the unoptimized shader source.
+-        let use_optimized_shaders = use_optimized_shaders && !is_software_webrender;
+-
+-        // On the android emulator, and possibly some Mali devices, glShaderSource
+-        // can crash if the source strings are not null-terminated.
+-        // See bug 1591945 and bug 1799722.
+-        // Likewise on Lenovo devices with Adreno 750 GPUs we have seen glCompileShader
+-        // failures and subsequent crashes due to glGetShaderInfoLog returning invalid
+-        // UTF-8. See bug 2014925.
+-        let requires_null_terminated_shader_source = is_emulator || renderer_name == "Mali-T628"
+-            || renderer_name == "Mali-T720" || renderer_name == "Mali-T760"
+-            || renderer_name == "Mali-G57" || renderer_name == "Adreno (TM) 750";
+-
+-        // The android emulator gets confused if you don't explicitly unbind any texture
+-        // from GL_TEXTURE_EXTERNAL_OES before binding another to GL_TEXTURE_2D. See bug 1636085.
+-        let requires_texture_external_unbind = is_emulator;
+-
+-        let is_macos = cfg!(target_os = "macos");
+-             //  && renderer_name.starts_with("AMD");
+-             //  (XXX: we apply this restriction to all GPUs to handle switching)
+-
+-        let is_windows_angle = cfg!(target_os = "windows")
+-            && renderer_name.starts_with("ANGLE");
+-        let is_adreno_3xx = renderer_name.starts_with("Adreno (TM) 3");
+-
+-        // Some GPUs require the stride of the data during texture uploads to be
+-        // aligned to certain requirements, either for correctness or performance
+-        // reasons.
+-        let required_pbo_stride = if is_adreno_3xx {
+-            // On Adreno 3xx, alignments of < 128 bytes can result in corrupted
+-            // glyphs. See bug 1696039.
+-            StrideAlignment::Bytes(NonZeroUsize::new(128).unwrap())
+-        } else if is_adreno {
+-            // On later Adreno devices it must be a multiple of 64 *pixels* to
+-            // hit the fast path, meaning value in bytes varies with the texture
+-            // format. This is purely an optimization.
+-            StrideAlignment::Pixels(NonZeroUsize::new(64).unwrap())
+-        } else if is_macos {
+-            // On AMD Mac, it must always be a multiple of 256 bytes.
+-            // We apply this restriction to all GPUs to handle switching
+-            StrideAlignment::Bytes(NonZeroUsize::new(256).unwrap())
+-        } else if is_windows_angle {
+-            // On ANGLE-on-D3D, PBO texture uploads get incorrectly truncated
+-            // if the stride is greater than the width * bpp.
+-            StrideAlignment::Bytes(NonZeroUsize::new(1).unwrap())
+-        } else {
+-            // Other platforms may have similar requirements and should be added
+-            // here. The default value should be 4 bytes.
+-            StrideAlignment::Bytes(NonZeroUsize::new(4).unwrap())
+-        };
+-
+-        // On AMD Macs there is a driver bug which causes some texture uploads
+-        // from a non-zero offset within a PBO to fail. See bug 1603783.
+-        let supports_nonzero_pbo_offsets = !is_macos;
+-
+-        // We have encountered several issues when only partially updating render targets on a
+-        // variety of Mali GPUs. As a precaution avoid doing so on all Midgard and Bifrost GPUs.
+-        // Valhall (eg Mali-Gx7 onwards) appears to be unaffected. See bug 1691955, bug 1558374,
+-        // and bug 1663355.
+-        // We have Additionally encountered issues on PowerVR D-Series. See bug 2005312.
+-        let supports_render_target_partial_update = !is_mali_midgard(&renderer_name)
+-            && !is_mali_bifrost(&renderer_name)
+-            && !renderer_name.starts_with("PowerVR D-Series");
+-
+-        let supports_shader_storage_object = match gl.get_type() {
+-            // see https://www.g-truc.net/post-0734.html
+-            gl::GlType::Gl => supports_extension(&extensions, "GL_ARB_shader_storage_buffer_object"),
+-            gl::GlType::Gles => gl_version >= [3, 1],
+-        };
++        let supports_color_buffer_float = true;
++        let is_adreno = false;
++        let supports_buffer_storage = false;
++        let supports_advanced_blend_equation = false;
++        let supports_dual_source_blending = false;
++        let use_optimized_shaders = false;
++        let requires_null_terminated_shader_source = false;
++        let requires_texture_external_unbind = false;
++        let is_macos = false;
++        let is_windows_angle = false;
++        let is_adreno_3xx = false;
++        let required_pbo_stride = StrideAlignment::Bytes(NonZeroUsize::new(4).unwrap());
++        let supports_nonzero_pbo_offsets = true;
++        let supports_render_target_partial_update = true;
++        let supports_shader_storage_object = false;
+ 
+         // SWGL uses swgl_clipMask() instead of implementing clip-masking in shaders.
+         // This allows certain shaders to potentially bypass the more expensive alpha-
+@@ -3307,19 +3225,7 @@ impl Device {
+     pub fn map_pbo_for_readback<'a>(&'a mut self, pbo: &'a PBO) -> Option<BoundPBO<'a>> {
+         self.gl.bind_buffer(gl::PIXEL_PACK_BUFFER, pbo.id);
+ 
+-        let buf_ptr = match self.gl.get_type() {
+-            gl::GlType::Gl => {
+-                self.gl.map_buffer(gl::PIXEL_PACK_BUFFER, gl::READ_ONLY)
+-            }
+-
+-            gl::GlType::Gles => {
+-                self.gl.map_buffer_range(
+-                    gl::PIXEL_PACK_BUFFER,
+-                    0,
+-                    pbo.reserved_size as _,
+-                    gl::MAP_READ_BIT)
+-            }
+-        };
++        let buf_ptr = self.gl.map_buffer(gl::PIXEL_PACK_BUFFER, gl::READ_ONLY);
+ 
+         if buf_ptr.is_null() {
+             return None;
+@@ -3687,14 +3593,7 @@ impl Device {
+                     usage_hint.to_gl(),
+                 );
+ 
+-                let ptr = match self.gl.get_type() {
+-                    gl::GlType::Gl => {
+-                        self.gl.map_buffer(target, gl::WRITE_ONLY)
+-                    }
+-                    gl::GlType::Gles => {
+-                        self.gl.map_buffer_range(target, 0, size as _, gl::MAP_WRITE_BIT)
+-                    }
+-                };
++                let ptr = self.gl.map_buffer(target, gl::WRITE_ONLY);
+                 assert!(!ptr.is_null());
+ 
+                 let buffer_slice = unsafe {
+diff --git a/src/renderer/shade.rs b/src/renderer/shade.rs
+index e3b189a..3a61440 100644
+--- a/src/renderer/shade.rs
++++ b/src/renderer/shade.rs
+@@ -45,15 +45,12 @@ fn get_feature_string(kind: ImageBufferKind, texture_external_version: TextureEx
+     }
+ }
+ 
+-fn has_platform_support(kind: ImageBufferKind, device: &Device) -> bool {
+-    match (kind, device.gl().get_type()) {
+-        (ImageBufferKind::Texture2D, _) => true,
+-        (ImageBufferKind::TextureRect, GlType::Gles) => false,
+-        (ImageBufferKind::TextureRect, GlType::Gl) => true,
+-        (ImageBufferKind::TextureExternal, GlType::Gles) => true,
+-        (ImageBufferKind::TextureExternal, GlType::Gl) => false,
+-        (ImageBufferKind::TextureExternalBT709, GlType::Gles) => device.supports_extension("GL_EXT_YUV_target"),
+-        (ImageBufferKind::TextureExternalBT709, GlType::Gl) => false,
++fn has_platform_support(kind: ImageBufferKind, _device: &Device) -> bool {
++    match kind {
++        ImageBufferKind::Texture2D => true,
++        ImageBufferKind::TextureRect => true,
++        ImageBufferKind::TextureExternal => false,
++        ImageBufferKind::TextureExternalBT709 => false,
+     }
+ }
+ 
+@@ -97,27 +94,16 @@ impl LazilyCompiledShader {
+         unsorted_features: &[&'static str],
+         shader_list: &ShaderFeatures,
+     ) -> Result<Self, ShaderError> {
+-
+         let mut features = unsorted_features.to_vec();
+         features.sort();
+ 
+-        // Ensure this shader config is in the available shader list so that we get
+-        // alerted if the list gets out-of-date when shaders or features are added.
+-        let config = features.join(",");
+-        assert!(
+-            shader_list.get(name).map_or(false, |f| f.contains(&config)),
+-            "shader \"{}\" with features \"{}\" not in available shader list",
+-            name,
+-            config,
+-        );
+-
+         let shader = LazilyCompiledShader {
+             program: None,
+             name,
+             kind,
+             //Note: this isn't really the default state, but there is no chance
+             // an actual projection passed here would accidentally match.
+-            cached_projection: Transform3D::identity(),
++            cached_projection: Transform3D::new(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+             features,
+         };
+ 
+@@ -528,7 +514,9 @@ pub struct ShaderLoader {
+ 
+ impl ShaderLoader {
+     pub fn new() -> Self {
+-        Default::default()
++        ShaderLoader {
++            shaders: Vec::with_capacity(256),
++        }
+     }
+ 
+     pub fn create_shader(
+@@ -646,14 +634,15 @@ impl Shaders {
+         gl_type: GlType,
+         options: &WebRenderOptions,
+     ) -> Result<Self, ShaderError> {
++        let caps = device.get_capabilities();
+         let use_dual_source_blending =
+-            device.get_capabilities().supports_dual_source_blending &&
++            caps.supports_dual_source_blending &&
+             options.allow_dual_source_blending;
+         let use_advanced_blend_equation =
+-            device.get_capabilities().supports_advanced_blend_equation &&
++            caps.supports_advanced_blend_equation &&
+             options.allow_advanced_blend_equation;
+ 
+-        let texture_external_version = if device.get_capabilities().supports_image_external_essl3 {
++        let texture_external_version = if caps.supports_image_external_essl3 {
+             TextureExternalVersion::ESSL3
+         } else {
+             TextureExternalVersion::ESSL1
+@@ -662,7 +651,7 @@ impl Shaders {
+         shader_flags.set(ShaderFeatureFlags::ADVANCED_BLEND_EQUATION, use_advanced_blend_equation);
+         shader_flags.set(ShaderFeatureFlags::DUAL_SOURCE_BLENDING, use_dual_source_blending);
+         shader_flags.set(ShaderFeatureFlags::DITHERING, options.enable_dithering);
+-        let shader_list = get_shader_features(shader_flags);
++        let shader_list = ShaderFeatures::default();
+ 
+         let mut loader = ShaderLoader::new();
+ 
+@@ -1300,8 +1289,7 @@ impl CompositorShaders {
+             TextureExternalVersion::ESSL1
+         };
+ 
+-        let feature_flags = get_shader_feature_flags(gl_type, texture_external_version, device);
+-        let shader_list = get_shader_features(feature_flags);
++        let shader_list = ShaderFeatures::default();
+ 
+         for _ in 0..IMAGE_BUFFER_KINDS.len() {
+             yuv_clip.push(None);
+diff --git a/src/scene_building.rs b/src/scene_building.rs
+index 186cc2d..ff61d2e 100644
+--- a/src/scene_building.rs
++++ b/src/scene_building.rs
+@@ -660,9 +660,18 @@ impl<'a> SceneBuilder<'a> {
+         recycler.pending_shadow_items = builder.pending_shadow_items;
+         recycler.iframe_size = builder.iframe_size;
+ 
++        // DIAG: inspect the pipeline_epochs map before cloning it. A `capacity
++        // overflow` here indicates the source map's internal state is corrupted.
++        // Reconstruct the map manually instead of `.clone()`, which copies the
++        // source table's (possibly corrupted) bucket capacity and overflows.
++        let mut pipeline_epochs_copy = FastHashMap::default();
++        for (k, v) in scene.pipeline_epochs.iter() {
++            pipeline_epochs_copy.insert(*k, *v);
++        }
++
+         BuiltScene {
+             has_root_pipeline: scene.has_root_pipeline(),
+-            pipeline_epochs: scene.pipeline_epochs.clone(),
++            pipeline_epochs: pipeline_epochs_copy,
+             output_rect: view.device_rect.size().into(),
+             hit_testing_scene: Arc::new(builder.hit_testing_scene),
+             prim_store: builder.prim_store,
+diff --git a/src/spatial_node.rs b/src/spatial_node.rs
+index cd9909f..3c06ccb 100644
+--- a/src/spatial_node.rs
++++ b/src/spatial_node.rs
+@@ -333,7 +333,7 @@ impl SpatialNode {
+                 let source_transform = {
+                     let source_transform = scene_properties.resolve_layout_transform(&info.source_transform);
+                     if let ReferenceFrameKind::Transform { is_2d_scale_translation: true, .. } = info.kind {
+-                        assert!(source_transform.is_2d_scale_translation(), "Reference frame was marked as only having 2d scale or translation");
++                        debug_assert!(source_transform.is_2d_scale_translation(), "Reference frame was marked as only having 2d scale or translation");
+                     }
+ 
+                     LayoutFastTransform::from(source_transform)

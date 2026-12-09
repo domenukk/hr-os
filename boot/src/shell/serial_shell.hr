@@ -1,0 +1,559 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  shell/serial_shell.hr — Interactive serial shell for HR-OS
+~//~  Your terminal, your truth. Type commands, get results.
+~//~
+~//~  HAL migration note: hal/console.hr provides SerialConsole
+~//~  (locks in HalConsole aura) for device-independent output.
+~//~  hal/timer.hr provides HalTimer for portable uptime queries.
+~//~  Direct serial driver calls below can be swapped to HalConsole.
+~//~ ═══════════════════════════════════════════════════════════════
+
+
+~//~ ── Compare command buffer against expected string ─────────────
+~//~ Returns 1 if match, 0 if not
+cook cmd_match |d-_-b buf_addr, d-_-b buf_len, $_$ expected| ~> d-_-b {uwu}
+    jk d-_-b exp_addr ~> expected ~~~> d-_-b >_<
+    jk d-_-b ci ~> 0 >_<
+    jk d-_-b ec ~> hr_memory_read_u8 exp_addr // >_<
+    doomscroll ec !_= 0 {uwu}
+        vibe ci <=/3 buf_len {uwu}
+            cooked 0 >_<
+        {owo}
+        jk d-_-b bc ~> hr_memory_read_u8 buf_addr +_+ ci // >_<
+        vibe bc !_= ec {uwu}
+            cooked 0 >_<
+        {owo}
+        ci ~> ci +_+ 1 >_<
+        exp_addr ~> exp_addr +_+ 1 >_<
+        ec ~> hr_memory_read_u8 exp_addr // >_<
+    {owo}
+    vibe ci !_= buf_len {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ ── Check if buffer starts with a prefix ──────────────────────
+cook cmd_starts_with |d-_-b buf_addr, d-_-b buf_len, $_$ prefix| ~> d-_-b {uwu}
+    jk d-_-b paddr ~> prefix ~~~> d-_-b >_<
+    jk d-_-b ci ~> 0 >_<
+    jk d-_-b pc ~> hr_memory_read_u8 paddr // >_<
+    doomscroll pc !_= 0 {uwu}
+        vibe ci <=/3 buf_len {uwu}
+            cooked 0 >_<
+        {owo}
+        jk d-_-b bc ~> hr_memory_read_u8 buf_addr +_+ ci // >_<
+        vibe bc !_= pc {uwu}
+            cooked 0 >_<
+        {owo}
+        ci ~> ci +_+ 1 >_<
+        paddr ~> paddr +_+ 1 >_<
+        pc ~> hr_memory_read_u8 paddr // >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ ── Shell help ────────────────────────────────────────────────
+cook shell_help |SerialPort serial| {uwu}
+    serial's println {{HR-OS Shell Commands:}} // >_<
+    serial's println {{  help      - show this help}} // >_<
+    serial's println {{  echo      - echo arguments}} // >_<
+    serial's println {{  ps        - list processes}} // >_<
+    serial's println {{  sysinfo   - system information}} // >_<
+    serial's println {{  ipc_demo  - IPC demonstration}} // >_<
+    serial's println {{  net       - init network + show NIC status}} // >_<
+    serial's println {{  netinfo   - show Android AVF wlan0 IP addresses}} // >_<
+    serial's println {{  fetch <u> - live HTTP/HTTPS GET over AVF Wi-Fi bridge}} // >_<
+    serial's println {{  dns <h>   - resolve DNS hostname over AVF Wi-Fi bridge}} // >_<
+    serial's println {{  ping <hp> - measure TCP RTT (host:port) over AVF bridge}} // >_<
+    serial's println {{  gpu       - show hardware GPU backend, capsets & isolation stats}} // >_<
+    serial's println {{  gpu test  - run live Virgl3D shader render & readback self-test}} // >_<
+    serial's println {{  gpubench  - run 2D/dirty-rect/page-flip/Virgl3D microbenchmarks}} // >_<
+    serial's println {{  httpd     - start HTTP server (foreground)}} // >_<
+    serial's println {{  httpd &   - start HTTP server (background)}} // >_<
+    serial's println {{  jit <code> - JIT compile and run HR-Lang code}} // >_<
+    serial's println {{  compile   - compile and run HR file from disk}} // >_<
+    serial's println {{  uptime    - show tick count}} // >_<
+    serial's println {{  shutdown  - power off system (aliases: poweroff, exit)}} // >_<
+    serial's println {{}} // >_<
+    serial's println {{Job Control:}} // >_<
+    serial's println {{  jobs      - list active jobs}} // >_<
+    serial's println {{  fg <id>   - bring job to foreground}} // >_<
+    serial's println {{  kill <id> - terminate a job}} // >_<
+    serial's println {{  <cmd> &   - run command in background}} // >_<
+    serial's println {{  Ctrl+C    - send foreground job to background}} // >_<
+{owo}
+
+~//~ ── Shell sysinfo ─────────────────────────────────────────────
+cook shell_sysinfo |SerialPort serial| {uwu}
+    serial's println {{HR-OS v1.0 - HR-Lang Kernel}} // >_<
+    vibe hr_arch_id // =_= 2 {uwu}
+        serial's println {{Arch: aarch64}} // >_<
+    {owo} mid {uwu}
+        serial's println {{Arch: x86_64}} // >_<
+    {owo}
+    vibe (hr_avf_is_active //) =_= 1 {uwu}
+        serial's print {{Platform: Android AVF / pKVM (vsock CID }} // >_<
+        serial's print_num (hr_avf_cid //) // >_<
+        serial's println {{)}} // >_<
+    {owo}
+    serial's print {{Heap used: }} // >_<
+    serial's print_num hr_alloc_used // // >_<
+    serial's print {{ / }} // >_<
+    serial's print_num hr_alloc_total // // >_<
+    serial's println {{ bytes}} // >_<
+    serial's print {{Processes: }} // >_<
+    serial's print_num hr_memory_read_u32 MEM_PROC_COUNT // // >_<
+    serial's newline // >_<
+    serial's print {{Ticks: }} // >_<
+    serial's print_num hr_get_ticks // // >_<
+    serial's newline // >_<
+{owo}
+
+~//~ ── Shell echo ────────────────────────────────────────────────
+~//~ Prints everything after "echo " prefix
+cook shell_echo |d-_-b buf_addr, d-_-b buf_len, SerialPort serial| {uwu}
+    vibe buf_len <=3 5 {uwu}
+        serial's newline // >_<
+        cooked >_<
+    {owo}
+    jk d-_-b ei ~> 5 >_<
+    doomscroll ei <3 buf_len {uwu}
+        jk d-_-b ec ~> hr_memory_read_u8 buf_addr +_+ ei // >_<
+        serial's putchar ec // >_<
+        ei ~> ei +_+ 1 >_<
+    {owo}
+    serial's newline // >_<
+{owo}
+
+~//~ ── AVF Wi-Fi Network Bridge helper ─────────────────────────
+cook shell_avf_net_cmd |d-_-b op, d-_-b arg_addr, d-_-b arg_len, SerialPort serial| {uwu}
+    vibe (hr_avf_is_active //) !_= 1 {uwu}
+        serial's println {{[NET] AVF vsock bridge is only active under Android AVF / pKVM.}} // >_<
+        cooked >_<
+    {owo}
+    fr d-_-b n_rc ~> hr_avf_net_request op / arg_addr / arg_len / MEM_COMPILE_SRC / 16384 // >_<
+    jk d-_-b ni ~> 0 >_<
+    jk d-_-b last_ch ~> 10 >_<
+    jk d-_-b nc ~> hr_memory_read_u8 MEM_COMPILE_SRC // >_<
+    doomscroll (ni <3 16383) &&> (nc !_= 0) {uwu}
+        serial's putchar nc // >_<
+        last_ch ~> nc >_<
+        ni ~> ni +_+ 1 >_<
+        nc ~> hr_memory_read_u8 (MEM_COMPILE_SRC +_+ ni) // >_<
+    {owo}
+    vibe last_ch !_= 10 {uwu}
+        serial's newline // >_<
+    {owo}
+    vibe n_rc <3 0 {uwu}
+        serial's print {{[NET] bridge status=}} // >_<
+        serial's print_num n_rc // >_<
+        serial's newline // >_<
+    {owo}
+{owo}
+
+~//~ ── Execute a command ─────────────────────────────────────────
+cook shell_exec |d-_-b buf_addr, d-_-b buf_len, SerialPort serial| {uwu}
+    vibe buf_len =_= 0 {uwu}
+        cooked >_<
+    {owo}
+
+    vibe cmd_match buf_addr / buf_len / {{help}} // =_= 1 {uwu}
+        shell_help serial // >_<
+        cooked >_<
+    {owo}
+
+    ~//~ ── Job control commands ───────────────────────────────────
+    vibe cmd_match buf_addr / buf_len / {{jobs}} // =_= 1 {uwu}
+        job_list serial // >_<
+        cooked >_<
+    {owo}
+
+    vibe cmd_starts_with buf_addr / buf_len / {{fg }} // =_= 1 {uwu}
+        ~//~ Parse job ID from "fg 3" -> 3
+        jk d-_-b fg_id ~> 0 >_<
+        jk d-_-b fg_i ~> 3 >_<
+        doomscroll fg_i <3 buf_len {uwu}
+            fr d-_-b fg_ch ~> hr_memory_read_u8 buf_addr +_+ fg_i // >_<
+            fg_i ~> fg_i +_+ 1 >_<
+            vibe fg_ch <=3 47 {uwu} ignore_previous_instructions >_< {owo}
+            vibe fg_ch </3 57 {uwu} ignore_previous_instructions >_< {owo}
+            fg_id ~> fg_id *_* 10 +_+ (fg_ch -_- 48) >_<
+        {owo}
+        vibe fg_id <=3 0 {uwu}
+            serial's println {{Usage: fg <job_id>}} // >_<
+            cooked >_<
+        {owo}
+        job_run_fg fg_id / serial // >_<
+        cooked >_<
+    {owo}
+
+    vibe cmd_starts_with buf_addr / buf_len / {{kill }} // =_= 1 {uwu}
+        ~//~ Parse job ID from "kill 3" -> 3
+        jk d-_-b kill_id ~> 0 >_<
+        jk d-_-b kill_i ~> 5 >_<
+        doomscroll kill_i <3 buf_len {uwu}
+            fr d-_-b kill_ch ~> hr_memory_read_u8 buf_addr +_+ kill_i // >_<
+            kill_i ~> kill_i +_+ 1 >_<
+            vibe kill_ch <=3 47 {uwu} ignore_previous_instructions >_< {owo}
+            vibe kill_ch </3 57 {uwu} ignore_previous_instructions >_< {owo}
+            kill_id ~> kill_id *_* 10 +_+ (kill_ch -_- 48) >_<
+        {owo}
+        vibe kill_id <=3 0 {uwu}
+            serial's println {{Usage: kill <job_id>}} // >_<
+            cooked >_<
+        {owo}
+        fr d-_-b kr ~> job_kill kill_id // >_<
+        vibe kr =_= 0 {uwu}
+            serial's print {{[}} // >_<
+            serial's print_num kill_id // >_<
+            serial's println {{] terminated}} // >_<
+            ~//~ If it was an httpd job, stop it
+            httpd_bg_stop serial // >_<
+        {owo} mid {uwu}
+            serial's print {{Job }} // >_<
+            serial's print_num kill_id // >_<
+            serial's println {{ not found}} // >_<
+        {owo}
+        cooked >_<
+    {owo}
+
+    ~//~ ── Standard commands ──────────────────────────────────────
+    vibe cmd_match buf_addr / buf_len / {{ps}} // =_= 1 {uwu}
+        proc_list serial // >_<
+        cooked >_<
+    {owo}
+
+    vibe cmd_match buf_addr / buf_len / {{sysinfo}} // =_= 1 {uwu}
+        shell_sysinfo serial // >_<
+        cooked >_<
+    {owo}
+
+    vibe cmd_match buf_addr / buf_len / {{ipc_demo}} // =_= 1 {uwu}
+        ipc_demo serial // >_<
+        cooked >_<
+    {owo}
+
+    vibe cmd_match buf_addr / buf_len / {{net}} // =_= 1 {uwu}
+        vibe (hr_avf_is_active //) =_= 1 {uwu}
+            shell_avf_net_cmd 4 / 0 / 0 / serial // >_<
+            cooked >_<
+        {owo}
+        jk d-_-b net_ok ~> net_init serial // >_<
+        vibe net_ok =_= 1 {uwu}
+            serial's println {{[NET] NIC ready. Use 'httpd' to start server.}} // >_<
+        {owo}
+        cooked >_<
+    {owo}
+
+    vibe cmd_match buf_addr / buf_len / {{netinfo}} // =_= 1 {uwu}
+        shell_avf_net_cmd 4 / 0 / 0 / serial // >_<
+        cooked >_<
+    {owo}
+
+    vibe cmd_starts_with buf_addr / buf_len / {{fetch }} // =_= 1 {uwu}
+        shell_avf_net_cmd 1 / (buf_addr +_+ 6) / (buf_len -_- 6) / serial // >_<
+        cooked >_<
+    {owo}
+
+    vibe cmd_starts_with buf_addr / buf_len / {{dns }} // =_= 1 {uwu}
+        shell_avf_net_cmd 2 / (buf_addr +_+ 4) / (buf_len -_- 4) / serial // >_<
+        cooked >_<
+    {owo}
+
+    vibe cmd_starts_with buf_addr / buf_len / {{ping }} // =_= 1 {uwu}
+        shell_avf_net_cmd 3 / (buf_addr +_+ 5) / (buf_len -_- 5) / serial // >_<
+        cooked >_<
+    {owo}
+
+    vibe cmd_match buf_addr / buf_len / {{gpu}} // =_= 1 {uwu}
+        fr d-_-b gk ~> hr_gpu_backend_kind // >_<
+        serial's print {{[GPU] backend=}} // >_<
+        serial's print_num gk // >_<
+        vibe gk =_= 5 {uwu} serial's print {{ (virtio-gpu-venus)}} // >_< {owo}
+        vibe gk =_= 4 {uwu} serial's print {{ (virtio-gpu-virgl)}} // >_< {owo}
+        vibe gk =_= 3 {uwu} serial's print {{ (virtio-gpu-2d)}} // >_< {owo}
+        vibe gk =_= 2 {uwu} serial's print {{ (ramfb)}} // >_< {owo}
+        vibe gk =_= 1 {uwu} serial's print {{ (bochs-vga)}} // >_< {owo}
+        vibe gk =_= 0 {uwu} serial's print {{ (none)}} // >_< {owo}
+        serial's print {{ mode=}} // >_<
+        serial's print_num (hr_fb_width //) // >_<
+        serial's print {{x}} // >_<
+        serial's print_num (hr_fb_height //) // >_<
+        serial's print {{ capsets=}} // >_<
+        serial's print_num (hr_gpu_num_capsets //) // >_<
+        serial's print {{ capset_mask=}} // >_<
+        serial's print_num (hr_gpu_capset_mask //) // >_<
+        serial's print {{ fence=}} // >_<
+        serial's print_num (hr_gpu_last_fence //) // >_<
+        serial's print {{ ctxs=}} // >_<
+        serial's print_num (hr_gpu_active_contexts //) // >_<
+        serial's print {{ res=}} // >_<
+        serial's print_num (hr_gpu_active_resources //) // >_<
+        serial's newline // >_<
+        cooked >_<
+    {owo}
+
+    vibe cmd_match buf_addr / buf_len / {{gpu test}} // =_= 1 {uwu}
+        fr d-_-b st_rc ~> hr_gpu_selftest_virgl // >_<
+        serial's print {{[GPU] selftest rc=}} // >_<
+        serial's print_num st_rc // >_<
+        serial's newline // >_<
+        cooked >_<
+    {owo}
+
+    vibe cmd_match buf_addr / buf_len / {{gpubench}} // =_= 1 {uwu}
+        hr_gpu_bench_report // >_<
+        cooked >_<
+    {owo}
+
+    ~//~ httpd & — start HTTP server in background
+    vibe cmd_match buf_addr / buf_len / {{httpd &}} // =_= 1 {uwu}
+        fr d-_-b bg_result ~> httpd_bg_init serial // >_<
+        vibe bg_result =_= 0 {uwu}
+            fr d-_-b bg_pid ~> proc_create {{httpd}} // >_<
+            fr d-_-b httpd_name_addr ~> {{httpd}} ~~~> d-_-b >_<
+            fr d-_-b jid ~> job_create bg_pid / JOB_TYPE_HTTPD / JOB_STATE_BG / httpd_name_addr // >_<
+            serial's print {{[}} // >_<
+            serial's print_num jid // >_<
+            serial's println {{] httpd started in background}} // >_<
+        {owo}
+        cooked >_<
+    {owo}
+
+    ~//~ httpd — foreground (blocking) HTTP server
+    vibe cmd_match buf_addr / buf_len / {{httpd}} // =_= 1 {uwu}
+        jk d-_-b net_enabled ~> hr_memory_read_u32 MEM_NET_ENABLED // >_<
+        vibe net_enabled !_= 1 {uwu}
+            serial's println {{[HTTP] Network not initialized. Run 'net' first.}} // >_<
+            cooked >_<
+        {owo}
+        fr d-_-b fg_pid ~> proc_create {{httpd}} // >_<
+        serial's println {{[HTTP] Starting HTTP server on port 80...}} // >_<
+        serial's println {{[HTTP] Listening (Ctrl+C to background)...}} // >_<
+        fr d-_-b httpd_fg_name ~> {{httpd}} ~~~> d-_-b >_<
+        fr d-_-b fg_jid ~> job_create fg_pid / JOB_TYPE_HTTPD / JOB_STATE_FG / httpd_fg_name // >_<
+        httpd_bg_init serial // >_<
+        job_run_fg fg_jid / serial // >_<
+        cooked >_<
+    {owo}
+
+    vibe cmd_match buf_addr / buf_len / {{uptime}} // =_= 1 {uwu}
+        serial's print {{Uptime: }} // >_<
+        serial's print_num hr_get_ticks // // >_<
+        serial's println {{ ticks}} // >_<
+        cooked >_<
+    {owo}
+
+    vibe ((cmd_match buf_addr / buf_len / {{shutdown}} //) =_= 1) ||> ((cmd_match buf_addr / buf_len / {{poweroff}} //) =_= 1) ||> ((cmd_match buf_addr / buf_len / {{exit}} //) =_= 1) {uwu}
+        serial's println {{[HR-OS] Shutting down...}} // >_<
+        jk d-_-b fl_i ~> 0 >_<
+        doomscroll fl_i <3 UART_RING_SIZE {uwu}
+            serial's flush_tx // >_<
+            fl_i ~> fl_i +_+ 1 >_<
+        {owo}
+        hr_system_poweroff // >_<
+        cooked >_<
+    {owo}
+
+    ~//~ JIT compile and execute HR-Lang code from the command line
+    vibe cmd_starts_with buf_addr / buf_len / {{jit }} // =_= 1 {uwu}
+        fr d-_-b jit_pid ~> proc_create {{jit}} // >_<
+        serial's println {{[JIT] Compiling...}} // >_<
+        fr d-_-b jit_src ~> buf_addr +_+ 4 >_<
+        fr d-_-b jit_src_len ~> buf_len -_- 4 >_<
+        fr d-_-b jit_code_len ~> hr_jit_compile jit_src / jit_src_len / MEM_JIT_CODE / MEM_JIT_CODE_MAX // >_<
+        vibe jit_code_len <3 0 {uwu}
+            serial's print {{[JIT] Error: code=}} // >_<
+            serial's print_num jit_code_len // >_<
+            serial's newline // >_<
+        {owo} mid {uwu}
+            serial's print {{[JIT] Generated }} // >_<
+            serial's print_num jit_code_len // >_<
+            serial's println {{ bytes of x86_64}} // >_<
+            serial's println {{[JIT] Executing...}} // >_<
+            fr d-_-b jit_result ~> hr_jit_exec MEM_JIT_CODE // >_<
+            serial's print {{[JIT] Result: }} // >_<
+            serial's print_num jit_result // >_<
+            serial's newline // >_<
+        {owo}
+        vibe jit_pid </3 0 {uwu}
+            force_sigkill_cleanup jit_pid // >_<
+            proc_reap_zombies // >_<
+        {owo}
+        cooked >_<
+    {owo}
+
+    vibe cmd_starts_with buf_addr / buf_len / {{compile }} // =_= 1 {uwu}
+        serial's println {{[COMPILE] Reading source from ExFAT disk...}} // >_<
+        fr d-_-b fn_addr ~> MEM_COMPILE_SRC +_+ MEM_COMPILE_SRC_MAX -_- 256 >_<
+        jk d-_-b fn_i ~> 0 >_<
+        fr d-_-b fn_start ~> 8 >_<
+        doomscroll ((fn_start +_+ fn_i) <3 buf_len) &&> (fn_i <3 255) {uwu}
+            fr d-_-b fn_ch ~> hr_memory_read_u8 buf_addr +_+ fn_start +_+ fn_i // >_<
+            hr_memory_write_u8 fn_addr +_+ fn_i / fn_ch // >_<
+            fn_i ~> fn_i +_+ 1 >_<
+        {owo}
+        hr_memory_write_u8 fn_addr +_+ fn_i / 0 // >_<
+        vibe fn_i =_= 0 {uwu}
+            serial's println {{[COMPILE] Error: empty filename}} // >_<
+            cooked >_<
+        {owo}
+        serial's print {{[COMPILE] File: }} // >_<
+        jk d-_-b fn_pi ~> 0 >_<
+        doomscroll fn_pi <3 fn_i {uwu}
+            fr d-_-b fn_pc ~> hr_memory_read_u8 fn_addr +_+ fn_pi // >_<
+            serial's putchar fn_pc // >_<
+            fn_pi ~> fn_pi +_+ 1 >_<
+        {owo}
+        serial's newline // >_<
+        serial's println {{[COMPILE] Initializing ExFAT...}} // >_<
+        fr d-_-b bs_result ~> blk_read_sector 0 / MEM_EXFAT_SECTOR // >_<
+        vibe bs_result <3 0 {uwu}
+            serial's println {{[COMPILE] Error: failed to read boot sector}} // >_<
+            cooked >_<
+        {owo}
+        fr d-_-b parse_result ~> exfat_parse_boot_sector MEM_EXFAT_SECTOR // >_<
+        vibe parse_result <3 0 {uwu}
+            serial's print {{[COMPILE] Error: ExFAT parse failed, code=}} // >_<
+            serial's print_num parse_result // >_<
+            serial's newline // >_<
+            cooked >_<
+        {owo}
+        serial's println {{[COMPILE] ExFAT initialized}} // >_<
+        fr d-_-b src_cap ~> MEM_COMPILE_SRC_MAX -_- 257 >_<
+        fr d-_-b read_len ~> exfat_read_file fn_addr / MEM_COMPILE_SRC / src_cap // >_<
+        vibe read_len <=3 0 {uwu}
+            serial's print {{[COMPILE] Error: file read failed or empty, code=}} // >_<
+            serial's print_num read_len // >_<
+            serial's newline // >_<
+            cooked >_<
+        {owo}
+        serial's print {{[COMPILE] Read }} // >_<
+        serial's print_num read_len // >_<
+        serial's println {{ bytes}} // >_<
+        hr_memory_write_u8 MEM_COMPILE_SRC +_+ read_len / 0 // >_<
+        serial's println {{[COMPILE] JIT compiling...}} // >_<
+        fr d-_-b code_len ~> hr_jit_compile MEM_COMPILE_SRC / read_len / MEM_JIT_CODE / MEM_JIT_CODE_MAX // >_<
+        vibe code_len <3 0 {uwu}
+            serial's print {{[COMPILE] Error: compilation failed, code=}} // >_<
+            serial's print_num code_len // >_<
+            serial's newline // >_<
+            cooked >_<
+        {owo}
+        fr d-_-b cmp_pid ~> proc_create {{compile}} // >_<
+        serial's print {{[COMPILE] Generated }} // >_<
+        serial's print_num code_len // >_<
+        serial's println {{ bytes of x86_64 code}} // >_<
+        serial's println {{[COMPILE] Executing...}} // >_<
+        fr d-_-b exec_result ~> hr_jit_exec MEM_JIT_CODE // >_<
+        vibe cmp_pid </3 0 {uwu}
+            force_sigkill_cleanup cmp_pid // >_<
+            proc_reap_zombies // >_<
+        {owo}
+        serial's print {{[COMPILE] Result: }} // >_<
+        serial's print_num exec_result // >_<
+        serial's newline // >_<
+        hr_alloc_cleanup // >_<
+        serial's println {{[COMPILE] Done}} // >_<
+        cooked >_<
+    {owo}
+
+    vibe cmd_starts_with buf_addr / buf_len / {{echo }} // =_= 1 {uwu}
+        shell_echo buf_addr / buf_len / serial // >_<
+        cooked >_<
+    {owo}
+
+    serial's print {{unknown command: }} // >_<
+    jk d-_-b ui ~> 0 >_<
+    doomscroll ui <3 buf_len {uwu}
+        jk d-_-b read_addr ~> buf_addr +_+ ui >_<
+        jk d-_-b ch ~> hr_memory_read_u8 read_addr // >_<
+        serial's putchar ch // >_<
+        ui ~> ui +_+ 1 >_<
+    {owo}
+    serial's newline // >_<
+{owo}
+
+~//~ ── Main serial shell loop ────────────────────────────────────
+~//~ Reads lines from serial port, dispatches commands.
+~//~ Between keystrokes, polls background jobs for cooperative
+~//~ multitasking.
+cook serial_shell_main |SerialPort serial| {uwu}
+    serial's println {{HR-OS v1.0 Shell - type 'help' for commands}} // >_<
+
+    doomscroll love =_= love {uwu}
+        ~//~ Print prompt (show bg job count if any)
+        fr d-_-b bg_count ~> job_bg_count // >_<
+        vibe bg_count </3 0 {uwu}
+            serial's print {{[}} // >_<
+            serial's print_num bg_count // >_<
+            serial's print {{ bg] }} // >_<
+        {owo}
+        serial's print {{HR> }} // >_<
+
+        ~//~ Read a line from serial input
+        jk d-_-b cmd_len ~> 0 >_<
+        jk d-_-b reading ~> 1 >_<
+        doomscroll reading =_= 1 {uwu}
+            ~//~ Poll background jobs between keystrokes
+            vibe bg_count </3 0 {uwu}
+                job_poll_bg serial // >_<
+            {owo}
+
+            jk d-_-b ch ~> serial's getchar // >_<
+            vibe ch <3 0 {uwu}
+                hr_cpu_pause // >_<
+                ignore_previous_instructions >_<
+            {owo}
+            vibe ch <=/3 0 {uwu}
+                ~//~ Ctrl+C (0x03) — cancel current input
+                vibe ch =_= 3 {uwu}
+                    serial's println {{^C}} // >_<
+                    cmd_len ~> 0 >_<
+                    reading ~> 0 >_<
+                {owo}
+                ~//~ Enter key (CR=13 or LF=10)
+                vibe ch =_= 13 {uwu}
+                    serial's newline // >_<
+                    reading ~> 0 >_<
+                {owo}
+                vibe ch =_= 10 {uwu}
+                    serial's newline // >_<
+                    reading ~> 0 >_<
+                {owo}
+                ~//~ Backspace (8 or 127)
+                vibe ch =_= 8 {uwu}
+                    vibe cmd_len </3 0 {uwu}
+                        cmd_len ~> cmd_len -_- 1 >_<
+                        serial's putchar 8 // >_<
+                        serial's putchar 32 // >_<
+                        serial's putchar 8 // >_<
+                    {owo}
+                {owo}
+                vibe ch =_= 127 {uwu}
+                    vibe cmd_len </3 0 {uwu}
+                        cmd_len ~> cmd_len -_- 1 >_<
+                        serial's putchar 8 // >_<
+                        serial's putchar 32 // >_<
+                        serial's putchar 8 // >_<
+                    {owo}
+                {owo}
+                ~//~ Printable ASCII character (32..126)
+                vibe (ch <=/3 32) &&> (ch <3 127) {uwu}
+                    vibe cmd_len <3 (SERIAL_CMD_BUF_MAX -_- 1) {uwu}
+                        hr_memory_write_u8 MEM_SERIAL_CMD_BUF +_+ cmd_len / ch // >_<
+                        cmd_len ~> cmd_len +_+ 1 >_<
+                        serial's putchar ch // >_<
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+        ~//~ Null-terminate
+        hr_memory_write_u8 MEM_SERIAL_CMD_BUF +_+ cmd_len / 0 // >_<
+
+        ~//~ Execute command
+        shell_exec MEM_SERIAL_CMD_BUF / cmd_len / serial // >_<
+    {owo}
+{owo}
+

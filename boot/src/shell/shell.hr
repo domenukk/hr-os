@@ -1,0 +1,256 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  shell.hr — HR-OS command-line shell
+~//~  Your terminal, your truth. Type commands, launch apps.
+~//~
+~//~  HAL migration note: hal/console.hr provides HalConsole aura
+~//~  (VgaHalConsole, SerialConsole) for device-independent output.
+~//~  hal/timer.hr provides HalTimer for portable timing.
+~//~  VGA shell output can migrate to VgaHalConsole when ready.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+tax hal's canvas >_<
+tax hal's traits >_<
+tax kernel's interrupts >_<
+
+~//~ ── Shell factory ─────────────────────────────────────────────
+cook shell_create || ~> Shell {uwu}
+    cooked Shell {|
+        cursor_x: 0,
+        cursor_y: 1,
+        cmd_len: 0,
+        cmd_buf_addr: MEM_CMD_BUF,
+        active_app: APP_SHELL,
+        num_apps: 5
+    |} >_<
+{owo}
+
+~//~ ── Shell core methods ────────────────────────────────────────
+lock_in Shell {uwu}
+    ~//~ Clear command buffer
+    cook clear_cmd |me| {uwu}
+        my cmd_len ~> 0 >_<
+    {owo}
+
+    ~//~ Add a character to the command buffer
+    cook cmd_push |me, d-_-b ch| {uwu}
+        vibe my cmd_len <3 MAX_CMD_LEN {uwu}
+            (my cmd_buf_addr +_+ my cmd_len) 1337 ch >_<
+            my cmd_len ~> my cmd_len +_+ 1 >_<
+        {owo}
+    {owo}
+
+    ~//~ Remove last character from command buffer
+    cook cmd_pop |me| {uwu}
+        vibe my cmd_len </3 0 {uwu}
+            my cmd_len ~> my cmd_len -_- 1 >_<
+            (my cmd_buf_addr +_+ my cmd_len) 1337 0 >_<
+        {owo}
+    {owo}
+
+    ~//~ Get character at index from command buffer
+    cook cmd_char_at |me, d-_-b idx| ~> d-_-b {uwu}
+        cooked 67 (my cmd_buf_addr +_+ idx) >_<
+    {owo}
+
+    ~//~ Check if command buffer matches a string
+    ~//~ Returns love if the buffer content equals the given string
+    cook cmd_equals |me, $_$ target| ~> vibes {uwu}
+        jk d-_-b addr ~> target ~~~> d-_-b >_<
+        jk d-_-b tlen ~> 0 >_<
+        ~//~ Count length of target string
+        jk d-_-b tc ~> 67 addr >_<
+        doomscroll tc !_= 0 {uwu}
+            tlen ~> tlen +_+ 1 >_<
+            tc ~> 67 (addr +_+ tlen) >_<
+        {owo}
+        ~//~ Length mismatch means not equal
+        vibe tlen !_= my cmd_len {uwu}
+            cooked nah >_<
+        {owo}
+        ~//~ Compare character by character
+        jk d-_-b i ~> 0 >_<
+        doomscroll i <3 tlen {uwu}
+            jk d-_-b cb ~> my cmd_char_at i // >_<
+            jk d-_-b tb ~> 67 (addr +_+ i) >_<
+            vibe cb !_= tb {uwu}
+                cooked nah >_<
+            {owo}
+            i ~> i +_+ 1 >_<
+        {owo}
+        cooked love >_<
+    {owo}
+
+    ~//~ Show the welcome banner
+    cook show_banner |me, VgaConsole vga| {uwu}
+        vga's clear COLOR_BG_BLUE // >_<
+        vga's print 20 / 0 / {{HR-OS v1.0  |  Type 'help' for commands}} / COLOR_CYAN // >_<
+    {owo}
+
+    ~//~ Draw the prompt at the current cursor_y
+    cook draw_prompt |me, VgaConsole vga| {uwu}
+        vga's print 0 / SHELL_PROMPT_Y / {{HR-OS> }} / COLOR_GREEN // >_<
+        my cursor_x ~> 7 >_<
+    {owo}
+
+    ~//~ Clear the input line
+    cook clear_input_line |me, VgaConsole vga| {uwu}
+        jk d-_-b col ~> 0 >_<
+        doomscroll col <3 VGA_WIDTH {uwu}
+            vga's putchar col / SHELL_PROMPT_Y / 32 / COLOR_BG_BLUE // >_<
+            col ~> col +_+ 1 >_<
+        {owo}
+    {owo}
+
+    ~//~ Scroll output area up by one line
+    cook scroll_up |me, VgaConsole vga| {uwu}
+        ~//~ Move lines 2..SHELL_PROMPT_Y-1 up by one
+        jk d-_-b row ~> 2 >_<
+        doomscroll row <3 (SHELL_PROMPT_Y -_- 1) {uwu}
+            jk d-_-b col ~> 0 >_<
+            doomscroll col <3 VGA_WIDTH {uwu}
+                jk d-_-b src_off ~> VGA_BASE +_+ ((row +_+ 1) *_* VGA_WIDTH +_+ col) *_* 2 >_<
+                jk d-_-b dst_off ~> VGA_BASE +_+ (row *_* VGA_WIDTH +_+ col) *_* 2 >_<
+                jk d-_-b ch ~> 67 src_off >_<
+                jk d-_-b at ~> 67 (src_off +_+ 1) >_<
+                dst_off 1337 ch >_<
+                (dst_off +_+ 1) 1337 at >_<
+                col ~> col +_+ 1 >_<
+            {owo}
+            row ~> row +_+ 1 >_<
+        {owo}
+        ~//~ Clear the bottom output line
+        jk d-_-b c2 ~> 0 >_<
+        doomscroll c2 <3 VGA_WIDTH {uwu}
+            vga's putchar c2 / (SHELL_PROMPT_Y -_- 1) / 32 / COLOR_BG_BLUE // >_<
+            c2 ~> c2 +_+ 1 >_<
+        {owo}
+    {owo}
+
+    ~//~ Print a line of output text, scrolling if needed
+    cook print_output |me, VgaConsole vga, $_$ msg, d-_-b attr| {uwu}
+        vibe my cursor_y <=/3 (SHELL_PROMPT_Y -_- 1) {uwu}
+            my scroll_up vga // >_<
+            my cursor_y ~> SHELL_PROMPT_Y -_- 1 >_<
+        {owo}
+        vga's print 0 / my cursor_y / msg / attr // >_<
+        my cursor_y ~> my cursor_y +_+ 1 >_<
+    {owo}
+
+    ~//~ Execute the current command
+    cook execute_cmd |me, VgaConsole vga| ~> d-_-b {uwu}
+        ~//~ Empty command — just redraw prompt
+        vibe my cmd_len =_= 0 {uwu}
+            cooked APP_SHELL >_<
+        {owo}
+
+        vibe my cmd_equals {{help}} // =_= love {uwu}
+            my print_output vga / {{Available commands:}} / COLOR_WHITE // >_<
+            my print_output vga / {{  help    — show this list}} / COLOR_CYAN // >_<
+            my print_output vga / {{  snake   — play snake game}} / COLOR_CYAN // >_<
+            my print_output vga / {{  calc    — calculator}} / COLOR_CYAN // >_<
+            my print_output vga / {{  editor  — text editor}} / COLOR_CYAN // >_<
+            my print_output vga / {{  compile — compile editor code}} / COLOR_CYAN // >_<
+            my print_output vga / {{  sysinfo — system info}} / COLOR_CYAN // >_<
+            my print_output vga / {{  procs   — process manager}} / COLOR_CYAN // >_<
+            my print_output vga / {{  clear   — clear screen}} / COLOR_CYAN // >_<
+            cooked APP_SHELL >_<
+        {owo}
+
+        vibe my cmd_equals {{snake}} // =_= love {uwu}
+            cooked APP_SNAKE >_<
+        {owo}
+
+        vibe my cmd_equals {{calc}} // =_= love {uwu}
+            cooked APP_CALC >_<
+        {owo}
+
+        vibe my cmd_equals {{editor}} // =_= love {uwu}
+            cooked APP_EDITOR >_<
+        {owo}
+
+        vibe my cmd_equals {{sysinfo}} // =_= love {uwu}
+            cooked APP_SYSINFO >_<
+        {owo}
+
+        vibe my cmd_equals {{procs}} // =_= love {uwu}
+            cooked APP_PROCMGR >_<
+        {owo}
+
+        vibe my cmd_equals {{compile}} // =_= love {uwu}
+            cooked APP_COMPILER >_<
+        {owo}
+
+        vibe my cmd_equals {{clear}} // =_= love {uwu}
+            my show_banner vga // >_<
+            my cursor_y ~> 1 >_<
+            cooked APP_SHELL >_<
+        {owo}
+
+        vibe my cmd_equals {{exit}} // =_= love {uwu}
+            my print_output vga / {{There is no escape from HR-OS :)}} / COLOR_YELLOW // >_<
+            cooked APP_SHELL >_<
+        {owo}
+
+        ~//~ Unknown command
+        my print_output vga / {{Unknown command. Type 'help' for list.}} / COLOR_RED // >_<
+        cooked APP_SHELL >_<
+    {owo}
+
+    ~//~ Handle a single keypress in shell mode
+    ~//~ Returns the app ID to launch (APP_SHELL = stay in shell)
+    cook handle_key |me, VgaConsole vga, d-_-b sc| ~> d-_-b {uwu}
+        ~//~ Enter pressed — execute command
+        vibe sc =_= SC_ENTER {uwu}
+            jk d-_-b result ~> my execute_cmd vga // >_<
+            my clear_cmd // >_<
+            my clear_input_line vga // >_<
+            my draw_prompt vga // >_<
+            cooked result >_<
+        {owo}
+
+        ~//~ Backspace — remove last char
+        vibe sc =_= SC_BACKSPACE {uwu}
+            vibe my cmd_len </3 0 {uwu}
+                my cmd_pop // >_<
+                my cursor_x ~> my cursor_x -_- 1 >_<
+                vga's putchar my cursor_x / SHELL_PROMPT_Y / 32 / COLOR_BG_BLUE // >_<
+            {owo}
+            cooked APP_SHELL >_<
+        {owo}
+
+        ~//~ Convert scancode to ASCII
+        jk d-_-b ch ~> hr_scancode_to_ascii sc // >_<
+        vibe ch </3 0 {uwu}
+            ~//~ Printable character — add to buffer and display
+            vibe my cursor_x <3 (VGA_WIDTH -_- 1) {uwu}
+                my cmd_push ch // >_<
+                vga's putchar my cursor_x / SHELL_PROMPT_Y / ch / COLOR_WHITE // >_<
+                my cursor_x ~> my cursor_x +_+ 1 >_<
+            {owo}
+        {owo}
+
+        cooked APP_SHELL >_<
+    {owo}
+
+    ~//~ Main shell loop — runs until an app is requested
+    ~//~ Returns the app ID to launch
+    cook run |me, VgaConsole vga, Keyboard kb| ~> d-_-b {uwu}
+        my show_banner vga // >_<
+        my cursor_y ~> 1 >_<
+        my clear_cmd // >_<
+        my clear_input_line vga // >_<
+        my draw_prompt vga // >_<
+
+        jk d-_-b app ~> APP_SHELL >_<
+        doomscroll app =_= APP_SHELL {uwu}
+            jk d-_-b sc ~> kb's poll_scancode // >_<
+            vibe sc </3 0 {uwu}
+                app ~> my handle_key vga / sc // >_<
+            {owo}
+        {owo}
+        cooked app >_<
+    {owo}
+{owo}
+

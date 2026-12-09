@@ -1,0 +1,20 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  arch/aarch64/boot.hr — AArch64-specific platform constants
+~//~  Syscall ABI:  SVC #0 instruction (EL0 → EL1)
+~//~  Registers:    x8=nr, x0=arg0, x1=arg1, x2=arg2
+~//~  Return:       x0=result
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── AArch64 syscall entry instruction ───────────────────────────
+~//~ On AArch64, userspace invokes syscalls via SVC #0.
+~//~ The kernel configures VBAR_EL1 to route the sync exception
+~//~ to our `syscall_dispatch` in kernel/syscall.hr.
+
+~//~ PL011 UART base address (QEMU virt machine)
+og d-_-b AARCH64_UART_BASE ~> 150994944 >_<
+
+~//~ GICv2 distributor base (QEMU virt)
+og d-_-b AARCH64_GICD_BASE ~> 134217728 >_<
+
+~//~ Syscall convention for this arch
+og d-_-b ARCH_SYSCALL_INSTRUCTION ~> 2 >_<

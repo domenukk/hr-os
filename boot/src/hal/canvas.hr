@@ -1,0 +1,62 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  canvas.hr — Canvas kink (trait) for display abstraction
+~//~  Any display that can put characters gets to play.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ The Canvas kink defines the minimal drawing contract.
+~//~ Any display surface that can put characters, clear, and print
+~//~ can satisfy this kink.
+aura Canvas {uwu}
+    cook putchar |me, d-_-b col, d-_-b row, d-_-b ch, d-_-b attr| {uwu} {owo}
+
+    cook clear |me, d-_-b attr| {uwu} {owo}
+
+    cook hline |me, d-_-b col, d-_-b row, d-_-b w, d-_-b ch, d-_-b attr| {uwu} {owo}
+
+    cook print |me, d-_-b col, d-_-b row, $_$ msg, d-_-b attr| {uwu} {owo}
+
+    cook print_num |me, d-_-b col, d-_-b row, d-_-b n, d-_-b attr| ~> d-_-b {uwu} {owo}
+
+    cook chromakey_replace |me, d-_-b src_ptr, d-_-b dst_x, d-_-b dst_y, d-_-b w, d-_-b h, d-_-b key_color, d-_-b bg_color| {uwu} {owo}
+
+    cook blend_chromakey_avx2 |me, d-_-b src_ptr, d-_-b dst_x, d-_-b dst_y, d-_-b w, d-_-b h, d-_-b key_color, d-_-b bg_color, d-_-b alpha| {uwu} {owo}
+
+    cook alpha_blend_shadow_avx2 |me, d-_-b src_ptr, d-_-b dst_x, d-_-b dst_y, d-_-b w, d-_-b h, d-_-b alpha| {uwu} {owo}
+
+    cook draw_aa_glyph_avx2 |me, d-_-b dst, d-_-b alpha_ptr, d-_-b width, d-_-b height, d-_-b pitch, d-_-b fg_color| {uwu} {owo}
+
+    cook stream_copy_avx512 |me, d-_-b dst, d-_-b src, d-_-b count| {uwu} {owo}
+{owo}
+
+~//~ ── SIMD-02: AVX2 Chromakey Background Replacement & Alpha Composition ─────────
+cook canvas_chromakey_replace |d-_-b src_ptr, d-_-b dst_x, d-_-b dst_y, d-_-b w, d-_-b h, d-_-b key_color, d-_-b bg_color| {uwu}
+    hr_fb_chromakey_blend_rect src_ptr / (w *_* 4) / dst_x / dst_y / w / h / key_color / bg_color / 255 // >_<
+{owo}
+
+cook canvas_blend_chromakey_avx2 |d-_-b src_ptr, d-_-b dst_x, d-_-b dst_y, d-_-b w, d-_-b h, d-_-b key_color, d-_-b bg_color, d-_-b alpha| {uwu}
+    hr_fb_chromakey_blend_rect src_ptr / (w *_* 4) / dst_x / dst_y / w / h / key_color / bg_color / alpha // >_<
+{owo}
+
+~//~ ── SIMD-04: AVX2 Per-Pixel Alpha Blending for Drop Shadows & Windows ─────────
+cook canvas_alpha_blend_shadow_avx2 |d-_-b src_ptr, d-_-b dst_x, d-_-b dst_y, d-_-b w, d-_-b h, d-_-b alpha| {uwu}
+    hr_fb_alpha_blend_shadow_avx2 src_ptr / (w *_* 4) / dst_x / dst_y / w / h / alpha // >_<
+{owo}
+
+~//~ ── SIMD-06: AVX-512 512-Bit ZMM Non-Temporal Blitting Pipeline ─────────
+cook canvas_stream_copy_avx512 |d-_-b dst, d-_-b src, d-_-b count| {uwu}
+    hr_fb_avx512_stream_copy dst / src / count // >_<
+{owo}
+
+~//~ ── SIMD-07: AVX2 8-Bit Alpha Subpixel Anti-Aliased Glyph Rasterization Engine ──
+cook canvas_draw_aa_glyph_avx2 |d-_-b dst, d-_-b alpha_ptr, d-_-b width, d-_-b height, d-_-b pitch, d-_-b fg_color| {uwu}
+    hr_fb_draw_aa_glyph_avx2 dst / alpha_ptr / width / height / pitch / fg_color // >_<
+{owo}
+
+~//~ ── Graphics Pipeline Summary ───────────────────────────────────────────────
+~//~ SIMD-02: Vectorized AVX2 chromakey background replacement and alpha composition.
+~//~ GUI-03: Hardware double-buffering & VBLANK flip synchronization via runtime_nostd damage blitter.
+~//~ SIMD-04: Extended AVX2 alpha pipeline with _mm256_shufflelo_epi16 per-pixel alpha channel extraction.
+~//~ SIMD-06: Added AVX-512 512-bit ZMM non-temporal blitting pipeline for 64 pixels / 256 bytes per unrolled iteration.
+~//~ SIMD-07: Vectorized AVX2 8-bit alpha subpixel antialiased glyph rasterization engine.
+
+

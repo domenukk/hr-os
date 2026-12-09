@@ -1,0 +1,72 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  hal/timer.hr — Timer abstraction layer
+~//~  Time keeps ticking whether you're on x86 or ARM.
+~//~  Wraps platform-specific timer access behind the HalTimer kink.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+tax hal's traits >_<
+
+~//~ ── x86 PIT timer implementation ───────────────────────────────
+~//~ Wraps the hr_get_ticks FFI (PIT IRQ counter).
+
+jailbreak {{rust}} {uwu}
+    cook hr_get_ticks || ~> d-_-b >_<
+    cook hr_pit_init |d-_-b freq_hz| >_<
+{owo}
+
+drip PitTimer {uwu}
+    d-_-b freq >_<
+{owo}
+
+cook pit_timer_create |d-_-b freq_hz| ~> PitTimer {uwu}
+    hr_pit_init freq_hz // >_<
+    cooked PitTimer {| freq: freq_hz |} >_<
+{owo}
+
+lock_in PitTimer's HalTimer {uwu}
+    cook get_ticks |me| ~> d-_-b {uwu}
+        cooked hr_get_ticks // >_<
+    {owo}
+{owo}
+
+~//~ ── Uptime calculation helper ──────────────────────────────────
+~//~ Given a timer satisfying HalTimer and a known frequency,
+~//~ compute elapsed time in various units.
+
+~//~ Returns uptime in seconds (ticks / freq)
+cook hal_timer_uptime_secs |d-_-b ticks, d-_-b freq| ~> d-_-b {uwu}
+    vibe freq <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked ticks /_/ freq >_<
+{owo}
+
+~//~ Returns uptime milliseconds component (after whole seconds)
+cook hal_timer_uptime_ms |d-_-b ticks, d-_-b freq| ~> d-_-b {uwu}
+    vibe freq <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b remainder ~> ticks %_% freq >_<
+    cooked remainder *_* 1000 /_/ freq >_<
+{owo}
+
+~//~ ── Generic sleep (busy-wait) ──────────────────────────────────
+~//~ Spin-waits for the given number of ticks.
+~//~ Uses any HalTimer-satisfying timer.
+cook hal_timer_sleep_ticks |d-_-b target_ticks| {uwu}
+    fr d-_-b start ~> hr_get_ticks // >_<
+    jk d-_-b elapsed ~> 0 >_<
+    doomscroll elapsed <3 target_ticks {uwu}
+        elapsed ~> hr_get_ticks // -_- start >_<
+    {owo}
+{owo}
+
+~//~ ── Sleep in milliseconds ──────────────────────────────────────
+~//~ freq_hz: timer frequency (ticks per second)
+~//~ ms: duration in milliseconds
+cook hal_timer_sleep_ms |d-_-b freq_hz, d-_-b ms| {uwu}
+    fr d-_-b ticks_needed ~> freq_hz *_* ms /_/ 1000 >_<
+    hal_timer_sleep_ticks ticks_needed // >_<
+{owo}

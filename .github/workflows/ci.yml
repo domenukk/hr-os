@@ -1,0 +1,200 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHONDONTWRITEBYTECODE: "1"
+  RUST_TEST_THREADS: "2"
+  HR_LANG_ROOT: ${{ github.workspace }}/hr-lang
+
+defaults:
+  run:
+    working-directory: hr-os
+
+jobs:
+  hygiene-and-format:
+    name: Hygiene, Formatting & Release Manifest Parity
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: hr-os
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: domenukk/hr-lang
+          path: hr-lang
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck
+      - name: Check Rust formatting across workspace and standalone OS crates
+        run: |
+          cargo fmt --all -- --check
+          for manifest in \
+            runtime_nostd/Cargo.toml \
+            libc_stubs/Cargo.toml \
+            libhr_user/Cargo.toml \
+            fuzz/Cargo.toml; do
+            cargo fmt --manifest-path "$manifest" -- --check
+          done
+      - name: Run repository hygiene gate and release asset manifest parity check
+        run: |
+          python3 -B scripts/lint_hygiene.py --self-test
+          python3 -B scripts/lint_hygiene.py
+          python3 -B - <<'PY'
+          import pathlib, re, sys
+          rel_yml = pathlib.Path(".github/workflows/release.yml").read_text(encoding="utf-8")
+          pkg_py = pathlib.Path("boot/package_os_release.py").read_text(encoding="utf-8")
+          pkg_os_names = {
+              f"hr-os-${{TAG}}-{m}.tar.gz"
+              for m in re.findall(r'f"hr-os-\{tag\}-([A-Za-z0-9_-]+)"', pkg_py)
+              if m != "x86_64-desktop"
+          }
+          yml_os_names = set(re.findall(r'"(hr-os-\$\{TAG\}-[A-Za-z0-9_-]+\.tar\.gz)"', rel_yml))
+          if pkg_os_names != yml_os_names or not pkg_os_names:
+              sys.stderr.write(f"Release OS tarball mismatch: package_os_release.py={pkg_os_names} vs release.yml={yml_os_names}\n")
+              sys.exit(1)
+          print(f"Verified release.yml HR-OS tarball parity: {sorted(pkg_os_names)}")
+          PY
+
+  hr-os-unit-and-webshell:
+    name: HR-OS Bare-Metal Crates, Host Suites, Fuzzers & Web Shell
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: hr-os
+      - uses: ./hr-os/.github/actions/checkout-hr-lang
+      - uses: dtolnay/rust-toolchain@6a52aad76a94a5fbc50d567bb5be24419801c1fb # nightly
+        with:
+          components: rust-src
+          targets: x86_64-unknown-none,aarch64-unknown-none
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown,wasm32-wasip1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            hr-os -> target
+            hr-lang -> target
+      - name: Install native static libraries, LLD, ExFAT/UEFI tools, Pillow, BeautifulSoup, NumPy, and DejaVu fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            lld-18 zlib1g-dev libpng-dev libfreetype-dev python3-pil python3-bs4 python3-numpy \
+            fonts-dejavu-core exfatprogs mtools grub-efi-amd64-bin shellcheck
+      - name: Run runtime_nostd, libc_stubs, libhr_user, and fuzz host tests
+        run: |
+          cargo +nightly test --manifest-path runtime_nostd/Cargo.toml \
+            --target x86_64-unknown-linux-gnu --lib -- --test-threads=2
+          (cd libc_stubs && cargo +nightly test --lib \
+            --target x86_64-unknown-linux-gnu -- --test-threads=2)
+          cargo +stable test --manifest-path libhr_user/Cargo.toml \
+            --target x86_64-unknown-linux-gnu -- --test-threads=2
+          cargo +stable clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+          cargo +stable test --manifest-path fuzz/Cargo.toml --lib -- --test-threads=2
+      - name: Verify bare-metal x86_64 and aarch64 build-std compilation across all OS profiles
+        run: |
+          RUSTFLAGS="-D warnings" cargo +nightly check --manifest-path runtime_nostd/Cargo.toml \
+            --target libc_stubs/x86_64-hros-none.json -Z json-target-spec -Z build-std=core,alloc
+          RUSTFLAGS="-D warnings" cargo +nightly check --manifest-path runtime_nostd/Cargo.toml \
+            --no-default-features --target aarch64-unknown-none -Z build-std=core,alloc
+          (cd libc_stubs && \
+            RUSTFLAGS="-D warnings" cargo +nightly check \
+              --target x86_64-hros-none.json -Z json-target-spec -Z build-std=core,alloc && \
+            RUSTFLAGS="-D warnings" cargo +nightly check --features slim_arena \
+              --target x86_64-hros-none.json -Z json-target-spec -Z build-std=core,alloc && \
+            RUSTFLAGS="-D warnings" cargo +nightly check --features servo_user \
+              --target x86_64-hros-none.json -Z json-target-spec -Z build-std=core,alloc && \
+            RUSTFLAGS="-D warnings" cargo +nightly check --features slim_arena \
+              --target aarch64-unknown-none -Z build-std=core,alloc)
+          RUSTFLAGS="-D warnings" cargo +nightly check --manifest-path libhr_user/Cargo.toml \
+            --target x86_64-unknown-none -Z build-std=core,alloc
+          RUSTFLAGS="-D warnings" cargo +nightly check --manifest-path libhr_user/Cargo.toml \
+            --target aarch64-unknown-none -Z build-std=core,alloc
+      - name: Clippy and test HR-OS host simulator, microkernel, ExFAT, TLS 1.3, and nested-virt suites
+        run: |
+          cargo +stable clippy --workspace --all-targets -- -D warnings
+          cargo +stable test --workspace -- --test-threads=2
+          python3 -B scripts/verify_with_hr_lang.py
+      - name: Typecheck Web Shell & site, verify desktop_shell.html freshness, and run all offline boot suites
+        run: |
+          (cd boot/web_shell && npm ci --ignore-scripts --no-audit --no-fund)
+          ./boot/web_shell/node_modules/.bin/tsc --noEmit -p boot/web_shell/tsconfig.json
+          ./boot/web_shell/node_modules/.bin/tsc --noEmit -p site/tsconfig.json
+          CARGO_TARGET_DIR="${HR_LANG_ROOT}/hr-frontend/target" cargo +stable rustc --locked --lib --crate-type cdylib \
+            --manifest-path "${HR_LANG_ROOT}/hr-frontend/Cargo.toml" --target wasm32-unknown-unknown --release
+          RUSTUP_TOOLCHAIN=stable python3 -B boot/web_shell/build.py --out-js /tmp/hros_ci_1.js --out-html /tmp/hros_ci_1.html
+          RUSTUP_TOOLCHAIN=stable python3 -B boot/web_shell/build.py --out-js /tmp/hros_ci_2.js --out-html /tmp/hros_ci_2.html
+          cmp -s /tmp/hros_ci_1.html /tmp/hros_ci_2.html && test -s /tmp/hros_ci_1.html
+          cmp -s boot/desktop_shell.html /tmp/hros_ci_1.html
+          python3 -B -c '
+          import pathlib
+          raw_eos = bytes(b ^ 0x5A for b in (0x66, 0x26, 0x3F, 0x34, 0x3E, 0x35, 0x3C, 0x2E, 0x3F, 0x22, 0x2E, 0x26, 0x64))
+          for p in ("/tmp/hros_ci_1.js", "/tmp/hros_ci_1.html"):
+              assert raw_eos not in pathlib.Path(p).read_bytes(), f"Raw EOS bytes found in {p}"
+          html = pathlib.Path("/tmp/hros_ci_1.html").read_text(encoding="utf-8")
+          assert "!important" not in html, "Unexpected !important in built desktop_shell.html"
+          for marker in ("<!DOCTYPE html>", "<script id=\"desktop-shell-bundle\">", "</script>", "desktop-area", "</html>"):
+              assert marker in html, f"Missing required marker {marker!r} in built desktop_shell.html"
+          '
+          rm -f /tmp/hros_ci_1.html /tmp/hros_ci_2.html /tmp/hros_ci_1.js /tmp/hros_ci_2.js
+          python3 -B -m unittest boot/test_exfat_and_uefi_builder.py
+          python3 -B -m unittest discover -s boot -p "test_*.py"
+
+  hr-os-kernels-and-qemu:
+    name: HR-OS Bare-Metal Kernels & Live QEMU (x86_64, OVMF UEFI, AArch64)
+    runs-on: ubuntu-24.04
+    env:
+      LLVM_SYS_180_PREFIX: /usr/lib/llvm-18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: hr-os
+      - uses: ./hr-os/.github/actions/checkout-hr-lang
+      - uses: dtolnay/rust-toolchain@6a52aad76a94a5fbc50d567bb5be24419801c1fb # nightly
+        with:
+          components: rust-src
+          targets: x86_64-unknown-none,aarch64-unknown-none
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            hr-os -> target
+            hr-lang -> target
+      - name: Install LLVM 18, AArch64 binutils, QEMU, OVMF, GRUB EFI, mtools, and exfatprogs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            llvm-18 llvm-18-dev libpolly-18-dev lld-18 libzstd-dev zlib1g-dev \
+            binutils-aarch64-linux-gnu qemu-system-x86 qemu-system-arm \
+            ovmf grub-efi-amd64-bin mtools exfatprogs fonts-dejavu-core
+      - name: Build sibling hr-lang compiler, type-check boot/kernel_full.hr, and build x86_64, AArch64, and AVF kernels
+        run: |
+          (cd "${HR_LANG_ROOT}" && cargo +stable build --locked --release --features codegen --bin hr-lang)
+          python3 -B boot/build_kernel.py --profile full --manifest-only
+          "${HR_LANG_ROOT}/target/release/hr-lang" check boot/kernel_full.hr
+          python3 -B boot/build_kernel.py --profile full
+          python3 -B boot/build_kernel.py --profile codegen
+          python3 -B boot/build_kernel.py --profile aarch64
+          python3 -B boot/build_kernel.py --profile avf-aarch64
+      - name: Run live QEMU microkernel security, VirtIO-GPU, Ring-3/EL0t isolation, and OVMF UEFI boot suites
+        run: |
+          HROS_RUN_LIVE_TESTS=1 python3 -B -m unittest boot/test_microkernel_security_live.py
+          HROS_RUN_LIVE_TESTS=1 python3 -B -m unittest boot/test_virtio_gpu_live.py

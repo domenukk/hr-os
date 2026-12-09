@@ -1,0 +1,403 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/userslice.hr — Strict Userspace VA & Per-Page PTE Validation
+~//~  Rejects NULL, all kernel/supervisor low/high ranges, buddy pool,
+~//~  high arena, stacks/NV/MMIO, and unmapped or W+X pages.
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b USER_STACK_BOTTOM ~> 1073721344 >_< ~//~ USER_STACK_TOP - USER_STACK_PAGES * 4096 (0x3FFF_B000)
+og d-_-b USER_STACK_GUARD  ~> 1073717248 >_< ~//~ USER_STACK_BOTTOM - 4096 (0x3FFF_A000)
+
+~//~ AArch64 Stage-1 L3 user page descriptor masks (matches runtime_nostd/src/paging/alias_wx.rs)
+og d-_-b AA64_DESC_PAGE_MASK   ~> 3 >_<
+og d-_-b AA64_AP_EL0_BIT       ~> 64 >_<
+og d-_-b AA64_AP_RO_BIT        ~> 128 >_<
+og d-_-b AA64_AF_BIT           ~> 1024 >_<
+og d-_-b AA64_PXN_BIT          ~> (1 <<> 53) >_<
+og d-_-b AA64_UXN_BIT          ~> (1 <<> 54) >_<
+og d-_-b AA64_SW_PROT_NONE_BIT ~> (1 <<> 55) >_<
+og d-_-b AA64_SW_GUARD_BIT     ~> (1 <<> 57) >_<
+
+~//~ Validate that [addr .. addr + len) lies strictly inside an allowed user VA window:
+~//~   A. Standalone user PML4 window [0x3000_0000 .. 0x6000_0000), OR
+~//~   B. Canonical high user space   [0x0000_0040_0000_0000 .. USER_SPACE_LIMIT].
+~//~ Rejects len < 0, addr < 4096, addr + len overflow, boot/kernel [4096..0x3000_0000),
+~//~ loader/WASM [0x6000_0000..0x7000_0000), buddy direct-map [0x7000_0000..0x9000_0000),
+~//~ high arena [0x9000_0000..0xBD00_0000), stacks/NV/MMIO [0xBD00_0000..0x1_0000_0000),
+~//~ and stack guard page [USER_STACK_GUARD .. USER_STACK_BOTTOM).
+cook userslice_is_allowed_user_va_range |d-_-b addr, d-_-b len| ~> d-_-b {uwu}
+    vibe (len <3 0) ||> (addr <3 PAGE_SIZE_4K) ||> (addr </3 USER_SPACE_LIMIT) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe len </3 (USER_SPACE_LIMIT -_- addr) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b end_addr ~> addr +_+ len >_<
+
+    ~//~ Always reject kernel tables [8..26 MiB) and [0x7000_0000 .. 0x1_0000_0000)
+    vibe (addr <3 KERNEL_TABLE_WINDOW_END) &&> ((end_addr </3 KERNEL_TABLE_WINDOW_START) ||> ((len =_= 0) &&> (addr <=/3 KERNEL_TABLE_WINDOW_START))) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (addr <3 KERNEL_MMIO_32_END) &&> ((end_addr </3 KERNEL_BUDDY_MAP_BASE) ||> ((len =_= 0) &&> (addr <=/3 KERNEL_BUDDY_MAP_BASE))) {uwu}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Window A: Standalone user PML4 [0x3000_0000 .. 0x6000_0000) excluding guard page
+    vibe (addr <=/3 USER_STANDALONE_VMA_BASE) &&> (addr <3 USER_STANDALONE_VMA_END) {uwu}
+        vibe end_addr </3 USER_STANDALONE_VMA_END {uwu}
+            cooked 0 >_<
+        {owo}
+        vibe (addr <3 USER_STACK_BOTTOM) &&> ((end_addr </3 USER_STACK_GUARD) ||> ((len =_= 0) &&> (addr <=/3 USER_STACK_GUARD))) {uwu}
+            cooked 0 >_<
+        {owo}
+        cooked 1 >_<
+    {owo}
+
+    ~//~ Window B: Canonical high user space [0x0000_0040_0000_0000 .. USER_SPACE_LIMIT]
+    vibe addr <=/3 USER_HIGH_SPACE_BASE {uwu}
+        cooked 1 >_<
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+~//~ Walk EVERY 4 KiB page in [addr .. addr + len), requiring PTE_PRESENT | PTE_USER,
+~//~ PTE_WRITABLE for writes, and rejecting any W+X page (PTE_WRITABLE && !(pte & PTE_NX)).
+cook userslice_check_ptes |d-_-b pid, d-_-b addr, d-_-b len, d-_-b need_write| ~> d-_-b {uwu}
+    fr d-_-b slot ~> proc_get_pml4_slot pid // >_<
+    jk d-_-b pml4 ~> 0 >_<
+    vibe (slot <=/3 0) &&> (slot <3 MAX_USER_PML4) {uwu}
+        pml4 ~> MEM_USER_PML4_POOL +_+ (slot *_* PAGE_SIZE_4K) >_<
+    {owo} hold pid =_= (hr_get_current_pid //) {uwu}
+        pml4 ~> hr_read_cr3 // >_<
+    {owo}
+    vibe pml4 =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b first_page ~> addr &> PAGE_MASK_4K >_<
+    jk d-_-b last_page ~> first_page >_<
+    vibe len </3 0 {uwu}
+        last_page ~> (addr +_+ len -_- 1) &> PAGE_MASK_4K >_<
+    {owo}
+    fr d-_-b req_present_user ~> PTE_PRESENT |> PTE_USER >_<
+    fr vibes is_aa64 ~> ((hr_arch_id //) =_= 2) >_<
+    fr d-_-b aa64_req_user ~> AA64_DESC_PAGE_MASK |> AA64_AP_EL0_BIT |> AA64_AF_BIT >_<
+    fr d-_-b aa64_xn_both ~> AA64_PXN_BIT |> AA64_UXN_BIT >_<
+    fr d-_-b aa64_deny_sw ~> AA64_SW_PROT_NONE_BIT |> AA64_SW_GUARD_BIT >_<
+    jk d-_-b page_va ~> first_page >_<
+    doomscroll page_va <=3 last_page {uwu}
+        jk d-_-b pte ~> hr_page_get_pte pml4 / page_va // >_<
+        vibe is_aa64 {uwu}
+            vibe (pte &> aa64_req_user) !_= aa64_req_user {uwu}
+                cooked 0 >_<
+            {owo}
+            vibe (pte &> aa64_deny_sw) !_= 0 {uwu}
+                cooked 0 >_<
+            {owo}
+            ~//~ AArch64 W^X: writable (AP[2] == 0) requires both PXN and UXN set
+            vibe ((pte &> AA64_AP_RO_BIT) =_= 0) &&> ((pte &> aa64_xn_both) !_= aa64_xn_both) {uwu}
+                cooked 0 >_<
+            {owo}
+            vibe (need_write !_= 0) &&> ((pte &> AA64_AP_RO_BIT) !_= 0) {uwu}
+                cooked 0 >_<
+            {owo}
+        {owo} mid {uwu}
+            vibe (pte &> req_present_user) !_= req_present_user {uwu}
+                cooked 0 >_<
+            {owo}
+            ~//~ Strict W^X enforcement: reject any writable page lacking PTE_NX
+            vibe ((pte &> PTE_WRITABLE) !_= 0) &&> ((pte &> PTE_NX) =_= 0) {uwu}
+                cooked 0 >_<
+            {owo}
+            vibe need_write !_= 0 {uwu}
+                vibe ((pte &> PTE_WRITABLE) =_= 0) &&> ((pte &> PTE_COW) !_= 0) {uwu}
+                    ~//~ Resolve pending CoW fault before allowing kernel write into user page
+                    vibe (handle_page_fault_for_pid pid / page_va / 7 / 0 //) !_= 0 {uwu}
+                        cooked 0 >_<
+                    {owo}
+                    pte ~> hr_page_get_pte pml4 / page_va // >_<
+                {owo}
+                vibe (pte &> PTE_WRITABLE) =_= 0 {uwu}
+                    cooked 0 >_<
+                {owo}
+                vibe (pte &> PTE_NX) =_= 0 {uwu}
+                    cooked 0 >_<
+                {owo}
+            {owo}
+        {owo}
+        vibe page_va =_= last_page {uwu}
+            cooked 1 >_<
+        {owo}
+        page_va ~> page_va +_+ PAGE_SIZE_4K >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ Validate contiguous registered user VMAs + per-page PTEs across [addr .. addr + len)
+cook userslice_check_perms |d-_-b pid, d-_-b addr, d-_-b len, d-_-b req_vma_flag| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (len <3 0) ||> (addr <3 PAGE_SIZE_4K) ||> (addr </3 USER_SPACE_LIMIT) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe len </3 (USER_SPACE_LIMIT -_- addr) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b end_addr ~> addr +_+ len >_<
+
+    ~//~ Kernel supervisor PID 1: allow in-kernel buffers, still reject NULL and 32-bit MMIO/NV hole
+    vibe pid =_= 1 {uwu}
+        vibe (addr <3 KERNEL_MMIO_32_END) &&> ((end_addr </3 KERNEL_HIGH_ARENA_END) ||> ((len =_= 0) &&> (addr <=/3 KERNEL_HIGH_ARENA_END))) {uwu}
+            cooked 0 >_<
+        {owo}
+        cooked 1 >_<
+    {owo}
+
+    ~//~ 1. Reject all kernel, supervisor, buddy, high-arena, stack, NV, and MMIO VA ranges
+    vibe (userslice_is_allowed_user_va_range addr / len //) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ 2. Require registered per-process VMA coverage with matching rights and W^X (no brk bypass!)
+    fr d-_-b need_write ~> (req_vma_flag &> VMA_WRITE) >_<
+    vibe len =_= 0 {uwu}
+        fr d-_-b zvma ~> vma_find pid / addr // >_<
+        vibe zvma =_= 0 {uwu}
+            cooked 0 >_<
+        {owo}
+        fr d-_-b zfl ~> hr_memory_read_u16 (zvma +_+ 26) // >_<
+        vibe (zfl &> (VMA_READ |> VMA_WRITE |> VMA_EXEC)) =_= 0 {uwu}
+            cooked 0 >_<
+        {owo}
+        vibe ((zfl &> VMA_WRITE) !_= 0) &&> ((zfl &> VMA_EXEC) !_= 0) {uwu}
+            cooked 0 >_<
+        {owo}
+        vibe (req_vma_flag !_= 0) &&> ((zfl &> req_vma_flag) =_= 0) {uwu}
+            cooked 0 >_<
+        {owo}
+        cooked userslice_check_ptes pid / addr / 0 / need_write // >_<
+    {owo}
+
+    jk d-_-b cur ~> addr >_<
+    doomscroll cur <3 end_addr {uwu}
+        fr d-_-b vma_base ~> vma_find pid / cur // >_<
+        vibe vma_base =_= 0 {uwu}
+            cooked 0 >_<
+        {owo}
+        fr d-_-b vflags ~> hr_memory_read_u16 (vma_base +_+ 26) // >_<
+        vibe (vflags &> (VMA_READ |> VMA_WRITE |> VMA_EXEC)) =_= 0 {uwu}
+            cooked 0 >_<
+        {owo}
+        vibe ((vflags &> VMA_WRITE) !_= 0) &&> ((vflags &> VMA_EXEC) !_= 0) {uwu}
+            cooked 0 >_<
+        {owo}
+        vibe (req_vma_flag !_= 0) &&> ((vflags &> req_vma_flag) =_= 0) {uwu}
+            cooked 0 >_<
+        {owo}
+        fr d-_-b vend ~> hr_memory_read_u64 (vma_base +_+ 16) // >_<
+        vibe vend <=3 cur {uwu}
+            cooked 0 >_<
+        {owo}
+        cur ~> vend >_<
+    {owo}
+
+    ~//~ 3. Walk EVERY 4 KiB page in the calling process's PML4 verifying PTE_PRESENT | PTE_USER & W^X
+    cooked userslice_check_ptes pid / addr / len / need_write // >_<
+{owo}
+
+cook userslice_check |d-_-b pid, d-_-b addr, d-_-b len| ~> d-_-b {uwu}
+    cooked userslice_check_perms pid / addr / len / VMA_READ // >_<
+{owo}
+
+cook userslice_check_read |d-_-b pid, d-_-b addr, d-_-b len| ~> d-_-b {uwu}
+    cooked userslice_check_perms pid / addr / len / VMA_READ // >_<
+{owo}
+
+cook userslice_check_write |d-_-b pid, d-_-b addr, d-_-b len| ~> d-_-b {uwu}
+    cooked userslice_check_perms pid / addr / len / VMA_WRITE // >_<
+{owo}
+
+~//~ SMAP/PAN-safe copy from a validated user range (supports current and cross-CR3 PIDs)
+cook userslice_copy_from_pid |d-_-b pid, d-_-b kdst, d-_-b usrc, d-_-b len| ~> d-_-b {uwu}
+    vibe len <3 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    vibe (userslice_check_read pid / usrc / len //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    vibe len =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (pid =_= 1) ||> ((hr_read_cr3 //) =_= 0) {uwu}
+        hr_memcpy kdst / usrc / len // >_<
+        cooked 0 >_<
+    {owo}
+    vibe pid =_= (hr_get_current_pid //) {uwu}
+        cooked hr_copy_from_user kdst / usrc / len // >_<
+    {owo}
+    fr d-_-b pslot ~> proc_get_pml4_slot pid // >_<
+    vibe (pslot <3 0) ||> (pslot <=/3 MAX_USER_PML4) {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    fr d-_-b target_pml4 ~> MEM_USER_PML4_POOL +_+ (pslot *_* PAGE_SIZE_4K) >_<
+    fr d-_-b saved_cr3 ~> hr_read_cr3 // >_<
+    fr d-_-b irq_fl ~> hr_save_cli // >_<
+    hr_switch_cr3 target_pml4 // >_<
+    fr d-_-b cp_rc ~> hr_copy_from_user kdst / usrc / len // >_<
+    hr_switch_cr3 saved_cr3 // >_<
+    hr_restore_flags irq_fl // >_<
+    cooked cp_rc >_<
+{owo}
+
+~//~ SMAP/PAN-safe copy into a validated user range (supports current and cross-CR3 PIDs)
+cook userslice_copy_to_pid |d-_-b pid, d-_-b udst, d-_-b ksrc, d-_-b len| ~> d-_-b {uwu}
+    vibe len <3 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    vibe (userslice_check_write pid / udst / len //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    vibe len =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (pid =_= 1) ||> ((hr_read_cr3 //) =_= 0) {uwu}
+        hr_memcpy udst / ksrc / len // >_<
+        cooked 0 >_<
+    {owo}
+    vibe pid =_= (hr_get_current_pid //) {uwu}
+        cooked hr_copy_to_user udst / ksrc / len // >_<
+    {owo}
+    fr d-_-b pslot ~> proc_get_pml4_slot pid // >_<
+    vibe (pslot <3 0) ||> (pslot <=/3 MAX_USER_PML4) {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    fr d-_-b target_pml4 ~> MEM_USER_PML4_POOL +_+ (pslot *_* PAGE_SIZE_4K) >_<
+    fr d-_-b saved_cr3 ~> hr_read_cr3 // >_<
+    fr d-_-b irq_fl ~> hr_save_cli // >_<
+    hr_switch_cr3 target_pml4 // >_<
+    fr d-_-b cp_rc ~> hr_copy_to_user udst / ksrc / len // >_<
+    hr_switch_cr3 saved_cr3 // >_<
+    hr_restore_flags irq_fl // >_<
+    cooked cp_rc >_<
+{owo}
+
+~//~ Validate a null-terminated string from userspace via SMAP/PAN-safe bounded chunk copies
+cook userslice_check_string |d-_-b pid, d-_-b addr, d-_-b max_len| ~> d-_-b {uwu}
+    vibe max_len <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (userslice_check_read pid / addr / 1 //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (pid </3 1) &&> ((hr_read_cr3 //) !_= 0) {uwu}
+        fr d-_-b kbuf ~> MEM_IPC_TRANSFER_SLOTS +_+ ((pid %_% MAX_PROCS) *_* IPC_TRANSFER_SLOT_SIZE) >_<
+        jk d-_-b off ~> 0 >_<
+        doomscroll off <3 max_len {uwu}
+            vibe addr </3 (USER_SPACE_LIMIT -_- off) {uwu}
+                cooked (0 -_- 1) >_<
+            {owo}
+            fr d-_-b cur ~> addr +_+ off >_<
+            fr d-_-b page_rem ~> PAGE_SIZE_4K -_- (cur &> (PAGE_SIZE_4K -_- 1)) >_<
+            jk d-_-b chunk ~> max_len -_- off >_<
+            vibe chunk </3 IPC_TRANSFER_SLOT_SIZE {uwu}
+                chunk ~> IPC_TRANSFER_SLOT_SIZE >_<
+            {owo}
+            vibe chunk </3 page_rem {uwu}
+                chunk ~> page_rem >_<
+            {owo}
+            vibe (userslice_copy_from_pid pid / kbuf / cur / chunk //) <3 0 {uwu}
+                cooked (0 -_- 1) >_<
+            {owo}
+            jk d-_-b ci ~> 0 >_<
+            doomscroll ci <3 chunk {uwu}
+                vibe (hr_memory_read_u8 (kbuf +_+ ci) //) =_= 0 {uwu}
+                    cooked off +_+ ci >_<
+                {owo}
+                ci ~> ci +_+ 1 >_<
+            {owo}
+            off ~> off +_+ chunk >_<
+        {owo}
+        cooked (0 -_- 1) >_<
+    {owo}
+    jk d-_-b checked_page ~> addr &> PAGE_MASK_4K >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 max_len {uwu}
+        vibe addr </3 (USER_SPACE_LIMIT -_- i) {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+        fr d-_-b cur ~> addr +_+ i >_<
+        fr d-_-b cur_page ~> cur &> PAGE_MASK_4K >_<
+        vibe cur_page !_= checked_page {uwu}
+            vibe (userslice_check_read pid / cur / 1 //) =_= 0 {uwu}
+                cooked (0 -_- 1) >_<
+            {owo}
+            checked_page ~> cur_page >_<
+        {owo}
+        vibe (hr_memory_read_u8 cur //) =_= 0 {uwu}
+            cooked i >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ Allocate, zero, PTE-map, and register a user VMA range for a process (returns 0 or errno)
+cook proc_map_user_range |d-_-b pid, d-_-b vaddr, d-_-b size_bytes, d-_-b vma_flags| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) ||> (size_bytes <=3 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe (vaddr &> (PAGE_SIZE_4K -_- 1)) !_= 0 {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe ((vma_flags &> VMA_WRITE) !_= 0) &&> ((vma_flags &> VMA_EXEC) !_= 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b pages ~> (size_bytes +_+ (PAGE_SIZE_4K -_- 1)) /_/ PAGE_SIZE_4K >_<
+    fr d-_-b aligned_sz ~> pages *_* PAGE_SIZE_4K >_<
+    vibe (userslice_is_allowed_user_va_range vaddr / aligned_sz //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    vibe (vma_overlaps pid / vaddr / (vaddr +_+ aligned_sz) //) !_= 0 {uwu}
+        cooked ERR_EEXIST >_<
+    {owo}
+    fr d-_-b slot ~> proc_alloc_pml4_slot pid // >_<
+    vibe (slot <3 0) ||> (slot <=/3 MAX_USER_PML4) {uwu}
+        cooked ERR_ENOMEM >_<
+    {owo}
+    fr d-_-b pml4 ~> MEM_USER_PML4_POOL +_+ (slot *_* PAGE_SIZE_4K) >_<
+    jk d-_-b pte_fl ~> PTE_USER_RO >_<
+    vibe (vma_flags &> VMA_EXEC) !_= 0 {uwu}
+        pte_fl ~> PTE_USER_RX >_<
+    {owo} hold (vma_flags &> VMA_WRITE) !_= 0 {uwu}
+        pte_fl ~> PTE_USER_RW >_<
+    {owo}
+    jk d-_-b pi ~> 0 >_<
+    doomscroll pi <3 pages {uwu}
+        fr d-_-b phys ~> hr_buddy_alloc MEM_BUDDY_METADATA / 0 // >_<
+        vibe phys =_= 0 {uwu}
+            jk d-_-b ri ~> 0 >_<
+            doomscroll ri <3 pi {uwu}
+                fr d-_-b rva ~> vaddr +_+ (ri *_* PAGE_SIZE_4K) >_<
+                fr d-_-b rpte ~> hr_page_get_pte pml4 / rva // >_<
+                hr_page_unmap pml4 / rva // >_<
+                fr d-_-b rpa ~> rpte &> PTE_PHYS_ADDR_MASK >_<
+                vibe rpa !_= 0 {uwu}
+                    frame_refcount_dec rpa // >_<
+                    hr_buddy_free MEM_BUDDY_METADATA / rpa / 0 // >_<
+                {owo}
+                ri ~> ri +_+ 1 >_<
+            {owo}
+            cooked ERR_ENOMEM >_<
+        {owo}
+        hr_memset phys / 0 / PAGE_SIZE_4K // >_<
+        frame_refcount_set phys / 1 // >_<
+        page_map_with_rmap pml4 / (vaddr +_+ (pi *_* PAGE_SIZE_4K)) / phys / pte_fl / MEM_BUDDY_METADATA / pid // >_<
+        pi ~> pi +_+ 1 >_<
+    {owo}
+    jk d-_-b vtype ~> VMA_TYPE_DATA >_<
+    vibe (vma_flags &> VMA_EXEC) !_= 0 {uwu}
+        vtype ~> VMA_TYPE_CODE >_<
+    {owo}
+    vibe (vma_create pid / vaddr / (vaddr +_+ aligned_sz) / vtype / vma_flags / 0 //) <3 0 {uwu}
+        cooked ERR_ENOMEM >_<
+    {owo}
+    hr_tlb_flush_range vaddr / aligned_sz // >_<
+    cooked 0 >_<
+{owo}

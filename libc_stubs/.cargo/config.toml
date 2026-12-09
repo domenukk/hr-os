@@ -1,0 +1,5 @@
+[build]
+rustflags = [
+    "-C", "panic=abort",
+    "-Zpanic_abort_tests",
+]

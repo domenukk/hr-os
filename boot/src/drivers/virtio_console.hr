@@ -1,0 +1,333 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/virtio_console.hr — VirtIO Console Multi-Port TTY Driver
+~//~  Dynamic Channel Multiplexing, Control Queue Negotiation & Non-Blocking Rings
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax drivers' virtio_ring >_<
+tax kernel's constants >_<
+tax kernel's interrupts >_<
+
+~//~ Send Control Event to Host Control Queue
+cook virtio_console_send_control_event |d-_-b port_id, d-_-b event_type, d-_-b event_val| ~> d-_-b {uwu}
+    fr d-_-b events_cnt ~> hr_memory_read_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_CTRL_EVENTS) // >_<
+    fr d-_-b ctrl_slot ~> MEM_VIRTIO_CONSOLE_CONTROL_BUF +_+ ((events_cnt %_% 16) *_* 16) >_<
+
+    ~//~ Format 16-byte VirtIO Console Control Record
+    hr_memory_write_u32 ctrl_slot / port_id // >_<
+    hr_memory_write_u16 (ctrl_slot +_+ 4) / event_type // >_<
+    hr_memory_write_u16 (ctrl_slot +_+ 6) / event_val // >_<
+    hr_memory_write_u32 (ctrl_slot +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (ctrl_slot +_+ 12) / 0 // >_<
+
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_CTRL_EVENTS) / (events_cnt +_+ 1) // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ Register a Multiplexed VirtIO Console Port
+cook virtio_console_add_port |d-_-b port_id, d-_-b is_console| ~> d-_-b {uwu}
+    fr d-_-b port_addr ~> MEM_VIRTIO_CONSOLE_PORT_TABLE +_+ (port_id *_* 64) >_<
+
+    hr_memory_write_u32 port_addr / port_id // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_OPEN) / 0 // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_CONSOLE) / is_console // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_RX_HEAD) / 0 // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_RX_TAIL) / 0 // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_TX_HEAD) / 0 // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_TX_TAIL) / 0 // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_IED_ID) / 4294967295 // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_FIBER_ID) / 0 // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_RX_COUNT) / 0 // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_TX_COUNT) / 0 // >_<
+
+    jk d-_-b vector ~> 37 +_+ port_id >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_VECTOR) / vector // >_<
+
+    ~//~ Assign Non-blocking Ring Buffer Memory Ranges
+    jk d-_-b rx_ring ~> MEM_VIRTIO_CONSOLE_RING_BUF +_+ (port_id *_* 2048) >_<
+    jk d-_-b tx_ring ~> MEM_VIRTIO_CONSOLE_RING_BUF +_+ (port_id *_* 2048) +_+ 1024 >_<
+
+    vibe port_id =_= 0 {uwu}
+        rx_ring ~> MEM_VIRTIO_CONSOLE_PORT0_RX >_<
+        tx_ring ~> MEM_VIRTIO_CONSOLE_PORT0_TX >_<
+    {owo}
+    vibe port_id =_= 1 {uwu}
+        rx_ring ~> MEM_VIRTIO_CONSOLE_PORT1_RX >_<
+        tx_ring ~> MEM_VIRTIO_CONSOLE_PORT1_TX >_<
+    {owo}
+    vibe port_id =_= 2 {uwu}
+        rx_ring ~> MEM_VIRTIO_CONSOLE_PORT2_RX >_<
+        tx_ring ~> MEM_VIRTIO_CONSOLE_PORT2_TX >_<
+    {owo}
+
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_RX_RING_BASE) / rx_ring // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_TX_RING_BASE) / tx_ring // >_<
+
+    ~//~ Register Interrupt Event Descriptor (IED) for Vector
+    fr d-_-b ied_id ~> ied_register vector / (IED_FLAG_ACTIVE |> IED_FLAG_EDGE) / 0 / 0 // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_IED_ID) / ied_id // >_<
+
+    ~//~ Control Queue Negotiate Port Add
+    fr d-_-b _evt1 ~> virtio_console_send_control_event port_id / VIRTIO_CONSOLE_PORT_ADD / 1 // >_<
+
+    vibe is_console =_= 1 {uwu}
+        fr d-_-b _evt2 ~> virtio_console_send_control_event port_id / VIRTIO_CONSOLE_CONSOLE_PORT / 1 // >_<
+    {owo}
+
+    cooked 1 >_<
+{owo}
+
+~//~ Open a Multiplexed Console Port
+cook virtio_console_open_port |d-_-b port_id| ~> d-_-b {uwu}
+    fr d-_-b port_addr ~> MEM_VIRTIO_CONSOLE_PORT_TABLE +_+ (port_id *_* 64) >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_OPEN) / 1 // >_<
+
+    fr d-_-b mask ~> hr_memory_read_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_PORTS_OPEN_MASK) // >_<
+    jk d-_-b bit ~> 1 <<> port_id >_<
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_PORTS_OPEN_MASK) / (mask |> bit) // >_<
+
+    ~//~ Send Control Event Port Open
+    fr d-_-b _evt ~> virtio_console_send_control_event port_id / VIRTIO_CONSOLE_PORT_OPEN / 1 // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ Close a Multiplexed Console Port
+cook virtio_console_close_port |d-_-b port_id| ~> d-_-b {uwu}
+    fr d-_-b port_addr ~> MEM_VIRTIO_CONSOLE_PORT_TABLE +_+ (port_id *_* 64) >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_OPEN) / 0 // >_<
+
+    fr d-_-b mask ~> hr_memory_read_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_PORTS_OPEN_MASK) // >_<
+    jk d-_-b bit ~> 1 <<> port_id >_<
+    jk d-_-b clear_mask ~> 4294967295 ^> bit >_<
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_PORTS_OPEN_MASK) / (mask &> clear_mask) // >_<
+
+    ~//~ Send Control Event Port Close
+    fr d-_-b _evt ~> virtio_console_send_control_event port_id / VIRTIO_CONSOLE_PORT_OPEN / 0 // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ Check if a Console Port is Open
+cook virtio_console_is_port_open |d-_-b port_id| ~> d-_-b {uwu}
+    fr d-_-b port_addr ~> MEM_VIRTIO_CONSOLE_PORT_TABLE +_+ (port_id *_* 64) >_<
+    cooked hr_memory_read_u32 (port_addr +_+ CONSOLE_PORT_OFF_OPEN) // >_<
+{owo}
+
+~//~ Initialize VirtIO-Console Driver & Control Queue Negotiation
+cook virtio_console_init |d-_-b mmio_base, d-_-b num_ports, d-_-b is_packed| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_MMIO_BASE) / mmio_base // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_STATUS) / 1 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_NUM_PORTS) / num_ports // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_FEATURES) / (VIRTIO_CONSOLE_F_MULTIPORT |> VIRTIO_CONSOLE_F_SIZE) // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_ACTIVE_PORT) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_PORTS_OPEN_MASK) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_RX_BYTES) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_TX_BYTES) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_IS_PACKED) / is_packed // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_CTRL_EVENTS) / 0 // >_<
+
+    ~//~ Register Control Queue IED (Vector 37)
+    fr d-_-b ctrl_ied ~> ied_register 37 / IED_FLAG_ACTIVE / MEM_VIRTIO_CONSOLE_CONTROL_BUF / 256 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_CONTROL_IED) / ctrl_ied // >_<
+
+    ~//~ Control Queue Negotiation: VIRTIO_CONSOLE_DEVICE_READY
+    fr d-_-b _rdy ~> virtio_console_send_control_event 0 / VIRTIO_CONSOLE_DEVICE_READY / 1 // >_<
+
+    ~//~ Register Default Multiplexed Ports (Port 0: Console, Port 1: Debug, Port 2: Shell)
+    fr d-_-b _p0 ~> virtio_console_add_port VIRTIO_CONSOLE_PORT_CONSOLE / 1 // >_<
+    fr d-_-b _p1 ~> virtio_console_add_port VIRTIO_CONSOLE_PORT_DEBUG / 0 // >_<
+    fr d-_-b _p2 ~> virtio_console_add_port VIRTIO_CONSOLE_PORT_SHELL / 0 // >_<
+
+    ~//~ Open Ports
+    fr d-_-b _o0 ~> virtio_console_open_port VIRTIO_CONSOLE_PORT_CONSOLE // >_<
+    fr d-_-b _o1 ~> virtio_console_open_port VIRTIO_CONSOLE_PORT_DEBUG // >_<
+    fr d-_-b _o2 ~> virtio_console_open_port VIRTIO_CONSOLE_PORT_SHELL // >_<
+
+    cooked 1 >_<
+{owo}
+
+~//~ Non-blocking Putchar to Specified Port Ring Buffer
+cook virtio_console_putchar_port |d-_-b port_id, d-_-b c| ~> d-_-b {uwu}
+    fr d-_-b is_open ~> virtio_console_is_port_open port_id // >_<
+    vibe is_open =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b port_addr ~> MEM_VIRTIO_CONSOLE_PORT_TABLE +_+ (port_id *_* 64) >_<
+    fr d-_-b tx_head ~> hr_memory_read_u32 (port_addr +_+ CONSOLE_PORT_OFF_TX_HEAD) // >_<
+    fr d-_-b tx_tail ~> hr_memory_read_u32 (port_addr +_+ CONSOLE_PORT_OFF_TX_TAIL) // >_<
+    fr d-_-b tx_base ~> hr_memory_read_u32 (port_addr +_+ CONSOLE_PORT_OFF_TX_RING_BASE) // >_<
+    fr d-_-b next_head ~> (tx_head +_+ 1) %_% CONSOLE_PORT_RING_CAP >_<
+
+    vibe next_head =_= tx_tail {uwu}
+        cooked 0 >_< ~//~ Ring full
+    {owo}
+
+    hr_memory_write_u8 (tx_base +_+ tx_head) / (c &> 255) // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_TX_HEAD) / next_head // >_<
+
+    fr d-_-b p_tx ~> hr_memory_read_u32 (port_addr +_+ CONSOLE_PORT_OFF_TX_COUNT) // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_TX_COUNT) / (p_tx +_+ 1) // >_<
+
+    fr d-_-b tot_tx ~> hr_memory_read_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_TX_BYTES) // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_TX_BYTES) / (tot_tx +_+ 1) // >_<
+
+    cooked 1 >_<
+{owo}
+
+~//~ Non-blocking Getchar from Specified Port Ring Buffer
+cook virtio_console_getchar_port |d-_-b port_id| ~> d-_-b {uwu}
+    fr d-_-b is_open ~> virtio_console_is_port_open port_id // >_<
+    vibe is_open =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b port_addr ~> MEM_VIRTIO_CONSOLE_PORT_TABLE +_+ (port_id *_* 64) >_<
+    fr d-_-b rx_head ~> hr_memory_read_u32 (port_addr +_+ CONSOLE_PORT_OFF_RX_HEAD) // >_<
+    fr d-_-b rx_tail ~> hr_memory_read_u32 (port_addr +_+ CONSOLE_PORT_OFF_RX_TAIL) // >_<
+    fr d-_-b rx_base ~> hr_memory_read_u32 (port_addr +_+ CONSOLE_PORT_OFF_RX_RING_BASE) // >_<
+
+    vibe rx_head =_= rx_tail {uwu}
+        fr d-_-b ied_id ~> hr_memory_read_u32 (port_addr +_+ CONSOLE_PORT_OFF_IED_ID) // >_<
+        vibe ied_id !_= 4294967295 {uwu}
+            fr d-_-b ring_val ~> ied_pop_ring ied_id // >_<
+            vibe ring_val !_= 4294967295 {uwu}
+                cooked ring_val >_<
+            {owo}
+        {owo}
+        cooked (0 -_- 1) >_< ~//~ Ring empty
+    {owo}
+
+    fr d-_-b byte_val ~> hr_memory_read_u8 (rx_base +_+ rx_tail) // >_<
+    fr d-_-b next_tail ~> (rx_tail +_+ 1) %_% CONSOLE_PORT_RING_CAP >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_RX_TAIL) / next_tail // >_<
+
+    cooked byte_val >_<
+{owo}
+
+~//~ Push Incoming RX Byte to Specified Port Ring Buffer & Trigger IED/Fiber Waker
+cook virtio_console_push_rx_byte |d-_-b port_id, d-_-b byte_val| ~> d-_-b {uwu}
+    fr d-_-b port_addr ~> MEM_VIRTIO_CONSOLE_PORT_TABLE +_+ (port_id *_* 64) >_<
+    fr d-_-b rx_head ~> hr_memory_read_u32 (port_addr +_+ CONSOLE_PORT_OFF_RX_HEAD) // >_<
+    fr d-_-b rx_tail ~> hr_memory_read_u32 (port_addr +_+ CONSOLE_PORT_OFF_RX_TAIL) // >_<
+    fr d-_-b rx_base ~> hr_memory_read_u32 (port_addr +_+ CONSOLE_PORT_OFF_RX_RING_BASE) // >_<
+    fr d-_-b next_head ~> (rx_head +_+ 1) %_% CONSOLE_PORT_RING_CAP >_<
+
+    vibe next_head =_= rx_tail {uwu}
+        cooked 0 >_< ~//~ Ring full
+    {owo}
+
+    hr_memory_write_u8 (rx_base +_+ rx_head) / (byte_val &> 255) // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_RX_HEAD) / next_head // >_<
+
+    fr d-_-b p_rx ~> hr_memory_read_u32 (port_addr +_+ CONSOLE_PORT_OFF_RX_COUNT) // >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_RX_COUNT) / (p_rx +_+ 1) // >_<
+
+    fr d-_-b tot_rx ~> hr_memory_read_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_RX_BYTES) // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_CONSOLE_STATE +_+ CONSOLE_OFF_RX_BYTES) / (tot_rx +_+ 1) // >_<
+
+    ~//~ Trigger Interrupt Event Descriptor (IED) & Fiber Waking
+    fr d-_-b vector ~> hr_memory_read_u32 (port_addr +_+ CONSOLE_PORT_OFF_VECTOR) // >_<
+    vibe vector !_= 0 {uwu}
+        fr d-_-b _t1 ~> ied_trigger vector / byte_val // >_<
+        fr d-_-b _t2 ~> ied_trigger_fiber_wake vector // >_<
+    {owo}
+
+    cooked 1 >_<
+{owo}
+
+~//~ Non-blocking Write Channel for Specified Port (Memory Buffer)
+cook virtio_console_write_port |d-_-b port_id, d-_-b buf_addr, d-_-b len| ~> d-_-b {uwu}
+    jk d-_-b written ~> 0 >_<
+    doomscroll written <3 len {uwu}
+        fr d-_-b b ~> hr_memory_read_u8 (buf_addr +_+ written) // >_<
+        fr d-_-b ok ~> virtio_console_putchar_port port_id / b // >_<
+        vibe ok =_= 0 {uwu}
+            cooked written >_<
+        {owo}
+        written ~> written +_+ 1 >_<
+    {owo}
+    cooked written >_<
+{owo}
+
+~//~ Non-blocking Read Channel for Specified Port
+cook virtio_console_read_port |d-_-b port_id, d-_-b out_buf, d-_-b max_len| ~> d-_-b {uwu}
+    jk d-_-b read_cnt ~> 0 >_<
+    doomscroll read_cnt <3 max_len {uwu}
+        fr d-_-b b ~> virtio_console_getchar_port port_id // >_<
+        vibe b <3 0 {uwu}
+            cooked read_cnt >_<
+        {owo}
+        hr_memory_write_u8 (out_buf +_+ read_cnt) / b // >_<
+        read_cnt ~> read_cnt +_+ 1 >_<
+    {owo}
+    cooked read_cnt >_<
+{owo}
+
+~//~ Multiplexed Channel 0: Primary System Console
+cook virtio_console_write_system_log |d-_-b buf_addr, d-_-b len| ~> d-_-b {uwu}
+    cooked virtio_console_write_port VIRTIO_CONSOLE_PORT_CONSOLE / buf_addr / len // >_<
+{owo}
+
+~//~ Multiplexed Channel 1: Async Debug / Telemetry
+cook virtio_console_write_debug_telemetry |d-_-b buf_addr, d-_-b len| ~> d-_-b {uwu}
+    cooked virtio_console_write_port VIRTIO_CONSOLE_PORT_DEBUG / buf_addr / len // >_<
+{owo}
+
+~//~ Multiplexed Channel 2: User Shell PTY
+cook virtio_console_write_shell_pty |d-_-b buf_addr, d-_-b len| ~> d-_-b {uwu}
+    cooked virtio_console_write_port VIRTIO_CONSOLE_PORT_SHELL / buf_addr / len // >_<
+{owo}
+
+~//~ Read User Shell PTY Input Channel
+cook virtio_console_read_shell_pty |d-_-b out_buf, d-_-b max_len| ~> d-_-b {uwu}
+    cooked virtio_console_read_port VIRTIO_CONSOLE_PORT_SHELL / out_buf / max_len // >_<
+{owo}
+
+~//~ Register Fiber Waking Trigger for a Console Port
+cook virtio_console_register_fiber |d-_-b port_id, d-_-b fiber_id| ~> d-_-b {uwu}
+    fr d-_-b port_addr ~> MEM_VIRTIO_CONSOLE_PORT_TABLE +_+ (port_id *_* 64) >_<
+    hr_memory_write_u32 (port_addr +_+ CONSOLE_PORT_OFF_FIBER_ID) / fiber_id // >_<
+    fr d-_-b vector ~> hr_memory_read_u32 (port_addr +_+ CONSOLE_PORT_OFF_VECTOR) // >_<
+    vibe vector !_= 0 {uwu}
+        fr d-_-b _fw ~> ied_register_fiber_waker fiber_id / vector // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Object-Oriented VirtioConsole Handle & Method Dispatch
+drip VirtioConsole {uwu}
+    d-_-b base >_<
+{owo}
+
+cook virtio_console_create || ~> VirtioConsole {uwu}
+    cooked VirtioConsole {| base: MEM_VIRTIO_CONSOLE_STATE |} >_<
+{owo}
+
+lock_in VirtioConsole {uwu}
+    cook init |me, d-_-b mmio_base| ~> d-_-b {uwu}
+        cooked virtio_console_init mmio_base / 3 / 0 // >_<
+    {owo}
+
+    cook open_port |me, d-_-b port_id| ~> d-_-b {uwu}
+        cooked virtio_console_open_port port_id // >_<
+    {owo}
+
+    cook close_port |me, d-_-b port_id| ~> d-_-b {uwu}
+        cooked virtio_console_close_port port_id // >_<
+    {owo}
+
+    cook send_log |me, d-_-b buf_addr, d-_-b len| ~> d-_-b {uwu}
+        cooked virtio_console_write_system_log buf_addr / len // >_<
+    {owo}
+
+    cook send_debug |me, d-_-b buf_addr, d-_-b len| ~> d-_-b {uwu}
+        cooked virtio_console_write_debug_telemetry buf_addr / len // >_<
+    {owo}
+
+    cook send_shell |me, d-_-b buf_addr, d-_-b len| ~> d-_-b {uwu}
+        cooked virtio_console_write_shell_pty buf_addr / len // >_<
+    {owo}
+
+    cook read_shell |me, d-_-b out_buf, d-_-b max_len| ~> d-_-b {uwu}
+        cooked virtio_console_read_shell_pty out_buf / max_len // >_<
+    {owo}
+{owo}

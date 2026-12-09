@@ -1,0 +1,573 @@
+~//~ ═══════════════════════════════════════════════════════════════════════════
+~//~  kernel/scheduler.hr — Preemptive Real-Time Priority Scheduler (M4 Hardening)
+~//~  Routes control between active applications, priority runqueues,
+~//~  and preemptively handles timer context switching.
+~//~ ═══════════════════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+tax hal's canvas >_<
+tax kernel's ffi >_<
+
+jailbreak {{rust}} {uwu}
+    cook hr_fxsave |d-_-b buffer| >_<
+    cook hr_fxrstor |d-_-b buffer| >_<
+    cook hr_pit_init |d-_-b freq_hz| >_<
+    cook hr_set_tss_rsp0 |d-_-b rsp| >_<
+    cook hr_get_tss_rsp0 || ~> d-_-b >_<
+    cook hr_set_fs_base |d-_-b base| >_<
+    cook hr_get_fs_base || ~> d-_-b >_<
+    cook hr_get_gs_base || ~> d-_-b >_<
+    cook hr_get_ticks || ~> d-_-b >_<
+    cook hr_switch_cr3 |d-_-b cr3| >_<
+    cook hr_thread_launch_slot |d-_-b slot, d-_-b entry_rip, d-_-b user_rsp, d-_-b user_rdi| ~> d-_-b >_<
+{owo}
+
+~//~ ── Utility: delay loop (burn CPU cycles) ──────────────────────
+cook delay |d-_-b cycles| {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 cycles {uwu}
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Utility: wait for any keypress ─────────────────────────────
+cook wait_for_key |Keyboard kb| {uwu}
+    jk d-_-b k ~> (0 -_- 1) >_<
+    doomscroll k <3 0 {uwu}
+        k ~> kb's poll // >_<
+    {owo}
+{owo}
+
+~//~ ── Base Quantum Helper for Priority Classes ───────────────────────
+cook sched_default_quantum |d-_-b prio_class| ~> d-_-b {uwu}
+    vibe prio_class =_= PRIO_REALTIME {uwu}
+        cooked QUANTUM_REALTIME >_<
+    {owo}
+    vibe prio_class =_= PRIO_INTERACTIVE {uwu}
+        cooked QUANTUM_INTERACTIVE >_<
+    {owo}
+    vibe prio_class =_= PRIO_NORMAL {uwu}
+        cooked QUANTUM_NORMAL >_<
+    {owo}
+    cooked QUANTUM_BATCH >_<
+{owo}
+
+~//~ ── Initialize the Preemptive Scheduler Subsystem ──────────────────
+cook scheduler_init || {uwu}
+    ~//~ Initialize APIC/PIT high-frequency timer IRQ at 1000 Hz
+    hr_pit_init TIMER_FREQ_HZ // >_<
+
+    ~//~ Zero out 4 priority runqueue tracking tables
+    jk d-_-b qi ~> 0 >_<
+    doomscroll qi <3 PRIO_NUM_LEVELS {uwu}
+        fr d-_-b q_addr ~> MEM_RUNQUEUE_TABLE +_+ (qi *_* 16) >_<
+        hr_memory_write_u32 q_addr / 0 // >_<
+        hr_memory_write_u32 (q_addr +_+ 4) / 0 // >_<
+        hr_memory_write_u32 (q_addr +_+ 8) / 0 // >_<
+        fr d-_-b q_quant ~> sched_default_quantum qi // >_<
+        hr_memory_write_u32 (q_addr +_+ 12) / q_quant // >_<
+        qi ~> qi +_+ 1 >_<
+    {owo}
+
+    ~//~ Initialize TrapFrame and private kernel stacks for initial processes
+    trapframe_init 1 / PRIO_REALTIME // >_<
+    trapframe_init 2 / PRIO_INTERACTIVE // >_<
+
+    ~//~ Set initial TSS.rsp0 for kernel execution
+    fr d-_-b k_rsp0 ~> MEM_KERNEL_STACK_BASE +_+ (1 *_* KERNEL_STACK_SIZE) +_+ KERNEL_STACK_SIZE >_<
+    hr_set_tss_rsp0 k_rsp0 // >_<
+{owo}
+
+~//~ ── Safe 64-PID Runqueue Bitmap Helpers (2x32-bit words; valid PIDs 1..=63) ──
+cook sched_rq_set_pid |d-_-b prio_class, d-_-b pid| {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) ||> (prio_class <3 0) ||> (prio_class <=/3 PRIO_NUM_LEVELS) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b q_addr ~> MEM_RUNQUEUE_TABLE +_+ (prio_class *_* 16) >_<
+    vibe pid <3 32 {uwu}
+        fr d-_-b lo ~> hr_memory_read_u32 q_addr // >_<
+        hr_memory_write_u32 q_addr / (lo |> (1 <<> pid)) // >_<
+    {owo} mid {uwu}
+        fr d-_-b hi ~> hr_memory_read_u32 (q_addr +_+ 4) // >_<
+        hr_memory_write_u32 (q_addr +_+ 4) / (hi |> (1 <<> (pid -_- 32))) // >_<
+    {owo}
+{owo}
+
+cook sched_rq_clear_pid |d-_-b pid| {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked >_<
+    {owo}
+    jk d-_-b qi ~> 0 >_<
+    doomscroll qi <3 PRIO_NUM_LEVELS {uwu}
+        fr d-_-b q_addr ~> MEM_RUNQUEUE_TABLE +_+ (qi *_* 16) >_<
+        vibe pid <3 32 {uwu}
+            fr d-_-b lo ~> hr_memory_read_u32 q_addr // >_<
+            hr_memory_write_u32 q_addr / (lo &> (4294967295 ^> (1 <<> pid))) // >_<
+        {owo} mid {uwu}
+            fr d-_-b hi ~> hr_memory_read_u32 (q_addr +_+ 4) // >_<
+            hr_memory_write_u32 (q_addr +_+ 4) / (hi &> (4294967295 ^> (1 <<> (pid -_- 32)))) // >_<
+        {owo}
+        qi ~> qi +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Initialize TrapFrame & Kernel Stack for a Process ──────────────
+cook trapframe_init |d-_-b pid, d-_-b prio_class| {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked >_<
+    {owo}
+    jk d-_-b safe_prio ~> prio_class >_<
+    vibe (safe_prio <3 0) ||> (safe_prio <=/3 PRIO_NUM_LEVELS) {uwu}
+        safe_prio ~> PRIO_NORMAL >_<
+    {owo}
+
+    fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (pid *_* TRAPFRAME_SIZE) >_<
+
+    ~//~ Zero GPRs and control fields
+    jk d-_-b off ~> 0 >_<
+    doomscroll off <3 192 {uwu}
+        hr_memory_write_u64 (tf_base +_+ off) / 0 // >_<
+        off ~> off +_+ 8 >_<
+    {owo}
+
+    ~//~ Initialize FXSAVE area with clean FPU/SSE state
+    hr_fxsave (tf_base +_+ TF_OFF_FXSAVE) // >_<
+
+    ~//~ Configure scheduling metadata
+    fr d-_-b base_quantum ~> sched_default_quantum safe_prio // >_<
+    hr_memory_write_u32 (tf_base +_+ TF_OFF_PRIO_CLASS) / safe_prio // >_<
+    hr_memory_write_u32 (tf_base +_+ TF_OFF_PRIO_DYNAMIC) / safe_prio // >_<
+    hr_memory_write_u32 (tf_base +_+ TF_OFF_QUANTUM) / base_quantum // >_<
+    hr_memory_write_u32 (tf_base +_+ TF_OFF_TICKS_LEFT) / base_quantum // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_SLEEP_DEADLINE) / 0 // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_WAIT_CHAN) / 0 // >_<
+    hr_memory_write_u32 (tf_base +_+ TF_OFF_AGE_TICKS) / 0 // >_<
+    hr_memory_write_u32 (tf_base +_+ TF_OFF_VALID) / 1 // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_TOTAL_RUN) / 0 // >_<
+
+    ~//~ Allocate dedicated private kernel stack for this PID
+    fr d-_-b k_rsp0 ~> MEM_KERNEL_STACK_BASE +_+ (pid *_* KERNEL_STACK_SIZE) +_+ KERNEL_STACK_SIZE >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_KERNEL_RSP0) / k_rsp0 // >_<
+{owo}
+
+~//~ ── Save CPU TrapFrame state for a process ─────────────────────────
+cook trapframe_save |d-_-b pid, d-_-b rip, d-_-b rsp, d-_-b rflags| {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (pid *_* TRAPFRAME_SIZE) >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_RIP) / rip // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_RSP) / rsp // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_RFLAGS) / rflags // >_<
+    fr d-_-b cur_fs ~> hr_get_user_fs_base // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_FS_BASE) / cur_fs // >_<
+    hr_fxsave (tf_base +_+ TF_OFF_FXSAVE) // >_<
+{owo}
+
+cook trapframe_save_full |d-_-b pid, d-_-b rax, d-_-b rbx, d-_-b rcx, d-_-b rdx, d-_-b rsi, d-_-b rdi, d-_-b rbp, d-_-b rsp, d-_-b r8, d-_-b r9, d-_-b r10, d-_-b r11, d-_-b r12, d-_-b r13, d-_-b r14, d-_-b r15, d-_-b rip, d-_-b rflags| {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (pid *_* TRAPFRAME_SIZE) >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_RAX) / rax // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_RBX) / rbx // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_RCX) / rcx // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_RDX) / rdx // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_RSI) / rsi // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_RDI) / rdi // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_RBP) / rbp // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_RSP) / rsp // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_R8)  / r8  // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_R9)  / r9  // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_R10) / r10 // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_R11) / r11 // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_R12) / r12 // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_R13) / r13 // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_R14) / r14 // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_R15) / r15 // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_RIP) / rip // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_RFLAGS) / rflags // >_<
+    fr d-_-b cur_fs_full ~> hr_get_user_fs_base // >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_FS_BASE) / cur_fs_full // >_<
+    hr_fxsave (tf_base +_+ TF_OFF_FXSAVE) // >_<
+    hr_memory_write_u32 (tf_base +_+ TF_OFF_VALID) / 1 // >_<
+{owo}
+
+~//~ ── Restore TrapFrame Hardware State (user FS_BASE, CpuLocal PID, TSS.rsp0, FXSAVE, CR3) ──
+cook trapframe_restore |d-_-b pid| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (pid *_* TRAPFRAME_SIZE) >_<
+
+    ~//~ 1. Update safe CpuLocal active PID and user-only FS_BASE (never clobbers kernel TLS!)
+    hr_set_current_pid pid // >_<
+    fr d-_-b fs_base ~> hr_memory_read_u64 (tf_base +_+ TF_OFF_FS_BASE) // >_<
+    hr_set_user_fs_base fs_base // >_<
+
+    ~//~ 2. Switch TSS.rsp0 to dedicated per-PID kernel stack
+    fr d-_-b k_rsp0 ~> hr_memory_read_u64 (tf_base +_+ TF_OFF_KERNEL_RSP0) // >_<
+    vibe k_rsp0 !_= 0 {uwu}
+        hr_set_tss_rsp0 k_rsp0 // >_<
+    {owo}
+
+    ~//~ 3. Restore SSE/FPU state
+    hr_fxrstor (tf_base +_+ TF_OFF_FXSAVE) // >_<
+
+    ~//~ 4. Switch CR3 only when an allocated userspace PML4 slot exists
+    fr d-_-b slot ~> proc_get_pml4_slot pid // >_<
+    vibe (slot <=/3 0) &&> (slot <3 MAX_USER_PML4) {uwu}
+        fr d-_-b pml4 ~> MEM_USER_PML4_POOL +_+ (slot *_* 4096) >_<
+        hr_switch_cr3 pml4 // >_<
+    {owo}
+
+    ~//~ 5. Dispatch saved RIP/RSP/RDI in Ring 3 (iretq via hr_thread_launch_slot)
+    fr d-_-b rip ~> hr_memory_read_u64 (tf_base +_+ TF_OFF_RIP) // >_<
+    fr d-_-b rsp ~> hr_memory_read_u64 (tf_base +_+ TF_OFF_RSP) // >_<
+    fr d-_-b rdi ~> hr_memory_read_u64 (tf_base +_+ TF_OFF_RDI) // >_<
+    vibe rip !_= 0 {uwu}
+        hr_thread_launch_slot pid / rip / rsp / rdi // >_<
+    {owo}
+
+    cooked tf_base >_<
+{owo}
+
+cook trapframe_get_reg |d-_-b pid, d-_-b reg_offset| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) ||> (reg_offset <3 0) ||> (reg_offset </3 (TRAPFRAME_SIZE -_- 8)) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (pid *_* TRAPFRAME_SIZE) >_<
+    fr d-_-b val ~> hr_memory_read_u64 (tf_base +_+ reg_offset) // >_<
+    cooked val >_<
+{owo}
+
+cook trapframe_set_reg |d-_-b pid, d-_-b reg_offset, d-_-b val| {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) ||> (reg_offset <3 0) ||> (reg_offset </3 (TRAPFRAME_SIZE -_- 8)) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (pid *_* TRAPFRAME_SIZE) >_<
+    hr_memory_write_u64 (tf_base +_+ reg_offset) / val // >_<
+{owo}
+
+~//~ ── Dispatch to the active app ─────────────────────────────────
+~//~ Called by main after the shell returns an app selection.
+cook scheduler_dispatch |d-_-b app_id, VgaConsole vga, SerialPort serial, Keyboard kb| {uwu}
+    vibe app_id =_= APP_SNAKE {uwu}
+        jk SnakeApp sa ~> snake_app_create // >_<
+        sa's on_start vga // >_<
+        jk d-_-b done ~> 0 >_<
+        doomscroll done =_= 0 {uwu}
+            done ~> sa's on_update vga / kb // >_<
+        {owo}
+    {owo}
+
+    vibe app_id =_= APP_CALC {uwu}
+        jk Calculator c ~> calc_create // >_<
+        c's on_start vga // >_<
+        jk d-_-b done ~> 0 >_<
+        doomscroll done =_= 0 {uwu}
+            done ~> c's on_update vga / kb // >_<
+        {owo}
+    {owo}
+
+    vibe app_id =_= APP_EDITOR {uwu}
+        jk Editor e ~> editor_create // >_<
+        e's on_start vga // >_<
+        jk d-_-b done ~> 0 >_<
+        doomscroll done =_= 0 {uwu}
+            done ~> e's on_update vga / kb // >_<
+        {owo}
+    {owo}
+
+    vibe app_id =_= APP_SYSINFO {uwu}
+        jk SysInfo si ~> sysinfo_create // >_<
+        si's on_start vga // >_<
+        jk d-_-b done ~> 0 >_<
+        doomscroll done =_= 0 {uwu}
+            done ~> si's on_update vga / kb // >_<
+        {owo}
+    {owo}
+
+    vibe app_id =_= APP_PROCMGR {uwu}
+        jk ProcMgr pm ~> procmgr_create // >_<
+        pm's on_start vga // >_<
+        jk d-_-b done ~> 0 >_<
+        doomscroll done =_= 0 {uwu}
+            done ~> pm's on_update vga / kb // >_<
+        {owo}
+    {owo}
+
+    vibe app_id =_= APP_COMPILER {uwu}
+        jk CompilerApp ca ~> compiler_app_create // >_<
+        ca's on_start vga // >_<
+        jk d-_-b done ~> 0 >_<
+        doomscroll done =_= 0 {uwu}
+            done ~> ca's on_update vga / kb // >_<
+        {owo}
+    {owo}
+{owo}
+
+~//~ ── Sleep Queue Progression & Monotonic Deadline Check ─────────────
+cook scheduler_process_sleep_queue || {uwu}
+    fr d-_-b now_ticks ~> hr_get_ticks // >_<
+    fr d-_-b proc_cnt ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+    jk d-_-b pi ~> 0 >_<
+    doomscroll (pi <3 proc_cnt) &&> (pi <3 MAX_PROCS) {uwu}
+        fr d-_-b pr_base ~> MEM_PROC_TABLE +_+ (pi *_* PROC_ENTRY_SIZE) >_<
+        fr d-_-b p_pid ~> hr_memory_read_u32 pr_base // >_<
+        fr d-_-b p_st ~> hr_memory_read_u32 (pr_base +_+ 4) // >_<
+        vibe (p_st =_= PROC_STATE_SLEEPING) &&> (p_pid </3 0) &&> (p_pid <3 MAX_PROCS) {uwu}
+            fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (p_pid *_* TRAPFRAME_SIZE) >_<
+            fr d-_-b deadline ~> hr_memory_read_u64 (tf_base +_+ TF_OFF_SLEEP_DEADLINE) // >_<
+            vibe now_ticks <=/3 deadline {uwu}
+                ~//~ Wake up sleeping task: transition to READY
+                hr_memory_write_u32 (pr_base +_+ 4) / PROC_STATE_READY // >_<
+                hr_memory_write_u64 (tf_base +_+ TF_OFF_SLEEP_DEADLINE) / 0 // >_<
+                hr_memory_write_u32 (tf_base +_+ TF_OFF_AGE_TICKS) / 0 // >_<
+            {owo}
+        {owo}
+        pi ~> pi +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Starvation Prevention Aging & Dynamic Priority Boost ───────────
+cook scheduler_apply_aging || {uwu}
+    fr d-_-b proc_cnt ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+    jk d-_-b pi ~> 0 >_<
+    doomscroll (pi <3 proc_cnt) &&> (pi <3 MAX_PROCS) {uwu}
+        fr d-_-b pr_base ~> MEM_PROC_TABLE +_+ (pi *_* PROC_ENTRY_SIZE) >_<
+        fr d-_-b p_pid ~> hr_memory_read_u32 pr_base // >_<
+        fr d-_-b p_st ~> hr_memory_read_u32 (pr_base +_+ 4) // >_<
+        vibe (p_st =_= PROC_STATE_READY) &&> (p_pid </3 0) &&> (p_pid <3 MAX_PROCS) {uwu}
+            fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (p_pid *_* TRAPFRAME_SIZE) >_<
+            fr d-_-b age ~> hr_memory_read_u32 (tf_base +_+ TF_OFF_AGE_TICKS) // >_<
+            fr d-_-b new_age ~> age +_+ 1 >_<
+            hr_memory_write_u32 (tf_base +_+ TF_OFF_AGE_TICKS) / new_age // >_<
+            vibe new_age <=/3 STARVATION_THRESHOLD {uwu}
+                ~//~ Boost starved task dynamic priority to Interactive
+                hr_memory_write_u32 (tf_base +_+ TF_OFF_PRIO_DYNAMIC) / PRIO_INTERACTIVE // >_<
+            {owo}
+        {owo}
+        pi ~> pi +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Multi-Core SMP Runqueue Load Balancing ─────────────────────────
+cook scheduler_rebalance_smp || ~> d-_-b {uwu}
+    cooked smp_balance_runqueues // >_<
+{owo}
+
+~//~ ── Multi-Queue Priority Task Selection (Fair Round-Robin Cursor) ──
+cook scheduler_select_next || ~> d-_-b {uwu}
+    ~//~ 1. Wake expired sleeping processes
+    scheduler_process_sleep_queue // >_<
+
+    ~//~ 2. Apply aging to ready processes
+    scheduler_apply_aging // >_<
+
+    ~//~ 2b. Rebalance multi-core SMP runqueues when multiple CPUs are active
+    vibe (hr_memory_read_u32 MEM_CPU_COUNT //) </3 1 {uwu}
+        smp_balance_runqueues // >_<
+    {owo}
+
+    jk d-_-b proc_cnt ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+    vibe proc_cnt </3 MAX_PROCS {uwu}
+        proc_cnt ~> MAX_PROCS >_<
+    {owo}
+    vibe proc_cnt <=3 1 {uwu}
+        cooked 1 >_<
+    {owo}
+
+    ~//~ 3. Scan priority classes from Real-Time (0) down to Batch (3) with RR cursor
+    jk d-_-b target_prio ~> 0 >_<
+    doomscroll target_prio <3 PRIO_NUM_LEVELS {uwu}
+        fr d-_-b rq_cursor_addr ~> MEM_RUNQUEUE_TABLE +_+ (target_prio *_* 16) +_+ 8 >_<
+        fr d-_-b start_idx ~> (hr_memory_read_u32 rq_cursor_addr //) %_% proc_cnt >_<
+        jk d-_-b offset ~> 0 >_<
+        doomscroll offset <3 proc_cnt {uwu}
+            fr d-_-b pi ~> (start_idx +_+ offset) %_% proc_cnt >_<
+            fr d-_-b pr_base ~> MEM_PROC_TABLE +_+ (pi *_* PROC_ENTRY_SIZE) >_<
+            fr d-_-b p_pid ~> hr_memory_read_u32 pr_base // >_<
+            fr d-_-b p_st ~> hr_memory_read_u32 (pr_base +_+ 4) // >_<
+            vibe (p_st =_= PROC_STATE_READY) &&> (p_pid </3 0) &&> (p_pid <3 MAX_PROCS) {uwu}
+                fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (p_pid *_* TRAPFRAME_SIZE) >_<
+                fr d-_-b dyn_prio ~> hr_memory_read_u32 (tf_base +_+ TF_OFF_PRIO_DYNAMIC) // >_<
+                vibe dyn_prio =_= target_prio {uwu}
+                    hr_memory_write_u32 rq_cursor_addr / ((pi +_+ 1) %_% proc_cnt) // >_<
+                    cooked p_pid >_<
+                {owo}
+            {owo}
+            offset ~> offset +_+ 1 >_<
+        {owo}
+        target_prio ~> target_prio +_+ 1 >_<
+    {owo}
+
+    ~//~ Fallback: return PID 1 (idle/kernel)
+    cooked 1 >_<
+{owo}
+
+~//~ ── Apply O(1) State Transition & Context Switch to Pre-Selected PID ──
+cook scheduler_switch_to |d-_-b cur_pid, d-_-b next_pid| {uwu}
+    vibe next_pid =_= cur_pid {uwu}
+        cooked >_<
+    {owo}
+
+    ~//~ Transition outgoing RUNNING process to READY (O(1))
+    fr d-_-b cur_base ~> proc_find_base cur_pid // >_<
+    vibe cur_base !_= 0 {uwu}
+        fr d-_-b cur_st ~> hr_memory_read_u32 (cur_base +_+ 4) // >_<
+        vibe cur_st =_= PROC_STATE_RUNNING {uwu}
+            hr_memory_write_u32 (cur_base +_+ 4) / PROC_STATE_READY // >_<
+        {owo}
+    {owo}
+
+    ~//~ Transition incoming process to RUNNING (O(1))
+    fr d-_-b next_base ~> proc_find_base next_pid // >_<
+    vibe next_base !_= 0 {uwu}
+        hr_memory_write_u32 (next_base +_+ 4) / PROC_STATE_RUNNING // >_<
+    {owo}
+
+    ~//~ Reset dynamic aging priority and refresh quantum for next_pid
+    vibe (next_pid </3 0) &&> (next_pid <3 MAX_PROCS) {uwu}
+        fr d-_-b next_tf ~> MEM_TRAPFRAME_TABLE +_+ (next_pid *_* TRAPFRAME_SIZE) >_<
+        fr d-_-b base_prio ~> hr_memory_read_u32 (next_tf +_+ TF_OFF_PRIO_CLASS) // >_<
+        hr_memory_write_u32 (next_tf +_+ TF_OFF_PRIO_DYNAMIC) / base_prio // >_<
+        hr_memory_write_u32 (next_tf +_+ TF_OFF_AGE_TICKS) / 0 // >_<
+        fr d-_-b q ~> hr_memory_read_u32 (next_tf +_+ TF_OFF_QUANTUM) // >_<
+        hr_memory_write_u32 (next_tf +_+ TF_OFF_TICKS_LEFT) / q // >_<
+    {owo}
+
+    ~//~ Perform hardware state restoration
+    trapframe_restore next_pid // >_<
+{owo}
+
+~//~ ── Non-Busy-Wait Schedule & Context Switch (O(1) State Update) ─────
+cook scheduler_schedule || {uwu}
+    fr d-_-b cur_pid ~> syscall_current_pid // >_<
+    fr d-_-b next_pid ~> scheduler_select_next // >_<
+    scheduler_switch_to cur_pid / next_pid // >_<
+{owo}
+
+~//~ ── Non-Busy-Wait Cooperative Yield ─────────────────────────────────
+cook scheduler_yield || {uwu}
+    scheduler_schedule // >_<
+{owo}
+
+~//~ ── Non-Busy-Wait Sleep (O(1) State Update) ─────────────────────────
+cook scheduler_sleep |d-_-b ticks| {uwu}
+    vibe ticks <=3 0 {uwu}
+        scheduler_schedule // >_<
+        cooked >_<
+    {owo}
+    fr d-_-b cur_pid ~> syscall_current_pid // >_<
+    vibe (cur_pid <=3 0) ||> (cur_pid <=/3 MAX_PROCS) {uwu}
+        cooked >_<
+    {owo}
+    ~//~ Guard against PID >= MAX_PROCS (64) and clamp deadline overflow
+    fr d-_-b cur_tf_sleep ~> MEM_TRAPFRAME_TABLE +_+ (cur_pid *_* TRAPFRAME_SIZE) >_<
+    fr d-_-b now_ticks ~> hr_get_ticks // >_<
+    jk d-_-b deadline_val ~> 4611686018427387903 >_<
+    vibe ticks <3 (deadline_val -_- now_ticks) {uwu}
+        deadline_val ~> now_ticks +_+ ticks >_<
+    {owo}
+    hr_memory_write_u64 (cur_tf_sleep +_+ TF_OFF_SLEEP_DEADLINE) / deadline_val // >_<
+    sched_rq_clear_pid cur_pid // >_<
+
+    fr d-_-b cur_base ~> proc_find_base cur_pid // >_<
+    vibe cur_base !_= 0 {uwu}
+        hr_memory_write_u32 (cur_base +_+ 4) / PROC_STATE_SLEEPING // >_<
+    {owo}
+
+    scheduler_schedule // >_<
+{owo}
+
+~//~ ── Non-Busy-Wait Wait Channel Blocking (O(1) State Update) ─────────
+cook scheduler_block |d-_-b wait_chan| {uwu}
+    fr d-_-b cur_pid ~> syscall_current_pid // >_<
+    vibe (cur_pid <=3 0) ||> (cur_pid <=/3 MAX_PROCS) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (cur_pid *_* TRAPFRAME_SIZE) >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_WAIT_CHAN) / wait_chan // >_<
+
+    fr d-_-b cur_base ~> proc_find_base cur_pid // >_<
+    vibe cur_base !_= 0 {uwu}
+        hr_memory_write_u32 (cur_base +_+ 4) / PROC_STATE_BLOCKED_CHAN // >_<
+    {owo}
+
+    scheduler_schedule // >_<
+{owo}
+
+~//~ ── Unblock Waiters on a Channel ────────────────────────────────────
+cook scheduler_unblock |d-_-b wait_chan| {uwu}
+    vibe wait_chan =_= 0 {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b proc_cnt ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+    jk d-_-b pi ~> 0 >_<
+    doomscroll (pi <3 proc_cnt) &&> (pi <3 MAX_PROCS) {uwu}
+        fr d-_-b pr_base ~> MEM_PROC_TABLE +_+ (pi *_* PROC_ENTRY_SIZE) >_<
+        fr d-_-b p_pid ~> hr_memory_read_u32 pr_base // >_<
+        fr d-_-b p_st ~> hr_memory_read_u32 (pr_base +_+ 4) // >_<
+        vibe (p_st =_= PROC_STATE_BLOCKED_CHAN) &&> (p_pid </3 0) &&> (p_pid <3 MAX_PROCS) {uwu}
+            fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (p_pid *_* TRAPFRAME_SIZE) >_<
+            fr d-_-b chan ~> hr_memory_read_u64 (tf_base +_+ TF_OFF_WAIT_CHAN) // >_<
+            vibe chan =_= wait_chan {uwu}
+                hr_memory_write_u32 (pr_base +_+ 4) / PROC_STATE_READY // >_<
+                hr_memory_write_u64 (tf_base +_+ TF_OFF_WAIT_CHAN) / 0 // >_<
+                hr_memory_write_u32 (tf_base +_+ TF_OFF_AGE_TICKS) / 0 // >_<
+            {owo}
+        {owo}
+        pi ~> pi +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ Initialize APIC/PIT high-frequency timer IRQ for preemption
+cook scheduler_init_preemption |d-_-b freq_hz| {uwu}
+    hr_pit_init freq_hz // >_<
+{owo}
+
+~//~ Preemptively context-switch runnable processes upon timer tick (SCHED-01)
+cook scheduler_preempt |d-_-b cur_pid, d-_-b rip, d-_-b rsp, d-_-b rflags| ~> d-_-b {uwu}
+    vibe (cur_pid <=3 0) ||> (cur_pid <=/3 MAX_PROCS) {uwu}
+        cooked 1 >_<
+    {owo}
+    trapframe_save cur_pid / rip / rsp / rflags // >_<
+    fr d-_-b next_pid ~> scheduler_select_next // >_<
+    scheduler_switch_to cur_pid / next_pid // >_<
+    cooked next_pid >_<
+{owo}
+
+~//~ High-frequency timer IRQ entry point: preempt runaway Ring 3 loops
+cook scheduler_timer_irq_handler |d-_-b rip, d-_-b rsp, d-_-b rflags| ~> d-_-b {uwu}
+    fr d-_-b cur_pid ~> syscall_current_pid // >_<
+    vibe (cur_pid <=3 0) ||> (cur_pid <=/3 MAX_PROCS) {uwu}
+        cooked 1 >_<
+    {owo}
+
+    fr d-_-b cur_tf ~> MEM_TRAPFRAME_TABLE +_+ (cur_pid *_* TRAPFRAME_SIZE) >_<
+    fr d-_-b ticks_left ~> hr_memory_read_u32 (cur_tf +_+ TF_OFF_TICKS_LEFT) // >_<
+
+    ~//~ Decrement quantum ticks remaining
+    vibe ticks_left </3 1 {uwu}
+        hr_memory_write_u32 (cur_tf +_+ TF_OFF_TICKS_LEFT) / (ticks_left -_- 1) // >_<
+        fr d-_-b total_run ~> hr_memory_read_u64 (cur_tf +_+ TF_OFF_TOTAL_RUN) // >_<
+        hr_memory_write_u64 (cur_tf +_+ TF_OFF_TOTAL_RUN) / (total_run +_+ 1) // >_<
+        cooked cur_pid >_<
+    {owo}
+
+    ~//~ Quantum expired: save TrapFrame and preempt to next priority task
+    hr_memory_write_u64 (cur_tf +_+ TF_OFF_RIP) / rip // >_<
+    hr_memory_write_u64 (cur_tf +_+ TF_OFF_RSP) / rsp // >_<
+    hr_memory_write_u64 (cur_tf +_+ TF_OFF_RFLAGS) / rflags // >_<
+    fr d-_-b cur_fs ~> hr_get_fs_base // >_<
+    hr_memory_write_u64 (cur_tf +_+ TF_OFF_FS_BASE) / cur_fs // >_<
+    hr_fxsave (cur_tf +_+ TF_OFF_FXSAVE) // >_<
+
+    fr d-_-b next_pid ~> scheduler_select_next // >_<
+    scheduler_switch_to cur_pid / next_pid // >_<
+
+    cooked next_pid >_<
+{owo}
+

@@ -1,0 +1,494 @@
+diff --git a/build.rs b/build.rs
+index 188493b..1a97e7a 100644
+--- a/build.rs
++++ b/build.rs
+@@ -142,6 +142,7 @@ fn main() {
+     let shader_flags = ShaderFeatureFlags::GL
+         | ShaderFeatureFlags::DUAL_SOURCE_BLENDING
+         | ShaderFeatureFlags::ADVANCED_BLEND_EQUATION
++        | ShaderFeatureFlags::DITHERING
+         | ShaderFeatureFlags::DEBUG;
+     let mut shaders: Vec<String> = Vec::new();
+     for (name, features) in get_shader_features(shader_flags) {
+@@ -154,6 +155,14 @@ fn main() {
+         }));
+     }
+ 
++    // Ensure both dithered and non-dithered gradient variants are available
++    if !shaders.iter().any(|s| s == "ps_quad_gradient") {
++        shaders.push("ps_quad_gradient".to_string());
++    }
++    if !shaders.iter().any(|s| s == "ps_quad_gradient DITHERING") {
++        shaders.push("ps_quad_gradient DITHERING".to_string());
++    }
++
+     shaders.sort();
+ 
+     let mut suppressed_env_vars = None;
+diff --git a/res/ps_split_composite.glsl b/res/ps_split_composite.glsl
+index ec35ef4..249a8ef 100644
+--- a/res/ps_split_composite.glsl
++++ b/res/ps_split_composite.glsl
+@@ -116,7 +116,7 @@ void main(void) {
+     float alpha = do_clip();
+     float perspective_divisor = mix(gl_FragCoord.w, 1.0, vPerspective.x);
+     vec2 uv = clamp(vUv * perspective_divisor, vUvSampleBounds.xy, vUvSampleBounds.zw);
+-    write_output(alpha * texture(sColor0, uv));
++    write_output(texture(sColor0, uv) * alpha);
+ }
+ 
+ #ifdef SWGL_DRAW_SPAN
+diff --git a/src/gl.cc b/src/gl.cc
+index 18fe0aa..a74e818 100644
+--- a/src/gl.cc
++++ b/src/gl.cc
+@@ -99,6 +99,7 @@ WINBASEAPI BOOL WINAPI QueryPerformanceFrequency(LARGE_INTEGER* lpFrequency);
+ #include "program.h"
+ #include "texture.h"
+ 
++
+ using namespace glsl;
+ 
+ typedef ivec2_scalar IntPoint;
+@@ -259,7 +260,9 @@ static int bytes_for_internal_format(GLenum internal_format) {
+     case GL_DEPTH_COMPONENT16:
+     case GL_DEPTH_COMPONENT24:
+     case GL_DEPTH_COMPONENT32:
++    case GL_DEPTH24_STENCIL8:
+       return 4;
++
+     case GL_RGB_RAW_422_APPLE:
+       return 2;
+     case GL_R16:
+@@ -489,14 +492,17 @@ struct Texture {
+   // Set an external backing buffer of this texture.
+   void set_buffer(void* new_buf, size_t new_stride) {
+     assert(!should_free());
+-    // Ensure that the supplied stride is at least as big as the row data and
+-    // is aligned to the smaller of either the BPP or word-size. We need to at
+-    // least be able to sample data from within a row and sample whole pixels
+-    // of smaller formats without risking unaligned access.
+     int new_bpp = compute_bpp();
+-    assert(new_stride >= size_t(new_bpp * width) &&
+-           new_stride % min(new_bpp, sizeof(uint32_t)) == 0);
+-
++    if (new_stride == 0) new_stride = compute_stride(new_bpp, width);
++    size_t min_row = size_t(new_bpp) * size_t(max(width, 0));
++    size_t align_unit = size_t(min(new_bpp, (int)sizeof(uint32_t)));
++    if (new_stride < min_row || (align_unit > 0 && (new_stride % align_unit) != 0)) {
++      buf = nullptr;
++      buf_size = 0;
++      buf_bpp = new_bpp;
++      buf_stride = 0;
++      return;
++    }
+     buf = (char*)new_buf;
+     buf_size = 0;
+     buf_bpp = new_bpp;
+@@ -803,7 +809,7 @@ struct Context {
+ 
+   bool depthtest = false;
+   bool depthmask = true;
+-  GLenum depthfunc = GL_LESS;
++  GLenum depthfunc = GL_LEQUAL;
+ 
+   bool scissortest = false;
+   IntRect scissor = {0, 0, 0, 0};
+@@ -1100,9 +1106,11 @@ void setup_program(GLuint program) {
+     return;
+   }
+   Program& p = ctx->programs[program];
+-  assert(p.impl);
+-  assert(p.vert_impl);
+-  assert(p.frag_impl);
++  if (!p.impl || !p.vert_impl || !p.frag_impl) {
++    vertex_shader = nullptr;
++    fragment_shader = nullptr;
++    return;
++  }
+   vertex_shader = p.vert_impl;
+   fragment_shader = p.frag_impl;
+ }
+@@ -1220,6 +1228,13 @@ void GetIntegerv(GLenum pname, GLint* params) {
+     case GL_MAX_PROGRAM_TEXEL_OFFSET:
+       params[0] = MAX_TEXEL_OFFSET;
+       break;
++    case GL_PACK_ALIGNMENT:
++      params[0] = 4;
++      break;
++    case GL_PACK_ROW_LENGTH:
++      params[0] = 0;
++      break;
++
+     default:
+       debugf("unhandled glGetIntegerv parameter %x\n", pname);
+       assert(false);
+@@ -1382,13 +1397,6 @@ void BlendEquation(GLenum mode) {
+ void DepthMask(GLboolean flag) { ctx->depthmask = flag; }
+ 
+ void DepthFunc(GLenum func) {
+-  switch (func) {
+-    case GL_LESS:
+-    case GL_LEQUAL:
+-      break;
+-    default:
+-      assert(false);
+-  }
+   ctx->depthfunc = func;
+ }
+ 
+@@ -1463,6 +1471,20 @@ GLuint CreateShader(GLenum type) {
+ void ShaderSourceByName(GLuint shader, char* name) {
+   Shader& s = ctx->shaders[shader];
+   s.loader = load_shader(name);
++  if (!s.loader) {
++    // Fallback: if feature-specialized shader not found (e.g. "ps_quad_gradient DITHERING"),
++    // try base shader name ("ps_quad_gradient")
++    char base_name[128];
++    size_t i = 0;
++    while (name[i] && name[i] != ' ' && i < sizeof(base_name) - 1) {
++      base_name[i] = name[i];
++      i++;
++    }
++    base_name[i] = '\0';
++    if (i > 0 && name[i] == ' ') {
++      s.loader = load_shader(base_name);
++    }
++  }
+   if (!s.loader) {
+     debugf("unknown shader %s\n", name);
+   }
+@@ -1502,7 +1524,6 @@ void DeleteProgram(GLuint n) {
+ 
+ void LinkProgram(GLuint program) {
+   Program& p = ctx->programs[program];
+-  assert(p.impl);
+   if (!p.impl) {
+     return;
+   }
+@@ -1520,7 +1541,6 @@ GLint GetLinkStatus(GLuint program) {
+ 
+ void BindAttribLocation(GLuint program, GLuint index, char* name) {
+   Program& p = ctx->programs[program];
+-  assert(p.impl);
+   if (!p.impl) {
+     return;
+   }
+@@ -1529,7 +1549,6 @@ void BindAttribLocation(GLuint program, GLuint index, char* name) {
+ 
+ GLint GetAttribLocation(GLuint program, char* name) {
+   Program& p = ctx->programs[program];
+-  assert(p.impl);
+   if (!p.impl) {
+     return -1;
+   }
+@@ -1538,7 +1557,6 @@ GLint GetAttribLocation(GLuint program, char* name) {
+ 
+ GLint GetUniformLocation(GLuint program, char* name) {
+   Program& p = ctx->programs[program];
+-  assert(p.impl);
+   if (!p.impl) {
+     return -1;
+   }
+@@ -1894,6 +1913,9 @@ static void set_tex_storage(Texture& t, GLenum external_format, GLsizei width,
+   }
+   // If now an external buffer, explicitly set it...
+   if (!should_free) {
++    if (stride == 0) {
++      stride = width * bytes_for_internal_format(internal_format);
++    }
+     t.set_buffer(buf, stride);
+   }
+   t.disable_delayed_clear();
+@@ -1923,7 +1945,7 @@ GLenum internal_format_for_data(GLenum format, GLenum ty) {
+   } else if ((format == GL_RGBA || format == GL_BGRA) &&
+              (ty == GL_UNSIGNED_BYTE || ty == GL_UNSIGNED_INT_8_8_8_8_REV)) {
+     return GL_RGBA8;
+-  } else if (format == GL_RGBA && ty == GL_FLOAT) {
++  } else if ((format == GL_RGBA || format == GL_BGRA) && ty == GL_FLOAT) {
+     return GL_RGBA32F;
+   } else if (format == GL_RGBA_INTEGER && ty == GL_INT) {
+     return GL_RGBA32I;
+@@ -2321,13 +2343,21 @@ void UniformMatrix4fv(GLint location, GLsizei count, GLboolean transpose,
+ 
+ void FramebufferTexture2D(GLenum target, GLenum attachment, GLenum textarget,
+                           GLuint texture, GLint level) {
++  if (target == GL_FRAMEBUFFER) {
++    target = GL_DRAW_FRAMEBUFFER;
++  }
+   assert(target == GL_READ_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER);
+   assert(textarget == GL_TEXTURE_2D || textarget == GL_TEXTURE_RECTANGLE);
+   assert(level == 0);
+-  Framebuffer& fb = ctx->framebuffers[ctx->get_binding(target)];
++  GLuint binding = ctx->get_binding(target);
++  if (binding == 0) {
++    // Default framebuffer (FBO 0) buffer is managed by init_default_framebuffer. Ignore overrides.
++    return;
++  }
++  Framebuffer& fb = ctx->framebuffers[binding];
+   if (attachment == GL_COLOR_ATTACHMENT0) {
+     fb.color_attachment = texture;
+-  } else if (attachment == GL_DEPTH_ATTACHMENT) {
++  } else if (attachment == GL_DEPTH_ATTACHMENT || attachment == GL_DEPTH_STENCIL_ATTACHMENT) {
+     fb.depth_attachment = texture;
+   } else {
+     assert(0);
+@@ -2336,19 +2366,27 @@ void FramebufferTexture2D(GLenum target, GLenum attachment, GLenum textarget,
+ 
+ void FramebufferRenderbuffer(GLenum target, GLenum attachment,
+                              GLenum renderbuffertarget, GLuint renderbuffer) {
++  if (target == GL_FRAMEBUFFER) {
++    target = GL_DRAW_FRAMEBUFFER;
++  }
+   assert(target == GL_READ_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER);
+   assert(renderbuffertarget == GL_RENDERBUFFER);
+-  Framebuffer& fb = ctx->framebuffers[ctx->get_binding(target)];
++  GLuint binding = ctx->get_binding(target);
++  if (binding == 0) {
++    return;
++  }
++  Framebuffer& fb = ctx->framebuffers[binding];
+   Renderbuffer& rb = ctx->renderbuffers[renderbuffer];
+   if (attachment == GL_COLOR_ATTACHMENT0) {
+     fb.color_attachment = rb.texture;
+-  } else if (attachment == GL_DEPTH_ATTACHMENT) {
++  } else if (attachment == GL_DEPTH_ATTACHMENT || attachment == GL_DEPTH_STENCIL_ATTACHMENT) {
+     fb.depth_attachment = rb.texture;
+   } else {
+     assert(0);
+   }
+ }
+ 
++
+ }  // extern "C"
+ 
+ static inline Framebuffer* get_framebuffer(GLenum target,
+@@ -2623,6 +2661,7 @@ void ClearTexSubImage(GLuint texture, GLint level, GLint xoffset, GLint yoffset,
+                       GLint zoffset, GLsizei width, GLsizei height,
+                       GLsizei depth, GLenum format, GLenum type,
+                       const void* data) {
++  // Debug logging disabled for high-FPS performance
+   if (level != 0) {
+     assert(false);
+     return;
+@@ -2719,14 +2758,12 @@ void ClearTexSubImage(GLuint texture, GLint level, GLint xoffset, GLint yoffset,
+   }
+ 
+   switch (t.internal_format) {
+-    case GL_RGBA8:
++    case GL_RGBA8: {
+       // Clear color needs to swizzle to BGRA.
+-      request_clear<uint32_t>(t,
+-                              (color & 0xFF00FF00) |
+-                                  ((color << 16) & 0xFF0000) |
+-                                  ((color >> 16) & 0xFF),
+-                              scissor);
++      uint32_t swizzled_color = (color & 0xFF00FF00) | ((color & 0x00FF0000) >> 16) | ((color & 0x000000FF) << 16);
++      request_clear<uint32_t>(t, swizzled_color, scissor);
+       break;
++    }
+     case GL_R8:
+       request_clear<uint8_t>(t, uint8_t(color & 0xFF), scissor);
+       break;
+@@ -2748,6 +2785,8 @@ void ClearTexImage(GLuint texture, GLint level, GLenum format, GLenum type,
+ }
+ 
+ void Clear(GLbitfield mask) {
++
++
+   Framebuffer& fb = *get_framebuffer(GL_DRAW_FRAMEBUFFER, true);
+   if ((mask & GL_COLOR_BUFFER_BIT) && fb.color_attachment) {
+     Texture& t = ctx->textures[fb.color_attachment];
+@@ -2807,6 +2846,8 @@ void InvalidateFramebuffer(GLenum target, GLsizei num_attachments,
+ 
+ void ReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format,
+                 GLenum type, void* data) {
++
++
+   Buffer* pbo = get_pixel_pack_buffer();
+   if (pbo) {
+     data = pbo->get_data(data);
+@@ -2817,6 +2858,8 @@ void ReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format,
+   assert(format == GL_RED || format == GL_RGBA || format == GL_RGBA_INTEGER ||
+          format == GL_BGRA || format == GL_RG);
+   Texture& t = ctx->textures[fb->color_attachment];
++
++
+   if (!t.buf) return;
+   prepare_texture(t);
+   // debugf("read pixels %d, %d, %d, %d from fb %d with format %x\n", x, y,
+@@ -2982,6 +3025,7 @@ void DrawElementsInstanced(GLenum mode, GLsizei count, GLenum type,
+   if (!colortex.buf) {
+     return;
+   }
++  prepare_texture(colortex);
+   assert(!colortex.locked);
+   assert(colortex.internal_format == GL_RGBA8 ||
+          colortex.internal_format == GL_R8);
+@@ -3000,7 +3044,6 @@ void DrawElementsInstanced(GLenum mode, GLsizei count, GLenum type,
+     ctx->validate_vertex_array = false;
+     v.validate();
+   }
+-
+ #ifdef PRINT_TIMINGS
+   uint64_t start = get_time_value();
+ #endif
+@@ -3116,4 +3159,62 @@ size_t ReportMemory(Context* ctx, size_t (*size_of_op)(const void*)) {
+   }
+   return size;
+ }
+-}  // extern "C"
++
++extern "C" void* swgl_get_proc_address(const char* name) {
++    if (!name) return nullptr;
++    const char* gl_name = name;
++    if (name[0] == 'g' && name[1] == 'l') {
++        gl_name = name + 2;
++    }
++    #define MATCH(fn) if (strcmp(gl_name, #fn) == 0) return (void*)fn;
++    MATCH(GetString)
++    MATCH(GetStringi)
++    MATCH(GetIntegerv)
++    MATCH(GetBooleanv)
++    MATCH(GetError)
++    MATCH(GenTextures)
++    MATCH(GenFramebuffers)
++    MATCH(GenRenderbuffers)
++    MATCH(GenVertexArrays)
++    MATCH(BindTexture)
++    MATCH(BindFramebuffer)
++    MATCH(BindBuffer)
++    MATCH(BindVertexArray)
++    MATCH(TexImage2D)
++    MATCH(TexSubImage2D)
++    MATCH(TexStorage2D)
++    MATCH(TexParameteri)
++    MATCH(BufferData)
++    MATCH(BufferSubData)
++    MATCH(CreateShader)
++    MATCH(CreateProgram)
++    MATCH(AttachShader)
++    MATCH(LinkProgram)
++    MATCH(UseProgram)
++    MATCH(GetUniformLocation)
++    MATCH(GetAttribLocation)
++    MATCH(Uniform1i)
++    MATCH(Uniform4fv)
++    MATCH(UniformMatrix4fv)
++    MATCH(VertexAttribPointer)
++    MATCH(VertexAttribIPointer)
++    MATCH(EnableVertexAttribArray)
++    MATCH(DrawElementsInstanced)
++    MATCH(Enable)
++    MATCH(Disable)
++    MATCH(DepthMask)
++    MATCH(DepthFunc)
++    MATCH(ClearColor)
++    MATCH(ClearDepth)
++    MATCH(Clear)
++    MATCH(PixelStorei)
++    MATCH(ReadPixels)
++    MATCH(Finish)
++    MATCH(BlitFramebuffer)
++    #undef MATCH
++
++    if (strcmp(gl_name, "Viewport") == 0) return (void*)SetViewport;
++    if (strcmp(gl_name, "Scissor") == 0) return (void*)SetScissor;
++    return nullptr;
++}
++} // extern "C"
+diff --git a/src/gl_defs.h b/src/gl_defs.h
+index b60eaad..8537258 100644
+--- a/src/gl_defs.h
++++ b/src/gl_defs.h
+@@ -62,6 +62,8 @@ typedef intptr_t GLintptr;
+ #define GL_DEPTH_COMPONENT16 0x81A5
+ #define GL_DEPTH_COMPONENT24 0x81A6
+ #define GL_DEPTH_COMPONENT32 0x81A7
++#define GL_DEPTH24_STENCIL8 0x88F0
++
+ 
+ #define GL_ARRAY_BUFFER 0x8892
+ #define GL_ELEMENT_ARRAY_BUFFER 0x8893
+@@ -75,6 +77,8 @@ typedef intptr_t GLintptr;
+ #define GL_COLOR_ATTACHMENT0 0x8CE0
+ #define GL_DEPTH_ATTACHMENT 0x8D00
+ #define GL_STENCIL_ATTACHMENT 0x8D20
++#define GL_DEPTH_STENCIL_ATTACHMENT 0x821A
++
+ #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
+ #define GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT 0x8CD6
+ #define GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT 0x8CD7
+@@ -91,6 +95,9 @@ typedef intptr_t GLintptr;
+ #define GL_PIXEL_UNPACK_BUFFER_BINDING 0x88EF
+ #define GL_UNPACK_ROW_LENGTH 0x0CF2
+ #define GL_UNPACK_ALIGNMENT 0x0CF5
++#define GL_PACK_ROW_LENGTH 0x0D02
++#define GL_PACK_ALIGNMENT 0x0D05
++
+ 
+ #define GL_QUERY_RESULT 0x8866
+ #define GL_QUERY_RESULT_AVAILABLE 0x8867
+diff --git a/src/rasterize.h b/src/rasterize.h
+index a2e4150..8c8011b 100644
+--- a/src/rasterize.h
++++ b/src/rasterize.h
+@@ -1643,6 +1643,9 @@ static inline void draw_elements(GLsizei count, GLsizei instancecount,
+   assert((offset & (sizeof(INDEX) - 1)) == 0);
+   INDEX* indices = (INDEX*)(indices_buf.buf + offset);
+   count = min(count, (GLsizei)((indices_buf.size - offset) / sizeof(INDEX)));
++  if (count <= 0 || instancecount <= 0) {
++    return;
++  }
+   // Triangles must be indexed at offsets 0, 1, 2.
+   // Quads must be successive triangles indexed at offsets 0, 1, 2, 2, 1, 3.
+   if (count == 6 && indices[1] == indices[0] + 1 &&
+diff --git a/src/swgl_ext.h b/src/swgl_ext.h
+index b99f923..b076b61 100644
+--- a/src/swgl_ext.h
++++ b/src/swgl_ext.h
+@@ -2059,24 +2059,26 @@ static bool commitLinearGradientFromStops(sampler2D sampler, int offsetsAddress,
+     }                                                                        \
+   } while (0)
+ 
+-#define swgl_commitDitheredLinearGradientFromStopsRGBA8(                      \
+-    sampler, offsetsAddress, colorsAddress, size, tileRepeat, gradientRepeat, \
+-    pos, scaleDir, startOffset)                                               \
+-  do {                                                                        \
+-    bool drawn = false;                                                       \
+-    if (blend_key) {                                                          \
+-      drawn = commitLinearGradientFromStops<true, true>(                      \
+-          sampler, offsetsAddress, colorsAddress, size, gradientRepeat, pos,  \
+-          scaleDir, startOffset, swgl_OutRGBA8, swgl_SpanLength, fragCoord);  \
+-    } else {                                                                  \
+-      drawn = commitLinearGradientFromStops<false, true>(                     \
+-          sampler, offsetsAddress, colorsAddress, size, gradientRepeat, pos,  \
+-          scaleDir, startOffset, swgl_OutRGBA8, swgl_SpanLength, fragCoord);  \
+-    }                                                                         \
+-    if (drawn) {                                                              \
+-      swgl_OutRGBA8 += swgl_SpanLength;                                       \
+-      swgl_SpanLength = 0;                                                    \
+-    }                                                                         \
++#define swgl_commitDitheredLinearGradientFromStopsRGBA8(               \
++    sampler, offsetsAddress, colorsAddress, size, gradientRepeat, pos, \
++    scaleDir, startOffset, ...)                                        \
++  do {                                                                 \
++    bool drawn = false;                                                \
++    if (blend_key) {                                                   \
++      drawn = commitLinearGradientFromStops<true, true>(               \
++          sampler, offsetsAddress, colorsAddress, size,                \
++          gradientRepeat, pos, scaleDir, startOffset, swgl_OutRGBA8,   \
++          swgl_SpanLength, gl_FragCoord);                              \
++    } else {                                                           \
++      drawn = commitLinearGradientFromStops<false, true>(              \
++          sampler, offsetsAddress, colorsAddress, size,                \
++          gradientRepeat, pos, scaleDir, startOffset, swgl_OutRGBA8,   \
++          swgl_SpanLength, gl_FragCoord);                              \
++    }                                                                  \
++    if (drawn) {                                                       \
++      swgl_OutRGBA8 += swgl_SpanLength;                                \
++      swgl_SpanLength = 0;                                             \
++    }                                                                  \
+   } while (0)
+ 
+ template <bool CLAMP, typename V>

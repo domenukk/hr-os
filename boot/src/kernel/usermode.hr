@@ -1,0 +1,179 @@
+~//~ ═══════════════════════════════════════════════════════════════════════════
+~//~ usermode.hr — Ring 3 Usermode support for HR-OS (M2)
+~//~
+~//~ Provides user process address space management:
+~//~   - Per-process page table creation and setup
+~//~   - Buddy allocator initialization for physical page frames
+~//~   - User stack allocation with guard pages
+~//~   - Address space initialization for exec()
+~//~
+~//~ Usage:
+~//~   usermode_init serial //       ~//~ initialize Ring 3 subsystem
+~//~   usermode_create_addrspace //  ~//~ create a new user address space
+~//~   usermode_map_user_pages pml4 / base / pages / flags // ~//~ map pages
+~//~ ═══════════════════════════════════════════════════════════════════════════
+
+~//~ ── Address space slot tracking ────────────────────────────────────────────
+og d-_-b ADDRSPACE_SLOT_COUNT_ADDR  ~> 8600000 >_<
+
+~//~ Page table flags
+og d-_-b PTE_PRESENT   ~> 1 >_<
+og d-_-b PTE_WRITABLE  ~> 2 >_<
+og d-_-b PTE_USER      ~> 4 >_<
+og d-_-b PTE_NX        ~> (1 <<> 63) >_<
+og d-_-b PTE_USER_RW   ~> (7 |> PTE_NX) >_<
+
+~//~ Isolated standalone user PML4 window [0x3000_0000 .. 0x6000_0000)
+og d-_-b USER_CODE_BASE   ~> 805306368 >_<
+og d-_-b USER_STACK_TOP   ~> 1073737728 >_<
+og d-_-b USER_STACK_PAGES ~> 4 >_<
+
+~//~ ── Initialization ─────────────────────────────────────────────────────────
+
+~//~ Initialize the Ring 3 usermode subsystem.
+~//~ Sets up the buddy allocator and address space tracking.
+cook usermode_init |SerialPort serial| {uwu}
+    serial's println {{[UMODE] Initializing Ring 3 usermode subsystem (PID processes)...}} // >_<
+
+    ~//~ Initialize the buddy allocator for physical page frames
+    hr_buddy_init MEM_BUDDY_METADATA // >_<
+    serial's println {{[UMODE] Buddy allocator initialized (16MB pool)}} // >_<
+
+    ~//~ Initialize address space slot counter
+    hr_memory_write_u32 ADDRSPACE_SLOT_COUNT_ADDR / 0 // >_<
+
+    serial's println {{[UMODE] Ring 3 usermode subsystem ready — Processes active: DONE}} // >_<
+{owo}
+
+~//~ Bitmap allocation for 16 PML4 user slots (MEM-02 fix)
+cook pml4_alloc_slot || ~> d-_-b {uwu}
+    jk d-_-b bitmap ~> hr_memory_read_u32 ADDRSPACE_SLOT_COUNT_ADDR // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_USER_PML4 {uwu}
+        jk d-_-b mask ~> 1 <<> i >_<
+        vibe (bitmap &> mask) =_= 0 {uwu}
+            ~//~ Found free slot
+            hr_memory_write_u32 ADDRSPACE_SLOT_COUNT_ADDR / (bitmap |> mask) // >_<
+            cooked i >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook pml4_free_slot |d-_-b slot| {uwu}
+    vibe (slot <=/3 0) &&> (slot <3 MAX_USER_PML4) {uwu}
+        jk d-_-b bitmap ~> hr_memory_read_u32 ADDRSPACE_SLOT_COUNT_ADDR // >_<
+        jk d-_-b mask ~> (0 -_- 1) ^> (1 <<> slot) >_<
+        hr_memory_write_u32 ADDRSPACE_SLOT_COUNT_ADDR / (bitmap &> mask) // >_<
+    {owo}
+{owo}
+
+~//~ Create a new user address space (PML4 page table).
+~//~ Returns the PML4 physical address, or 0 on failure.
+cook usermode_create_addrspace || ~> d-_-b {uwu}
+    ~//~ Allocate a slot using freelist bitmap
+    fr d-_-b slot ~> pml4_alloc_slot // >_<
+    vibe slot =_= (0 -_- 1) {uwu}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Create the PML4
+    fr d-_-b pml4 ~> hr_pml4_create MEM_USER_PML4_POOL / slot // >_<
+    vibe pml4 =_= 0 {uwu}
+        pml4_free_slot slot // >_<
+        cooked 0 >_<
+    {owo}
+
+    cooked pml4 >_<
+{owo}
+
+~//~ ── Page mapping helpers ───────────────────────────────────────────────────
+
+cook usermode_zero_frame |d-_-b phys_addr| {uwu}
+    vibe phys_addr <=3 0 {uwu}
+        cooked >_<
+    {owo}
+    jk d-_-b off ~> 0 >_<
+    doomscroll off <3 4096 {uwu}
+        hr_memory_write_u64 (phys_addr +_+ off) / 0 // >_<
+        off ~> off +_+ 8 >_<
+    {owo}
+{owo}
+
+~//~ Map a range of contiguous pages in a user address space.
+~//~ virt_base: starting virtual address (must be page-aligned)
+~//~ num_pages: number of 4KB pages to map
+~//~ flags: PTE flags (PTE_PRESENT | PTE_WRITABLE | PTE_USER for user RW pages)
+~//~ Returns 0 on success, -1 on failure.
+cook usermode_map_user_pages |d-_-b pml4, d-_-b virt_base, d-_-b num_pages, d-_-b flags| ~> d-_-b {uwu}
+    vibe (pml4 <=3 0) ||> (virt_base <=3 0) ||> ((virt_base &> 4095) !_= 0) ||> (num_pages <3 0) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 num_pages {uwu}
+        ~//~ Allocate a physical page from the buddy allocator
+        fr d-_-b phys ~> hr_buddy_alloc MEM_BUDDY_METADATA / 0 // >_<
+        vibe phys =_= 0 {uwu}
+            ~//~ Roll back already-mapped pages so partial allocation never leaks frames
+            jk d-_-b r ~> 0 >_<
+            doomscroll r <3 i {uwu}
+                fr d-_-b rvirt ~> virt_base +_+ (r *_* 4096) >_<
+                fr d-_-b rpte ~> hr_page_get_pte pml4 / rvirt // >_<
+                hr_page_unmap pml4 / rvirt // >_<
+                vibe (rpte &> PTE_PRESENT) !_= 0 {uwu}
+                    fr d-_-b rphys ~> rpte &> PTE_PHYS_ADDR_MASK >_<
+                    vibe rphys !_= 0 {uwu}
+                        hr_buddy_free MEM_BUDDY_METADATA / rphys / 0 // >_<
+                    {owo}
+                {owo}
+                r ~> r +_+ 1 >_<
+            {owo}
+            cooked (0 -_- 1) >_<
+        {owo}
+
+        ~//~ Zero-scrub physical frame BEFORE exposing it to Ring 3
+        usermode_zero_frame phys // >_<
+
+        ~//~ Map virtual -> physical
+        fr d-_-b virt ~> virt_base +_+ i *_* 4096 >_<
+        hr_page_map pml4 / virt / phys / flags / MEM_BUDDY_METADATA // >_<
+
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+~//~ Set up a user stack with a guard page.
+~//~ Maps USER_STACK_PAGES pages for the stack and places a guard page below.
+~//~ Returns the initial stack pointer (top of stack), or 0 on failure.
+cook usermode_setup_stack |d-_-b pml4| ~> d-_-b {uwu}
+    ~//~ Stack layout (growing downward):
+    ~//~   [guard page]  <- USER_STACK_TOP - (USER_STACK_PAGES+1)*4096
+    ~//~   [stack page 0]
+    ~//~   [stack page 1]
+    ~//~   [stack page 2]
+    ~//~   [stack page 3] <- USER_STACK_TOP - 4096
+    ~//~                  <- USER_STACK_TOP (initial RSP)
+
+    fr d-_-b stack_bottom ~> USER_STACK_TOP -_- USER_STACK_PAGES *_* 4096 >_<
+    fr d-_-b user_flags ~> PTE_USER_RW >_<
+
+    ~//~ Map the stack pages
+    fr d-_-b rc ~> usermode_map_user_pages pml4 / stack_bottom / USER_STACK_PAGES / user_flags // >_<
+    vibe rc !_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Place a guard page below the stack (reclaiming temp frame after PTE invalidation)
+    fr d-_-b guard_addr ~> stack_bottom -_- 4096 >_<
+    fr d-_-b guard_phys ~> hr_buddy_alloc MEM_BUDDY_METADATA / 0 // >_<
+    vibe guard_phys !_= 0 {uwu}
+        hr_page_map pml4 / guard_addr / guard_phys / user_flags / MEM_BUDDY_METADATA // >_<
+        hr_guard_page_set pml4 / guard_addr // >_<
+        hr_buddy_free MEM_BUDDY_METADATA / guard_phys / 0 // >_<
+    {owo}
+
+    cooked USER_STACK_TOP >_<
+{owo}

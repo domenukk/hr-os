@@ -1,0 +1,336 @@
+~//~ ═══════════════════════════════════════════════════════════════════════════
+~//~  boot/src/kernel/pager.hr — Hardened User-Space Pager Subsystem (MK-08)
+~//~  Strict user-VA validation, caller-owned VMO page verification,
+~//~  atomic frame refcounting (hr_frame_ref_inc/dec), and exit/revoke cleanup.
+~//~ ═══════════════════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+
+cook pager_init || {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_PAGERS {uwu}
+        fr d-_-b base ~> MEM_PAGER_TABLE +_+ (i *_* PAGER_ENTRY_SIZE) >_<
+        hr_memory_write_u32 base / 0 // >_<
+        hr_memory_write_u32 (base +_+ PAGER_OFF_CLIENT_PID) / 0 // >_<
+        hr_memory_write_u32 (base +_+ PAGER_OFF_PORT_ID) / 0 // >_<
+        hr_memory_write_u32 (base +_+ PAGER_OFF_SERVER_PID) / 0 // >_<
+        hr_memory_write_u64 (base +_+ PAGER_OFF_VADDR_BASE) / 0 // >_<
+        hr_memory_write_u64 (base +_+ PAGER_OFF_VADDR_SIZE) / 0 // >_<
+        hr_memory_write_u32 (base +_+ PAGER_OFF_FAULT_COUNT) / 0 // >_<
+        hr_memory_write_u32 (base +_+ PAGER_OFF_FLAGS) / 0 // >_<
+        hr_memory_write_u32 (base +_+ PAGER_OFF_STATE) / PAGER_STATE_FREE // >_<
+        hr_memory_write_u64 (base +_+ PAGER_OFF_TIMEOUT) / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+cook pager_find_by_vaddr |d-_-b pid, d-_-b fault_vaddr| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (fault_vaddr <3 PAGE_SIZE_4K) {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_PAGERS {uwu}
+        fr d-_-b base ~> MEM_PAGER_TABLE +_+ (i *_* PAGER_ENTRY_SIZE) >_<
+        vibe (hr_memory_read_u32 (base +_+ PAGER_OFF_STATE) //) =_= PAGER_STATE_ACTIVE {uwu}
+            vibe (hr_memory_read_u32 (base +_+ PAGER_OFF_CLIENT_PID) //) =_= pid {uwu}
+                fr d-_-b vbase ~> hr_memory_read_u64 (base +_+ PAGER_OFF_VADDR_BASE) // >_<
+                fr d-_-b vsize ~> hr_memory_read_u64 (base +_+ PAGER_OFF_VADDR_SIZE) // >_<
+                vibe (vsize </3 0) &&> (vsize <=3 (USER_SPACE_LIMIT -_- vbase)) {uwu}
+                    vibe (fault_vaddr <=/3 vbase) &&> (fault_vaddr <3 (vbase +_+ vsize)) {uwu}
+                        cooked base >_<
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook pager_range_overlaps |d-_-b pid, d-_-b vstart, d-_-b vend| ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_PAGERS {uwu}
+        fr d-_-b base ~> MEM_PAGER_TABLE +_+ (i *_* PAGER_ENTRY_SIZE) >_<
+        vibe (hr_memory_read_u32 (base +_+ PAGER_OFF_STATE) //) =_= PAGER_STATE_ACTIVE {uwu}
+            vibe (hr_memory_read_u32 (base +_+ PAGER_OFF_CLIENT_PID) //) =_= pid {uwu}
+                fr d-_-b eb ~> hr_memory_read_u64 (base +_+ PAGER_OFF_VADDR_BASE) // >_<
+                fr d-_-b es ~> hr_memory_read_u64 (base +_+ PAGER_OFF_VADDR_SIZE) // >_<
+                vibe (vstart <3 (eb +_+ es)) &&> (vend </3 eb) {uwu}
+                    cooked 1 >_<
+                {owo}
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook pager_find_free_slot || ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_PAGERS {uwu}
+        fr d-_-b base ~> MEM_PAGER_TABLE +_+ (i *_* PAGER_ENTRY_SIZE) >_<
+        vibe (hr_memory_read_u32 (base +_+ PAGER_OFF_STATE) //) =_= PAGER_STATE_FREE {uwu}
+            cooked i >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook pager_cleanup_pid |d-_-b dead_pid| {uwu}
+    vibe dead_pid <=3 0 {uwu} cooked >_< {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_PAGERS {uwu}
+        fr d-_-b base ~> MEM_PAGER_TABLE +_+ (i *_* PAGER_ENTRY_SIZE) >_<
+        vibe (hr_memory_read_u32 (base +_+ PAGER_OFF_STATE) //) !_= PAGER_STATE_FREE {uwu}
+            fr d-_-b cpid ~> hr_memory_read_u32 (base +_+ PAGER_OFF_CLIENT_PID) // >_<
+            fr d-_-b spid ~> hr_memory_read_u32 (base +_+ PAGER_OFF_SERVER_PID) // >_<
+            vibe (cpid =_= dead_pid) ||> (spid =_= dead_pid) {uwu}
+                vibe (spid =_= dead_pid) &&> (cpid !_= dead_pid) {uwu}
+                    fr d-_-b cp_base ~> proc_find_base cpid // >_<
+                    vibe cp_base !_= 0 {uwu}
+                        vibe (hr_memory_read_u32 (cp_base +_+ PROC_OFF_STATE) //) =_= THREAD_STATE_BLOCKED_PAGING {uwu}
+                            hr_memory_write_u32 (cp_base +_+ PROC_OFF_STATE) / PROC_STATE_READY // >_<
+                        {owo}
+                    {owo}
+                {owo}
+                hr_memory_write_u32 (base +_+ PAGER_OFF_STATE) / PAGER_STATE_FREE // >_<
+                hr_memory_write_u32 (base +_+ PAGER_OFF_CLIENT_PID) / 0 // >_<
+                hr_memory_write_u32 (base +_+ PAGER_OFF_PORT_ID) / 0 // >_<
+                hr_memory_write_u32 (base +_+ PAGER_OFF_SERVER_PID) / 0 // >_<
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+cook sys_pager_register |d-_-b client_pid, d-_-b port_id, d-_-b vaddr_base, d-_-b vaddr_size, d-_-b flags| ~> d-_-b {uwu}
+    vibe (client_pid <=3 0) ||> (client_pid <=/3 MAX_PROCS) ||> (vaddr_size <=3 0) ||> (port_id <=3 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe ((vaddr_base &> (PAGE_SIZE_4K -_- 1)) !_= 0) ||> ((vaddr_size &> (PAGE_SIZE_4K -_- 1)) !_= 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe (userslice_is_allowed_user_va_range vaddr_base / vaddr_size //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    fr d-_-b caller_pid ~> syscall_current_pid // >_<
+    vibe (caller_pid !_= client_pid) &&> (caller_pid !_= 1) &&> ((proc_parent client_pid //) !_= caller_pid) {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    fr d-_-b server_pid ~> port_get_owner port_id // >_<
+    vibe server_pid <=3 0 {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe (caller_pid !_= 1) &&> (caller_pid !_= server_pid) &&> ((port_lookup_cap_for_pid port_id / caller_pid / RIGHT_WRITE //) =_= CAP_TOKEN_NONE) {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    vibe (pager_range_overlaps client_pid / vaddr_base / (vaddr_base +_+ vaddr_size) //) !_= 0 {uwu}
+        cooked ERR_EEXIST >_<
+    {owo}
+    fr d-_-b slot ~> pager_find_free_slot // >_<
+    vibe slot <3 0 {uwu}
+        cooked ERR_ENOMEM >_<
+    {owo}
+
+    fr d-_-b pager_id ~> slot +_+ 1 >_<
+    fr d-_-b base ~> MEM_PAGER_TABLE +_+ (slot *_* PAGER_ENTRY_SIZE) >_<
+    hr_memory_write_u32 (base +_+ PAGER_OFF_ID) / pager_id // >_<
+    hr_memory_write_u32 (base +_+ PAGER_OFF_CLIENT_PID) / client_pid // >_<
+    hr_memory_write_u32 (base +_+ PAGER_OFF_PORT_ID) / port_id // >_<
+    hr_memory_write_u32 (base +_+ PAGER_OFF_SERVER_PID) / server_pid // >_<
+    hr_memory_write_u64 (base +_+ PAGER_OFF_VADDR_BASE) / vaddr_base // >_<
+    hr_memory_write_u64 (base +_+ PAGER_OFF_VADDR_SIZE) / vaddr_size // >_<
+    hr_memory_write_u32 (base +_+ PAGER_OFF_FAULT_COUNT) / 0 // >_<
+    hr_memory_write_u32 (base +_+ PAGER_OFF_FLAGS) / flags // >_<
+    hr_memory_write_u32 (base +_+ PAGER_OFF_STATE) / PAGER_STATE_ACTIVE // >_<
+    hr_memory_write_u64 (base +_+ PAGER_OFF_TIMEOUT) / 5000 // >_<
+    cooked pager_id >_<
+{owo}
+
+cook pager_check_server_auth |d-_-b client_pid, d-_-b aligned_vaddr| ~> d-_-b {uwu}
+    fr d-_-b pager_base ~> pager_find_by_vaddr client_pid / aligned_vaddr // >_<
+    vibe pager_base =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b caller_pid ~> syscall_current_pid // >_<
+    fr d-_-b server_pid ~> hr_memory_read_u32 (pager_base +_+ PAGER_OFF_SERVER_PID) // >_<
+    vibe (caller_pid =_= 1) ||> ((server_pid </3 0) &&> (caller_pid =_= server_pid)) {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Verify aligned_phys belongs to a VMO owned by owner_pid (linear backing OR CoW radix page).
+~//~ Returns 2 if writable + exclusively owned, 1 if read-only/CoW, 0 if NOT owned by caller!
+cook pager_frame_owned_by_vmo |d-_-b owner_pid, d-_-b aligned_phys| ~> d-_-b {uwu}
+    vibe (owner_pid <=3 0) ||> (aligned_phys <3 PAGER_MIN_USER_PHYS) ||> (aligned_phys <=/3 PAGER_MAX_USER_PHYS) {uwu}
+        cooked 0 >_<
+    {owo}
+    grind vi <-- 0..MAX_VMOS {uwu}
+        fr d-_-b vbase ~> MEM_VMO_TABLE +_+ (vi *_* VMO_ENTRY_SIZE) >_<
+        fr d-_-b vid ~> hr_memory_read_u32 vbase // >_<
+        vibe (vid !_= 0) &&> ((hr_memory_read_u32 (vbase +_+ 4) //) =_= owner_pid) {uwu}
+            fr d-_-b vsz ~> hr_memory_read_u64 (vbase +_+ 8) // >_<
+            fr d-_-b vpa ~> hr_memory_read_u64 (vbase +_+ 16) // >_<
+            fr d-_-b vfl ~> hr_memory_read_u32 (vbase +_+ 24) // >_<
+            vibe (vsz </3 0) &&> (vsz <=3 VMO_MAX_SIZE_BYTES) {uwu}
+                fr d-_-b vpages ~> (vsz +_+ 4095) /_/ PAGE_SIZE_4K >_<
+                jk d-_-b owns_frame ~> 0 >_<
+                vibe (vpa <=/3 PAGER_MIN_USER_PHYS) &&> (vpa <3 PAGER_MAX_USER_PHYS) {uwu}
+                    fr d-_-b vend ~> vpa +_+ (vpages *_* PAGE_SIZE_4K) >_<
+                    vibe (vend </3 vpa) &&> (vend <=3 PAGER_MAX_USER_PHYS) &&> (aligned_phys <=/3 vpa) &&> ((aligned_phys +_+ PAGE_SIZE_4K) <=3 vend) {uwu}
+                        owns_frame ~> 1 >_<
+                    {owo}
+                {owo}
+                vibe owns_frame =_= 0 {uwu}
+                    jk d-_-b rpi ~> 0 >_<
+                    doomscroll rpi <3 vpages {uwu}
+                        vibe (vmo_radix_lookup vid / rpi //) =_= aligned_phys {uwu}
+                            owns_frame ~> 1 >_<
+                            rpi ~> vpages >_<
+                        {owo}
+                        rpi ~> rpi +_+ 1 >_<
+                    {owo}
+                {owo}
+                vibe owns_frame !_= 0 {uwu}
+                    fr d-_-b is_cow ~> vmo_is_cow_tree vid / vfl // >_<
+                    fr d-_-b refc ~> frame_refcount_get aligned_phys // >_<
+                    vibe ((vfl &> VMO_FLAG_WRITABLE) !_= 0) &&> (is_cow =_= 0) &&> ((vfl &> VMO_FLAG_LOANED) =_= 0) &&> (refc <=3 1) {uwu}
+                        cooked 2 >_<
+                    {owo}
+                    cooked 1 >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Supply a caller-owned VMO page to resolve a client fault (NEVER accepts raw arbitrary phys!)
+cook sys_pager_supply |d-_-b client_pid, d-_-b target_vaddr, d-_-b phys_frame, d-_-b permissions| ~> d-_-b {uwu}
+    vibe (client_pid <=3 0) ||> (client_pid <=/3 MAX_PROCS) ||> (phys_frame <=3 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe (target_vaddr <3 PAGE_SIZE_4K) ||> (target_vaddr </3 USER_SPACE_LIMIT) {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    fr d-_-b aligned_vaddr ~> target_vaddr &> PAGE_MASK_4K >_<
+    fr d-_-b aligned_phys ~> phys_frame &> PAGE_MASK_4K >_<
+    vibe (userslice_is_allowed_user_va_range aligned_vaddr / PAGE_SIZE_4K //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    vibe (aligned_phys <3 PAGER_MIN_USER_PHYS) ||> (aligned_phys <=/3 PAGER_MAX_USER_PHYS) {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    vibe (pager_check_server_auth client_pid / aligned_vaddr //) =_= 0 {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    fr d-_-b caller_pid ~> syscall_current_pid // >_<
+    ~//~ EVERY caller (including supervisor) must supply a genuine VMO-backed page, never raw phys!
+    fr d-_-b vmo_perm ~> pager_frame_owned_by_vmo caller_pid / aligned_phys // >_<
+    vibe vmo_perm =_= 0 {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    vibe ((permissions &> PTE_WRITABLE) !_= 0) &&> (vmo_perm <3 2) {uwu}
+        cooked ERR_EACCES >_<
+    {owo}
+
+    fr d-_-b slot ~> proc_alloc_pml4_slot client_pid // >_<
+    vibe (slot <3 0) ||> (slot <=/3 MAX_USER_PML4) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b pml4 ~> MEM_USER_PML4_POOL +_+ (slot *_* PAGE_SIZE_4K) >_<
+
+    ~//~ If replacing an existing mapped frame at aligned_vaddr, atomically drop its refcount first
+    fr d-_-b old_pte ~> hr_page_get_pte pml4 / aligned_vaddr // >_<
+    vibe (old_pte &> PTE_PRESENT) !_= 0 {uwu}
+        fr d-_-b old_pa ~> old_pte &> PTE_PHYS_ADDR_MASK >_<
+        page_unmap_with_rmap pml4 / aligned_vaddr / old_pa / client_pid // >_<
+        frame_refcount_dec old_pa // >_<
+    {owo}
+
+    jk d-_-b pte_flags ~> PTE_USER_RO >_<
+    jk d-_-b vma_fl ~> VMA_READ >_<
+    vibe (permissions &> PTE_WRITABLE) !_= 0 {uwu}
+        pte_flags ~> PTE_USER_RW >_<
+        vma_fl ~> VMA_READ |> VMA_WRITE >_<
+    {owo}
+
+    ~//~ Atomically bump frame refcount for client's mapping + install W^X PTE & VMA
+    frame_refcount_inc aligned_phys // >_<
+    page_map_with_rmap pml4 / aligned_vaddr / aligned_phys / pte_flags / MEM_BUDDY_METADATA / client_pid // >_<
+    vibe (vma_find client_pid / aligned_vaddr //) =_= 0 {uwu}
+        vma_create client_pid / aligned_vaddr / (aligned_vaddr +_+ PAGE_SIZE_4K) / VMA_TYPE_DATA / vma_fl / 0 // >_<
+    {owo}
+    hr_tlb_flush_range aligned_vaddr / PAGE_SIZE_4K // >_<
+
+    fr d-_-b pr_base ~> proc_find_base client_pid // >_<
+    vibe pr_base !_= 0 {uwu}
+        vibe (hr_memory_read_u32 (pr_base +_+ PROC_OFF_STATE) //) =_= THREAD_STATE_BLOCKED_PAGING {uwu}
+            hr_memory_write_u32 (pr_base +_+ PROC_OFF_STATE) / PROC_STATE_READY // >_<
+        {owo}
+    {owo}
+    fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (client_pid *_* TRAPFRAME_SIZE) >_<
+    hr_memory_write_u64 (tf_base +_+ TF_OFF_WAIT_CHAN) / 0 // >_<
+    cooked 0 >_<
+{owo}
+
+cook sys_pager_evict |d-_-b client_pid, d-_-b target_vaddr| ~> d-_-b {uwu}
+    vibe (client_pid <=3 0) ||> (client_pid <=/3 MAX_PROCS) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe (target_vaddr <3 PAGE_SIZE_4K) ||> (target_vaddr </3 USER_SPACE_LIMIT) {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    fr d-_-b aligned_vaddr ~> target_vaddr &> PAGE_MASK_4K >_<
+    vibe (userslice_is_allowed_user_va_range aligned_vaddr / PAGE_SIZE_4K //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    vibe (pager_check_server_auth client_pid / aligned_vaddr //) =_= 0 {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    fr d-_-b slot ~> proc_get_pml4_slot client_pid // >_<
+    vibe (slot <3 0) ||> (slot <=/3 MAX_USER_PML4) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b pml4 ~> MEM_USER_PML4_POOL +_+ (slot *_* PAGE_SIZE_4K) >_<
+    fr d-_-b pte ~> hr_page_get_pte pml4 / aligned_vaddr // >_<
+    vibe (pte &> PTE_PRESENT) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b was_dirty ~> 0 >_<
+    vibe (pte &> PTE_DIRTY) !_= 0 {uwu}
+        was_dirty ~> 1 >_<
+    {owo}
+    fr d-_-b phys ~> pte &> PTE_PHYS_ADDR_MASK >_<
+    page_unmap_with_rmap pml4 / aligned_vaddr / phys / client_pid // >_<
+    frame_refcount_dec phys // >_<
+    hr_tlb_flush_range aligned_vaddr / PAGE_SIZE_4K // >_<
+    cooked was_dirty >_<
+{owo}
+
+cook pager_dispatch_fault |d-_-b client_pid, d-_-b fault_vaddr, d-_-b error_code, d-_-b rip| ~> d-_-b {uwu}
+    fr d-_-b pager_base ~> pager_find_by_vaddr client_pid / fault_vaddr // >_<
+    vibe pager_base =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b port_id ~> hr_memory_read_u32 (pager_base +_+ PAGER_OFF_PORT_ID) // >_<
+    vibe (port_get_state port_id //) !_= PORT_STATE_OPEN {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b faults ~> hr_memory_read_u32 (pager_base +_+ PAGER_OFF_FAULT_COUNT) // >_<
+    hr_memory_write_u32 (pager_base +_+ PAGER_OFF_FAULT_COUNT) / (faults +_+ 1) // >_<
+    vibe (port_send_kernel port_id / client_pid / MSG_TYPE_PAGE_FAULT_REQ / fault_vaddr / error_code / rip / client_pid //) <3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b pr_base ~> proc_find_base client_pid // >_<
+    vibe pr_base !_= 0 {uwu}
+        hr_memory_write_u32 (pr_base +_+ PROC_OFF_STATE) / THREAD_STATE_BLOCKED_PAGING // >_<
+    {owo}
+    vibe (client_pid </3 0) &&> (client_pid <3 MAX_PROCS) {uwu}
+        fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (client_pid *_* TRAPFRAME_SIZE) >_<
+        hr_memory_write_u64 (tf_base +_+ TF_OFF_WAIT_CHAN) / fault_vaddr // >_<
+    {owo}
+    cooked 1 >_<
+{owo}

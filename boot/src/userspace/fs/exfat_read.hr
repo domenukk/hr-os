@@ -1,0 +1,1170 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  userspace/fs/exfat.hr — ExFAT filesystem parser
+~//~  Parses ExFAT boot sector, FAT table, directory entries,
+~//~  and provides file read/write over a block device.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── ExFAT memory region for cached metadata ────────────────────
+~//~ We store parsed boot sector fields and scratch buffers here.
+~//~ Layout (at MEM_EXFAT_META, 128 bytes):
+~//~   offset  0: bytes_per_sector_shift  (4 bytes)
+~//~   offset  4: sectors_per_cluster_shift (4 bytes)
+~//~   offset  8: fat_offset              (4 bytes) — sector offset of FAT
+~//~   offset 12: cluster_heap_offset     (4 bytes) — sector offset of data
+~//~   offset 16: cluster_count           (4 bytes)
+~//~   offset 20: first_cluster_root_dir  (4 bytes)
+~//~   offset 24: bytes_per_sector        (4 bytes) — computed
+~//~   offset 28: sectors_per_cluster     (4 bytes) — computed
+~//~   offset 32: bytes_per_cluster       (4 bytes) — computed
+~//~   offset 36: fat_entry_count         (4 bytes)
+~//~   offset 40: volume_flags            (4 bytes)
+~//~   offset 44: initialized             (4 bytes) — 1 if parsed OK
+~//~   offset 48: lru_tick                (4 bytes)
+~//~   offset 52: alloc_bitmap_cluster    (4 bytes) — 0x81 cluster or EXFAT_BMP_NOT_FOUND
+~//~   offset 56: alloc_bitmap_length     (4 bytes)
+~//~   offset 60: next_free_cluster_hint  (4 bytes)
+~//~   offset 64: wal_disk_base_lba       (4 bytes)
+~//~   offset 68: wal_disk_sector_count   (4 bytes)
+~//~   offset 72: zero_byte_scratch       (1 byte)  — non-aliased truncate zero source
+
+og d-_-b MEM_EXFAT_META   ~> 8519680 >_<
+og d-_-b MEM_EXFAT_SECTOR ~> 8520192 >_<
+og d-_-b MEM_EXFAT_CLUST  ~> 8521216 >_<
+og d-_-b MEM_EXFAT_DIRENT ~> 8554048 >_<
+og d-_-b MEM_EXFAT_COMP_BUF ~> 8554176 >_<
+og d-_-b MEM_EXFAT_LRU_CACHE ~> 12100000 >_<
+og d-_-b MEM_EXFAT_WAL       ~> 12423168 >_<
+og d-_-b MEM_EXFAT_BCACHE_META   ~> 12400000 >_<
+og d-_-b MEM_EXFAT_BCACHE_DATA   ~> 12401152 >_<
+og d-_-b MEM_EXFAT_BCACHE_STATS  ~> 12417536 >_<
+og d-_-b MEM_EXFAT_BCACHE_HASH   ~> 12417600 >_<
+og d-_-b MEM_EXFAT_FAT_SCAN_BUF  ~> 12418048 >_<
+og d-_-b MEM_EXFAT_BMP_SCAN_BUF  ~> 12419072 >_<
+og d-_-b EXFAT_META_OFF_ZERO_BYTE ~> 72 >_<
+og d-_-b EXFAT_BMP_NOT_FOUND      ~> 4294967295 >_<
+
+~//~ ── Linear loan guard representing an active cache pin ───────────
+drip BlockLoan {uwu}
+    d-_-b slot_idx >_<
+    d-_-b sector >_<
+    d-_-b pin_token >_<
+{owo}
+
+~//~ ── Buffer Cache Slot Offsets (36 bytes per slot) ────────────────
+og d-_-b BCACHE_SLOT_META_SIZE ~> 36 >_<
+og d-_-b BCACHE_OFF_VALID      ~> 0 >_<
+og d-_-b BCACHE_OFF_DIRTY      ~> 4 >_<
+og d-_-b BCACHE_OFF_SECTOR     ~> 8 >_<
+og d-_-b BCACHE_OFF_LAST_USED  ~> 12 >_<
+og d-_-b BCACHE_OFF_LRU_PREV   ~> 16 >_<
+og d-_-b BCACHE_OFF_LRU_NEXT   ~> 20 >_<
+og d-_-b BCACHE_OFF_HASH_NEXT  ~> 24 >_<
+og d-_-b BCACHE_OFF_PREFETCH   ~> 28 >_<
+og d-_-b BCACHE_OFF_PIN_COUNT  ~> 32 >_<
+
+~//~ ── ExFAT constants ────────────────────────────────────────────
+og d-_-b EXFAT_BCACHE_SLOTS      ~> 32 >_<
+og d-_-b EXFAT_LRU_ENTRIES   ~> 32 >_<
+og d-_-b EXFAT_LRU_ENTRY_SIZE ~> 64 >_<
+og d-_-b EXFAT_LRU_TYPE_FAT  ~> 1 >_<
+og d-_-b EXFAT_LRU_TYPE_DIR  ~> 2 >_<
+og d-_-b EXFAT_SECTOR_SIZE ~> 512 >_<
+og d-_-b EXFAT_MAX_NAME    ~> 256 >_<
+
+
+~//~ ── FS-03 WAL Constants ─────────────────────────────────────────
+og d-_-b EXFAT_WAL_SIZE              ~> 65536 >_<
+og d-_-b EXFAT_WAL_MAGIC             ~> 0x57414C31 >_<
+og d-_-b EXFAT_WAL_STATE_IDLE        ~> 0 >_<
+og d-_-b EXFAT_WAL_STATE_LOGGING     ~> 1 >_<
+og d-_-b EXFAT_WAL_STATE_COMMITTED   ~> 2 >_<
+og d-_-b EXFAT_WAL_HEADER_SIZE       ~> 64 >_<
+og d-_-b EXFAT_WAL_ENTRY_HEADER_SIZE ~> 16 >_<
+
+~//~ Directory entry type codes
+og d-_-b EXFAT_ENTRY_BITMAP     ~> 0x81 >_<
+og d-_-b EXFAT_ENTRY_FILE       ~> 0x85 >_<
+og d-_-b EXFAT_ENTRY_STREAM     ~> 0xC0 >_<
+og d-_-b EXFAT_ENTRY_FILENAME   ~> 0xC1 >_<
+og d-_-b EXFAT_ENTRY_UNUSED     ~> 0x00 >_<
+og d-_-b EXFAT_ENTRY_END        ~> 0x00 >_<
+
+~//~ FAT special values
+og d-_-b EXFAT_FAT_EOC         ~> 0xFFFFFFFF >_<
+og d-_-b EXFAT_FAT_BAD         ~> 0xFFFFFFF7 >_<
+og d-_-b EXFAT_CLUSTER_FREE    ~> 0x00000000 >_<
+og d-_-b EXFAT_FIRST_DATA_CLUST ~> 2 >_<
+
+~//~ Directory entry size
+og d-_-b EXFAT_DIR_ENTRY_SIZE ~> 32 >_<
+
+~//~ File attribute flags
+og d-_-b EXFAT_ATTR_READONLY       ~> 0x01 >_<
+og d-_-b EXFAT_ATTR_HIDDEN         ~> 0x02 >_<
+og d-_-b EXFAT_ATTR_SYSTEM         ~> 0x04 >_<
+og d-_-b EXFAT_ATTR_DIRECTORY      ~> 0x10 >_<
+og d-_-b EXFAT_ATTR_ARCHIVE        ~> 0x20 >_<
+og d-_-b EXFAT_STREAM_NO_FAT_CHAIN ~> 0x02 >_<
+
+~//~ ── FFI declarations ───────────────────────────────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_memory_write_u8 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u8 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u16 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u16 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u32 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u32 |d-_-b addr| ~> d-_-b >_<
+    cook hr_io_write_u8 |d-_-b port, d-_-b val| >_<
+    cook hr_io_read_u8 |d-_-b port| ~> d-_-b >_<
+    cook hr_memcpy |d-_-b dst, d-_-b src, d-_-b len| >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Block Device Interface (from blk_drv.hr)
+~//~  These are expected to be linked; declared here for reference.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Read a 16-bit little-endian value from a buffer ────────────
+cook buf_read_u16 |d-_-b buf, d-_-b offset| ~> d-_-b {uwu}
+    fr d-_-b lo ~> hr_memory_read_u8 buf +_+ offset // >_<
+    fr d-_-b hi ~> hr_memory_read_u8 buf +_+ offset +_+ 1 // >_<
+    cooked lo +_+ (hi <<> 8) >_<
+{owo}
+
+~//~ ── Read a 32-bit little-endian value from a buffer ────────────
+cook buf_read_u32 |d-_-b buf, d-_-b offset| ~> d-_-b {uwu}
+    fr d-_-b b0 ~> hr_memory_read_u8 buf +_+ offset // >_<
+    fr d-_-b b1 ~> hr_memory_read_u8 buf +_+ offset +_+ 1 // >_<
+    fr d-_-b b2 ~> hr_memory_read_u8 buf +_+ offset +_+ 2 // >_<
+    fr d-_-b b3 ~> hr_memory_read_u8 buf +_+ offset +_+ 3 // >_<
+    cooked b0 +_+ (b1 <<> 8) +_+ (b2 <<> 16) +_+ (b3 <<> 24) >_<
+{owo}
+
+~//~ ── Write a 32-bit little-endian value to a buffer ─────────────
+cook buf_write_u32 |d-_-b buf, d-_-b offset, d-_-b val| {uwu}
+    hr_memory_write_u8 buf +_+ offset / val &> 0xFF // >_<
+    hr_memory_write_u8 buf +_+ offset +_+ 1 / (val <>> 8) &> 0xFF // >_<
+    hr_memory_write_u8 buf +_+ offset +_+ 2 / (val <>> 16) &> 0xFF // >_<
+    hr_memory_write_u8 buf +_+ offset +_+ 3 / (val <>> 24) &> 0xFF // >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Boot Sector Parsing
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Parse ExFAT boot sector ────────────────────────────────────
+~//~ Reads LBA 0 into MEM_EXFAT_SECTOR and extracts key fields.
+~//~ Returns 0 on success, -1 on read error, -2 on bad signature.
+cook exfat_parse_boot_sector |d-_-b sector_buf| ~> d-_-b {uwu}
+    ~//~ ExFAT boot sector field offsets:
+    ~//~   0x00-0x02: Jump boot code (3 bytes)
+    ~//~   0x03-0x0A: OEM name "EXFAT   " (8 bytes)
+    ~//~   0x40-0x47: Partition offset (8 bytes, u64)
+    ~//~   0x48-0x4F: Volume length (8 bytes, u64)
+    ~//~   0x50-0x53: FAT offset in sectors (u32)
+    ~//~   0x54-0x57: FAT length in sectors (u32)
+    ~//~   0x58-0x5B: Cluster heap offset in sectors (u32)
+    ~//~   0x5C-0x5F: Cluster count (u32)
+    ~//~   0x60-0x63: First cluster of root directory (u32)
+    ~//~   0x64-0x67: Volume serial number (u32)
+    ~//~   0x68-0x69: FS revision (u16)
+    ~//~   0x6A-0x6B: Volume flags (u16)
+    ~//~   0x6C: Bytes per sector shift
+    ~//~   0x6D: Sectors per cluster shift
+    ~//~   0x6E: Number of FATs
+
+    ~//~ Validate OEM name starts with "EXFAT"
+    fr d-_-b sig0 ~> hr_memory_read_u8 sector_buf +_+ 3 // >_<
+    fr d-_-b sig1 ~> hr_memory_read_u8 sector_buf +_+ 4 // >_<
+    fr d-_-b sig2 ~> hr_memory_read_u8 sector_buf +_+ 5 // >_<
+    fr d-_-b sig3 ~> hr_memory_read_u8 sector_buf +_+ 6 // >_<
+    fr d-_-b sig4 ~> hr_memory_read_u8 sector_buf +_+ 7 // >_<
+    ~//~ 'E'=0x45, 'X'=0x58, 'F'=0x46, 'A'=0x41, 'T'=0x54
+    vibe (sig0 !_= 0x45) ||> (sig1 !_= 0x58) ||> (sig2 !_= 0x46) ||> (sig3 !_= 0x41) ||> (sig4 !_= 0x54) {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+
+    ~//~ Extract fields
+    fr d-_-b fat_offset ~> buf_read_u32 sector_buf / 0x50 // >_<
+    fr d-_-b fat_length ~> buf_read_u32 sector_buf / 0x54 // >_<
+    fr d-_-b heap_offset ~> buf_read_u32 sector_buf / 0x58 // >_<
+    fr d-_-b cluster_count ~> buf_read_u32 sector_buf / 0x5C // >_<
+    fr d-_-b root_cluster ~> buf_read_u32 sector_buf / 0x60 // >_<
+    fr d-_-b vol_flags ~> buf_read_u16 sector_buf / 0x6A // >_<
+    fr d-_-b bps_shift ~> hr_memory_read_u8 sector_buf +_+ 0x6C // >_<
+    fr d-_-b spc_shift ~> hr_memory_read_u8 sector_buf +_+ 0x6D // >_<
+
+    ~//~ Validate shift, FAT region, cluster heap, and root cluster bounds
+    vibe (bps_shift <3 9) ||> (bps_shift </3 10) ||> (spc_shift <3 0) ||> ((bps_shift +_+ spc_shift) </3 15) ||> (cluster_count <=3 0) ||> (cluster_count </3 268435455) {uwu}
+        hr_memory_write_u32 (MEM_EXFAT_META +_+ 44) / 0 // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (fat_offset <3 1) ||> (fat_length <3 1) ||> (heap_offset <3 (fat_offset +_+ fat_length)) {uwu}
+        hr_memory_write_u32 (MEM_EXFAT_META +_+ 44) / 0 // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (root_cluster <3 EXFAT_FIRST_DATA_CLUST) ||> (root_cluster <=/3 (cluster_count +_+ EXFAT_FIRST_DATA_CLUST)) {uwu}
+        hr_memory_write_u32 (MEM_EXFAT_META +_+ 44) / 0 // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    ~//~ Compute derived values
+    fr d-_-b bytes_per_sector ~> 1 <<> bps_shift >_<
+    fr d-_-b sects_per_cluster ~> 1 <<> spc_shift >_<
+    fr d-_-b bytes_per_cluster ~> bytes_per_sector *_* sects_per_cluster >_<
+
+    ~//~ Store parsed metadata
+    hr_memory_write_u32 MEM_EXFAT_META / bps_shift // >_<
+    hr_memory_write_u32 MEM_EXFAT_META +_+ 4 / spc_shift // >_<
+    hr_memory_write_u32 MEM_EXFAT_META +_+ 8 / fat_offset // >_<
+    hr_memory_write_u32 MEM_EXFAT_META +_+ 12 / heap_offset // >_<
+    hr_memory_write_u32 MEM_EXFAT_META +_+ 16 / cluster_count // >_<
+    hr_memory_write_u32 MEM_EXFAT_META +_+ 20 / root_cluster // >_<
+    hr_memory_write_u32 MEM_EXFAT_META +_+ 24 / bytes_per_sector // >_<
+    hr_memory_write_u32 MEM_EXFAT_META +_+ 28 / sects_per_cluster // >_<
+    hr_memory_write_u32 MEM_EXFAT_META +_+ 32 / bytes_per_cluster // >_<
+    hr_memory_write_u32 MEM_EXFAT_META +_+ 36 / fat_length // >_<
+    hr_memory_write_u32 MEM_EXFAT_META +_+ 40 / vol_flags // >_<
+    hr_memory_write_u32 MEM_EXFAT_META +_+ 44 / 1 // >_<
+    ~//~ Clear cached 0x81 Allocation Bitmap location & reset next-free alloc hint
+    hr_memory_write_u32 (MEM_EXFAT_META +_+ 52) / 0 // >_<
+    hr_memory_write_u32 (MEM_EXFAT_META +_+ 56) / 0 // >_<
+    hr_memory_write_u32 (MEM_EXFAT_META +_+ 60) / EXFAT_FIRST_DATA_CLUST // >_<
+
+    cooked 0 >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Metadata Accessors
+~//~ ═══════════════════════════════════════════════════════════════
+
+cook exfat_get_bps_shift || ~> d-_-b {uwu} cooked hr_memory_read_u32 MEM_EXFAT_META // >_< {owo}
+cook exfat_get_spc_shift || ~> d-_-b {uwu} cooked hr_memory_read_u32 MEM_EXFAT_META +_+ 4 // >_< {owo}
+cook exfat_get_fat_offset || ~> d-_-b {uwu} cooked hr_memory_read_u32 MEM_EXFAT_META +_+ 8 // >_< {owo}
+cook exfat_get_heap_offset || ~> d-_-b {uwu} cooked hr_memory_read_u32 MEM_EXFAT_META +_+ 12 // >_< {owo}
+cook exfat_get_cluster_count || ~> d-_-b {uwu} cooked hr_memory_read_u32 MEM_EXFAT_META +_+ 16 // >_< {owo}
+cook exfat_get_root_cluster || ~> d-_-b {uwu} cooked hr_memory_read_u32 MEM_EXFAT_META +_+ 20 // >_< {owo}
+cook exfat_get_bytes_per_sector || ~> d-_-b {uwu} cooked hr_memory_read_u32 MEM_EXFAT_META +_+ 24 // >_< {owo}
+cook exfat_get_sects_per_cluster || ~> d-_-b {uwu} cooked hr_memory_read_u32 MEM_EXFAT_META +_+ 28 // >_< {owo}
+cook exfat_get_bytes_per_cluster || ~> d-_-b {uwu} cooked hr_memory_read_u32 MEM_EXFAT_META +_+ 32 // >_< {owo}
+cook exfat_is_initialized || ~> d-_-b {uwu} cooked hr_memory_read_u32 MEM_EXFAT_META +_+ 44 // >_< {owo}
+cook exfat_lru_get_tick || ~> d-_-b {uwu} cooked hr_memory_read_u32 MEM_EXFAT_META +_+ 48 // >_< {owo}
+
+cook exfat_lru_next_tick || ~> d-_-b {uwu}
+    fr d-_-b t ~> hr_memory_read_u32 MEM_EXFAT_META +_+ 48 // >_<
+    fr d-_-b nt ~> t +_+ 1 >_<
+    hr_memory_write_u32 MEM_EXFAT_META +_+ 48 / nt // >_<
+    cooked nt >_<
+{owo}
+
+~//~ ── Invalidate entire ExFAT LRU metadata cache ─────────────────
+cook exfat_lru_invalidate || ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 EXFAT_LRU_ENTRIES {uwu}
+        fr d-_-b addr ~> MEM_EXFAT_LRU_CACHE +_+ i *_* EXFAT_LRU_ENTRY_SIZE >_<
+        hr_memory_write_u32 addr / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Look up an entry in the LRU metadata cache ─────────────────
+cook exfat_lru_lookup |d-_-b cache_type, d-_-b key1, d-_-b key2| ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 EXFAT_LRU_ENTRIES {uwu}
+        fr d-_-b addr ~> MEM_EXFAT_LRU_CACHE +_+ i *_* EXFAT_LRU_ENTRY_SIZE >_<
+        fr d-_-b is_valid ~> hr_memory_read_u32 addr // >_<
+        vibe is_valid =_= 1 {uwu}
+            fr d-_-b ct ~> hr_memory_read_u32 addr +_+ 4 // >_<
+            vibe ct =_= cache_type {uwu}
+                fr d-_-b k1 ~> hr_memory_read_u32 addr +_+ 8 // >_<
+                vibe k1 =_= key1 {uwu}
+                    fr d-_-b k2 ~> hr_memory_read_u32 addr +_+ 12 // >_<
+                    vibe k2 =_= key2 {uwu}
+                        fr d-_-b new_tick ~> exfat_lru_next_tick // >_<
+                        hr_memory_write_u32 addr +_+ 16 / new_tick // >_<
+                        vibe cache_type =_= EXFAT_LRU_TYPE_FAT {uwu}
+                            cooked hr_memory_read_u32 addr +_+ 20 // >_<
+                        {owo}
+                        vibe cache_type =_= EXFAT_LRU_TYPE_DIR {uwu}
+                            hr_memory_write_u32 MEM_EXFAT_DIRENT / hr_memory_read_u32 addr +_+ 20 // // >_<
+                            hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 4 / hr_memory_read_u32 addr +_+ 24 // // >_<
+                            hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 8 / hr_memory_read_u32 addr +_+ 28 // // >_<
+                            hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 12 / hr_memory_read_u32 addr +_+ 32 // // >_<
+                            hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 16 / hr_memory_read_u32 addr +_+ 36 // // >_<
+                            hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 20 / hr_memory_read_u32 addr +_+ 40 // // >_<
+                            hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 24 / hr_memory_read_u32 addr +_+ 44 // // >_<
+                            hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 28 / hr_memory_read_u32 addr +_+ 48 // // >_<
+                            cooked 0 >_<
+                        {owo}
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Insert or update an entry in the LRU metadata cache ────────
+cook exfat_lru_insert |d-_-b cache_type, d-_-b key1, d-_-b key2, d-_-b value| ~> d-_-b {uwu}
+    jk d-_-b target_idx ~> 0 -_- 1 >_<
+    jk d-_-b empty_idx ~> 0 -_- 1 >_<
+    jk d-_-b lru_idx ~> 0 >_<
+    jk d-_-b min_tick ~> 0x7FFFFFFFFFFFFFFF >_<
+
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 EXFAT_LRU_ENTRIES {uwu}
+        fr d-_-b addr ~> MEM_EXFAT_LRU_CACHE +_+ i *_* EXFAT_LRU_ENTRY_SIZE >_<
+        fr d-_-b is_valid ~> hr_memory_read_u32 addr // >_<
+        vibe is_valid =_= 0 {uwu}
+            vibe empty_idx =_= (0 -_- 1) {uwu}
+                empty_idx ~> i >_<
+            {owo}
+        {owo} mid {uwu}
+            fr d-_-b ct ~> hr_memory_read_u32 addr +_+ 4 // >_<
+            vibe ct =_= cache_type {uwu}
+                fr d-_-b k1 ~> hr_memory_read_u32 addr +_+ 8 // >_<
+                vibe k1 =_= key1 {uwu}
+                    fr d-_-b k2 ~> hr_memory_read_u32 addr +_+ 12 // >_<
+                    vibe k2 =_= key2 {uwu}
+                        target_idx ~> i >_<
+                    {owo}
+                {owo}
+            {owo}
+            fr d-_-b tick ~> hr_memory_read_u32 addr +_+ 16 // >_<
+            vibe tick <3 min_tick {uwu}
+                min_tick ~> tick >_<
+                lru_idx ~> i >_<
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    jk d-_-b slot ~> target_idx >_<
+    vibe slot =_= (0 -_- 1) {uwu}
+        vibe empty_idx !_= (0 -_- 1) {uwu}
+            slot ~> empty_idx >_<
+        {owo} mid {uwu}
+            slot ~> lru_idx >_<
+        {owo}
+    {owo}
+
+    fr d-_-b target_addr ~> MEM_EXFAT_LRU_CACHE +_+ slot *_* EXFAT_LRU_ENTRY_SIZE >_<
+    fr d-_-b new_tick ~> exfat_lru_next_tick // >_<
+    hr_memory_write_u32 target_addr / 1 // >_<
+    hr_memory_write_u32 target_addr +_+ 4 / cache_type // >_<
+    hr_memory_write_u32 target_addr +_+ 8 / key1 // >_<
+    hr_memory_write_u32 target_addr +_+ 12 / key2 // >_<
+    hr_memory_write_u32 target_addr +_+ 16 / new_tick // >_<
+
+    vibe cache_type =_= EXFAT_LRU_TYPE_FAT {uwu}
+        hr_memory_write_u32 target_addr +_+ 20 / value // >_<
+    {owo}
+    vibe cache_type =_= EXFAT_LRU_TYPE_DIR {uwu}
+        hr_memory_write_u32 target_addr +_+ 20 / hr_memory_read_u32 MEM_EXFAT_DIRENT // // >_<
+        hr_memory_write_u32 target_addr +_+ 24 / hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 4 // // >_<
+        hr_memory_write_u32 target_addr +_+ 28 / hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 8 // // >_<
+        hr_memory_write_u32 target_addr +_+ 32 / hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 12 // // >_<
+        hr_memory_write_u32 target_addr +_+ 36 / hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 16 // // >_<
+        hr_memory_write_u32 target_addr +_+ 40 / hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 20 // // >_<
+        hr_memory_write_u32 target_addr +_+ 44 / hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 24 // // >_<
+        hr_memory_write_u32 target_addr +_+ 48 / hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 28 // // >_<
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Cluster → Sector Mapping
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Convert cluster number to first sector LBA ─────────────────
+~//~ cluster must be >= 2 (EXFAT_FIRST_DATA_CLUST).
+~//~ ── Check whether cluster lies strictly in [2 .. cluster_count + 2) ──
+cook exfat_valid_cluster |d-_-b cluster| ~> d-_-b {uwu}
+    vibe (cluster <3 EXFAT_FIRST_DATA_CLUST) ||> (cluster <=/3 EXFAT_FAT_BAD) {uwu} cooked 0 >_< {owo}
+    fr d-_-b ccnt ~> exfat_get_cluster_count // >_<
+    vibe (ccnt <3 0) ||> ((ccnt </3 0) &&> (cluster <=/3 (ccnt +_+ EXFAT_FIRST_DATA_CLUST))) {uwu} cooked 0 >_< {owo}
+    cooked 1 >_<
+{owo}
+
+cook exfat_get_fat_length || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 (MEM_EXFAT_META +_+ 36) // >_<
+{owo}
+
+cook exfat_cluster_to_sector |d-_-b cluster| ~> d-_-b {uwu}
+    vibe (exfat_valid_cluster cluster //) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b heap_off ~> exfat_get_heap_offset // >_<
+    fr d-_-b spc ~> exfat_get_sects_per_cluster // >_<
+    cooked heap_off +_+ (cluster -_- EXFAT_FIRST_DATA_CLUST) *_* spc >_<
+{owo}
+
+~//~ ── Lazily discover and cache 0x81 Allocation Bitmap cluster & byte length ──
+cook exfat_ensure_bitmap_meta || ~> d-_-b {uwu}
+    jk d-_-b bmp_cl ~> hr_memory_read_u32 (MEM_EXFAT_META +_+ 52) // >_<
+    vibe bmp_cl !_= 0 {uwu} cooked bmp_cl >_< {owo}
+    fr d-_-b bps ~> exfat_get_bytes_per_sector // >_<
+    vibe (bps <3 512) ||> (bps </3 1024) {uwu} cooked EXFAT_BMP_NOT_FOUND >_< {owo}
+    fr d-_-b root_sec ~> exfat_cluster_to_sector (exfat_get_root_cluster //) // >_<
+    fr d-_-b spc ~> exfat_get_sects_per_cluster // >_<
+    bmp_cl ~> EXFAT_BMP_NOT_FOUND >_<
+    jk d-_-b bmp_len ~> 0 >_<
+    jk d-_-b si ~> 0 >_<
+    doomscroll (root_sec </3 0) &&> (si <3 spc) &&> (bmp_cl =_= EXFAT_BMP_NOT_FOUND) {uwu}
+        vibe (blk_read_sector (root_sec +_+ si) / MEM_EXFAT_SECTOR //) =_= 0 {uwu}
+            jk d-_-b off ~> 0 >_<
+            doomscroll off <3 bps {uwu}
+                fr d-_-b et ~> hr_memory_read_u8 (MEM_EXFAT_SECTOR +_+ off) // >_<
+                vibe et =_= EXFAT_ENTRY_UNUSED {uwu}
+                    off ~> bps >_<
+                    si ~> spc >_<
+                {owo} hold et =_= EXFAT_ENTRY_BITMAP {uwu}
+                    fr d-_-b cand_cl ~> buf_read_u32 MEM_EXFAT_SECTOR / (off +_+ 20) // >_<
+                    fr d-_-b cand_ln ~> buf_read_u32 MEM_EXFAT_SECTOR / (off +_+ 24) // >_<
+                    vibe ((exfat_valid_cluster cand_cl //) =_= 1) &&> (cand_ln </3 0) {uwu}
+                        bmp_cl ~> cand_cl >_<
+                        bmp_len ~> cand_ln >_<
+                    {owo}
+                    off ~> bps >_<
+                {owo} mid {uwu}
+                    off ~> off +_+ EXFAT_DIR_ENTRY_SIZE >_<
+                {owo}
+            {owo}
+        {owo}
+        si ~> si +_+ 1 >_<
+    {owo}
+    hr_memory_write_u32 (MEM_EXFAT_META +_+ 52) / bmp_cl // >_<
+    hr_memory_write_u32 (MEM_EXFAT_META +_+ 56) / bmp_len // >_<
+    cooked bmp_cl >_<
+{owo}
+
+~//~ ── Update ExFAT 0x81 Allocation Bitmap bit for cluster (sector-only I/O) ──
+cook exfat_update_alloc_bitmap |d-_-b cluster, d-_-b allocated| ~> d-_-b {uwu}
+    vibe (exfat_is_initialized //) =_= 0 {uwu} cooked 0 >_< {owo}
+    vibe (exfat_valid_cluster cluster //) =_= 0 {uwu} cooked (0 -_- 22) >_< {owo}
+    fr d-_-b bps ~> exfat_get_bytes_per_sector // >_<
+    vibe (bps <3 512) ||> (bps </3 1024) {uwu} cooked 0 >_< {owo}
+    fr d-_-b bmp_cl ~> exfat_ensure_bitmap_meta // >_<
+    fr d-_-b bmp_len ~> hr_memory_read_u32 (MEM_EXFAT_META +_+ 56) // >_<
+    vibe (bmp_cl =_= EXFAT_BMP_NOT_FOUND) ||> ((exfat_valid_cluster bmp_cl //) =_= 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b bit_idx ~> cluster -_- EXFAT_FIRST_DATA_CLUST >_<
+    fr d-_-b byte_idx ~> bit_idx <>> 3 >_<
+    vibe (byte_idx <3 0) ||> (byte_idx <=/3 bmp_len) {uwu} cooked 0 >_< {owo}
+    fr d-_-b bmp_base_sec ~> exfat_cluster_to_sector bmp_cl // >_<
+    vibe bmp_base_sec <=3 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b target_sec ~> bmp_base_sec +_+ (byte_idx /_/ bps) >_<
+    fr d-_-b sec_off ~> byte_idx %_% bps >_<
+    vibe (blk_read_sector target_sec / MEM_EXFAT_SECTOR //) !_= 0 {uwu} cooked (0 -_- 5) >_< {owo}
+    fr d-_-b old_byte ~> hr_memory_read_u8 (MEM_EXFAT_SECTOR +_+ sec_off) // >_<
+    fr d-_-b mask ~> 1 <<> (bit_idx &> 7) >_<
+    jk d-_-b new_byte ~> old_byte &> (255 ^> mask) >_<
+    vibe allocated !_= 0 {uwu} new_byte ~> old_byte |> mask >_< {owo}
+    vibe new_byte !_= old_byte {uwu}
+        hr_memory_write_u8 (MEM_EXFAT_SECTOR +_+ sec_off) / new_byte // >_<
+        cooked blk_write_sector target_sec / MEM_EXFAT_SECTOR // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook exfat_get_fat_entry |d-_-b cluster| ~> d-_-b {uwu}
+    vibe ((exfat_is_initialized //) =_= 0) ||> ((exfat_valid_cluster cluster //) =_= 0) {uwu}
+        cooked EXFAT_FAT_EOC >_<
+    {owo}
+    fr d-_-b fat_off ~> exfat_get_fat_offset // >_<
+    fr d-_-b fat_len ~> exfat_get_fat_length // >_<
+    fr d-_-b bps ~> exfat_get_bytes_per_sector // >_<
+    vibe (fat_off <3 0) ||> (bps <3 512) ||> (bps </3 1024) {uwu} cooked EXFAT_FAT_EOC >_< {owo}
+    fr d-_-b fat_byte_offset ~> cluster *_* 4 >_<
+    fr d-_-b fat_sector ~> fat_byte_offset /_/ bps >_<
+    vibe (fat_sector <3 0) ||> ((fat_len </3 0) &&> (fat_sector <=/3 fat_len)) {uwu}
+        cooked EXFAT_FAT_EOC >_<
+    {owo}
+    fr d-_-b offset_in_sector ~> fat_byte_offset %_% bps >_<
+    vibe (blk_read_sector (fat_off +_+ fat_sector) / MEM_EXFAT_SECTOR //) !_= 0 {uwu}
+        cooked EXFAT_FAT_EOC >_<
+    {owo}
+    cooked buf_read_u32 MEM_EXFAT_SECTOR / offset_in_sector // >_<
+{owo}
+
+cook exfat_get_next_cluster |d-_-b cluster| ~> d-_-b {uwu}
+    vibe (exfat_valid_cluster cluster //) =_= 0 {uwu} cooked EXFAT_FAT_EOC >_< {owo}
+    fr d-_-b cached ~> exfat_lru_lookup EXFAT_LRU_TYPE_FAT / cluster / 0 // >_<
+    vibe cached !_= (0 -_- 1) {uwu} cooked cached >_< {owo}
+    fr d-_-b next_cl ~> exfat_get_fat_entry cluster // >_<
+    exfat_lru_insert EXFAT_LRU_TYPE_FAT / cluster / 0 / next_cl // >_<
+    cooked next_cl >_<
+{owo}
+
+cook exfat_set_fat_entry |d-_-b cluster, d-_-b value| ~> d-_-b {uwu}
+    vibe (exfat_is_initialized //) =_= 0 {uwu} cooked (0 -_- 1) >_< {owo}
+    vibe (exfat_valid_cluster cluster //) =_= 0 {uwu} cooked (0 -_- 22) >_< {owo}
+    fr d-_-b fat_off ~> exfat_get_fat_offset // >_<
+    fr d-_-b fat_len ~> exfat_get_fat_length // >_<
+    fr d-_-b bps ~> exfat_get_bytes_per_sector // >_<
+    vibe (fat_off <3 0) ||> (bps <3 512) ||> (bps </3 1024) {uwu} cooked (0 -_- 22) >_< {owo}
+    fr d-_-b fat_byte_offset ~> cluster *_* 4 >_<
+    fr d-_-b fat_sector ~> fat_byte_offset /_/ bps >_<
+    vibe (fat_sector <3 0) ||> ((fat_len </3 0) &&> (fat_sector <=/3 fat_len)) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b offset_in_sector ~> fat_byte_offset %_% bps >_<
+    fr d-_-b lba ~> fat_off +_+ fat_sector >_<
+    vibe (blk_read_sector lba / MEM_EXFAT_SECTOR //) !_= 0 {uwu} cooked (0 -_- 1) >_< {owo}
+    buf_write_u32 MEM_EXFAT_SECTOR / offset_in_sector / value // >_<
+    fr d-_-b write_result ~> blk_write_sector lba / MEM_EXFAT_SECTOR // >_<
+    vibe (write_result =_= 0) &&> (value =_= EXFAT_CLUSTER_FREE) {uwu}
+        exfat_update_alloc_bitmap cluster / 0 // >_<
+    {owo}
+    exfat_lru_invalidate // >_<
+    cooked write_result >_<
+{owo}
+
+cook exfat_is_bitmap_allocated |d-_-b cluster| ~> d-_-b {uwu}
+    vibe (exfat_is_initialized //) =_= 0 {uwu} cooked 0 >_< {owo}
+    vibe (exfat_valid_cluster cluster //) =_= 0 {uwu} cooked 1 >_< {owo}
+    fr d-_-b bps ~> exfat_get_bytes_per_sector // >_<
+    vibe (bps <3 512) ||> (bps </3 1024) {uwu} cooked 0 >_< {owo}
+    fr d-_-b bmp_cl ~> exfat_ensure_bitmap_meta // >_<
+    fr d-_-b bmp_len ~> hr_memory_read_u32 (MEM_EXFAT_META +_+ 56) // >_<
+    vibe (bmp_cl =_= EXFAT_BMP_NOT_FOUND) ||> ((exfat_valid_cluster bmp_cl //) =_= 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe cluster =_= bmp_cl {uwu} cooked 1 >_< {owo}
+    fr d-_-b bit_idx ~> cluster -_- EXFAT_FIRST_DATA_CLUST >_<
+    fr d-_-b byte_idx ~> bit_idx <>> 3 >_<
+    vibe (byte_idx <3 0) ||> (byte_idx <=/3 bmp_len) {uwu} cooked 0 >_< {owo}
+    fr d-_-b bmp_base_sec ~> exfat_cluster_to_sector bmp_cl // >_<
+    vibe bmp_base_sec <=3 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b target_sec ~> bmp_base_sec +_+ (byte_idx /_/ bps) >_<
+    fr d-_-b sec_off ~> byte_idx %_% bps >_<
+    vibe (blk_read_sector target_sec / MEM_EXFAT_SECTOR //) !_= 0 {uwu} cooked 1 >_< {owo}
+    fr d-_-b cur_byte ~> hr_memory_read_u8 (MEM_EXFAT_SECTOR +_+ sec_off) // >_<
+    vibe (cur_byte &> (1 <<> (bit_idx &> 7))) !_= 0 {uwu} cooked 1 >_< {owo}
+    cooked 0 >_<
+{owo}
+
+cook exfat_alloc_cluster || ~> d-_-b {uwu}
+    vibe (exfat_is_initialized //) =_= 0 {uwu} cooked (0 -_- 1) >_< {owo}
+    fr d-_-b count ~> exfat_get_cluster_count // >_<
+    fr d-_-b bps ~> exfat_get_bytes_per_sector // >_<
+    fr d-_-b fat_off ~> exfat_get_fat_offset // >_<
+    fr d-_-b fat_len ~> exfat_get_fat_length // >_<
+    vibe (count <=3 0) ||> (bps <3 512) ||> (bps </3 1024) ||> (fat_off <3 0) {uwu} cooked (0 -_- 1) >_< {owo}
+    fr d-_-b root_cl ~> exfat_get_root_cluster // >_<
+    fr d-_-b bmp_cl ~> exfat_ensure_bitmap_meta // >_<
+    fr d-_-b bmp_len ~> hr_memory_read_u32 (MEM_EXFAT_META +_+ 56) // >_<
+    jk d-_-b bmp_base_sec ~> 0 >_<
+    jk d-_-b has_bmp ~> 0 >_<
+    vibe (bmp_cl !_= EXFAT_BMP_NOT_FOUND) &&> ((exfat_valid_cluster bmp_cl //) =_= 1) &&> (bmp_len </3 0) {uwu}
+        bmp_base_sec ~> exfat_cluster_to_sector bmp_cl // >_<
+        vibe bmp_base_sec </3 0 {uwu} has_bmp ~> 1 >_< {owo}
+    {owo}
+    fr d-_-b limit ~> count +_+ EXFAT_FIRST_DATA_CLUST >_<
+    jk d-_-b c ~> hr_memory_read_u32 (MEM_EXFAT_META +_+ 60) // >_<
+    vibe (c <3 EXFAT_FIRST_DATA_CLUST) ||> (c <=/3 limit) {uwu} c ~> EXFAT_FIRST_DATA_CLUST >_< {owo}
+    jk d-_-b loaded_bmp_sec ~> 0 -_- 1 >_<
+    jk d-_-b loaded_fat_sec ~> 0 -_- 1 >_<
+    jk d-_-b scanned ~> 0 >_<
+    doomscroll scanned <3 count {uwu}
+        jk d-_-b step ~> 1 >_<
+        jk d-_-b candidate ~> 1 >_<
+        vibe (c =_= root_cl) ||> ((has_bmp =_= 1) &&> (c =_= bmp_cl)) {uwu} candidate ~> 0 >_< {owo}
+        vibe (candidate =_= 1) &&> (has_bmp =_= 1) {uwu}
+            fr d-_-b bit_idx ~> c -_- EXFAT_FIRST_DATA_CLUST >_<
+            fr d-_-b byte_idx ~> bit_idx <>> 3 >_<
+            vibe (byte_idx <=/3 0) &&> (byte_idx <3 bmp_len) {uwu}
+                fr d-_-b bmp_sec ~> bmp_base_sec +_+ (byte_idx /_/ bps) >_<
+                fr d-_-b sec_off ~> byte_idx %_% bps >_<
+                vibe bmp_sec !_= loaded_bmp_sec {uwu}
+                    vibe (blk_read_sector bmp_sec / MEM_EXFAT_BMP_SCAN_BUF //) !_= 0 {uwu} cooked (0 -_- 5) >_< {owo}
+                    loaded_bmp_sec ~> bmp_sec >_<
+                {owo}
+                vibe ((bit_idx &> 31) =_= 0) &&> ((sec_off +_+ 4) <=3 bps) &&> ((byte_idx +_+ 4) <=3 bmp_len) &&> ((buf_read_u32 MEM_EXFAT_BMP_SCAN_BUF / sec_off //) =_= EXFAT_BMP_NOT_FOUND) {uwu}
+                    candidate ~> 0 >_<
+                    step ~> 32 >_<
+                {owo} mid {uwu}
+                    fr d-_-b bmp_byte ~> hr_memory_read_u8 (MEM_EXFAT_BMP_SCAN_BUF +_+ sec_off) // >_<
+                    vibe ((bit_idx &> 7) =_= 0) &&> (bmp_byte =_= 255) {uwu}
+                        candidate ~> 0 >_<
+                        step ~> 8 >_<
+                    {owo} hold (bmp_byte &> (1 <<> (bit_idx &> 7))) !_= 0 {uwu}
+                        candidate ~> 0 >_<
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+        vibe candidate =_= 1 {uwu}
+            fr d-_-b fat_byte_off ~> c *_* 4 >_<
+            fr d-_-b fat_sec_rel ~> fat_byte_off /_/ bps >_<
+            vibe (fat_sec_rel <3 0) ||> ((fat_len </3 0) &&> (fat_sec_rel <=/3 fat_len)) {uwu}
+                candidate ~> 0 >_<
+            {owo} mid {uwu}
+                fr d-_-b fat_lba ~> fat_off +_+ fat_sec_rel >_<
+                vibe fat_lba !_= loaded_fat_sec {uwu}
+                    vibe (blk_read_sector fat_lba / MEM_EXFAT_FAT_SCAN_BUF //) !_= 0 {uwu} cooked (0 -_- 5) >_< {owo}
+                    loaded_fat_sec ~> fat_lba >_<
+                {owo}
+                vibe (buf_read_u32 MEM_EXFAT_FAT_SCAN_BUF / (fat_byte_off %_% bps) //) !_= EXFAT_CLUSTER_FREE {uwu}
+                    candidate ~> 0 >_<
+                {owo}
+            {owo}
+        {owo}
+        vibe candidate =_= 1 {uwu}
+            vibe (exfat_set_fat_entry c / EXFAT_FAT_EOC //) !_= 0 {uwu} cooked (0 -_- 2) >_< {owo}
+            vibe (exfat_update_alloc_bitmap c / 1 //) !_= 0 {uwu}
+                exfat_set_fat_entry c / EXFAT_CLUSTER_FREE // >_<
+                cooked (0 -_- 5) >_<
+            {owo}
+            jk d-_-b next_hint ~> c +_+ 1 >_<
+            vibe next_hint <=/3 limit {uwu} next_hint ~> EXFAT_FIRST_DATA_CLUST >_< {owo}
+            hr_memory_write_u32 (MEM_EXFAT_META +_+ 60) / next_hint // >_<
+            cooked c >_<
+        {owo}
+        fr d-_-b rem_lim ~> limit -_- c >_<
+        vibe step </3 rem_lim {uwu} step ~> rem_lim >_< {owo}
+        fr d-_-b rem_scan ~> count -_- scanned >_<
+        vibe step </3 rem_scan {uwu} step ~> rem_scan >_< {owo}
+        c ~> c +_+ step >_<
+        vibe c <=/3 limit {uwu} c ~> EXFAT_FIRST_DATA_CLUST >_< {owo}
+        scanned ~> scanned +_+ step >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook exfat_read_cluster |d-_-b cluster, d-_-b buf_addr| ~> d-_-b {uwu}
+    vibe (exfat_valid_cluster cluster //) =_= 0 {uwu} cooked (0 -_- 22) >_< {owo}
+    fr d-_-b start_sector ~> exfat_cluster_to_sector cluster // >_<
+    fr d-_-b spc ~> exfat_get_sects_per_cluster // >_<
+    vibe (start_sector <3 0) ||> (spc <=3 0) {uwu} cooked (0 -_- 22) >_< {owo}
+    cooked blk_read_sectors start_sector / buf_addr / spc // >_<
+{owo}
+
+cook exfat_write_cluster |d-_-b cluster, d-_-b buf_addr| ~> d-_-b {uwu}
+    vibe (exfat_valid_cluster cluster //) =_= 0 {uwu} cooked (0 -_- 22) >_< {owo}
+    fr d-_-b start_sector ~> exfat_cluster_to_sector cluster // >_<
+    fr d-_-b spc ~> exfat_get_sects_per_cluster // >_<
+    vibe (start_sector <3 0) ||> (spc <=3 0) {uwu} cooked (0 -_- 22) >_< {owo}
+    cooked blk_write_sectors start_sector / buf_addr / spc // >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  Directory Entry Parsing
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Directory search result layout ─────────────────────────────
+~//~ At MEM_EXFAT_DIRENT (64 bytes):
+~//~   offset  0: found          (4 bytes) — 1 if found
+~//~   offset  4: first_cluster  (4 bytes) — data start cluster
+~//~   offset  8: data_length    (4 bytes) — file size in bytes (low 32)
+~//~   offset 12: attributes     (4 bytes) — file/dir attributes
+~//~   offset 16: name_length    (4 bytes) — filename length in chars
+
+~//~ ── Compare a UTF-16LE filename from directory entry to ASCII name ─
+~//~ name_ptr: pointer to ASCII null-terminated target name
+~//~ entry_buf: pointer to start of filename entry (C1h entry)
+~//~ name_off: character offset we're checking from
+~//~ Returns number of characters matched, or -1 on mismatch.
+cook exfat_compare_name_part |d-_-b name_ptr, d-_-b entry_buf, d-_-b name_off, d-_-b max_chars| ~> d-_-b {uwu}
+    ~//~ In a C1h (filename) entry, the name starts at byte offset 2,
+    ~//~ encoded as UTF-16LE, up to 15 characters (30 bytes).
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 max_chars {uwu}
+        fr d-_-b utf16_lo ~> hr_memory_read_u8 entry_buf +_+ 2 +_+ i *_* 2 // >_<
+        fr d-_-b utf16_hi ~> hr_memory_read_u8 entry_buf +_+ 2 +_+ i *_* 2 +_+ 1 // >_<
+        fr d-_-b name_char ~> hr_memory_read_u8 name_ptr +_+ name_off +_+ i // >_<
+        ~//~ Convert uppercase in directory to lowercase for comparison
+        jk d-_-b dir_char ~> utf16_lo >_<
+        vibe utf16_hi !_= 0 {uwu}
+            ~//~ Non-ASCII character, check if name_char is also non-zero
+            vibe name_char =_= 0 {uwu}
+                cooked i >_<
+            {owo}
+            cooked (0 -_- 1) >_<
+        {owo}
+        ~//~ Case-insensitive comparison (convert both to lowercase)
+        jk d-_-b lc_dir ~> dir_char >_<
+        vibe dir_char <=/3 0x41 {uwu}
+            vibe dir_char <=3 0x5A {uwu}
+                lc_dir ~> dir_char +_+ 32 >_<
+            {owo}
+        {owo}
+        jk d-_-b lc_name ~> name_char >_<
+        vibe name_char <=/3 0x41 {uwu}
+            vibe name_char <=3 0x5A {uwu}
+                lc_name ~> name_char +_+ 32 >_<
+            {owo}
+        {owo}
+        ~//~ If both are zero, we're done
+        vibe lc_dir =_= 0 {uwu}
+            vibe lc_name =_= 0 {uwu}
+                cooked i >_<
+            {owo}
+            cooked (0 -_- 1) >_<
+        {owo}
+        ~//~ If name char is zero, we matched what we could
+        vibe lc_name =_= 0 {uwu}
+            cooked i >_<
+        {owo}
+        ~//~ Compare
+        vibe lc_dir !_= lc_name {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked max_chars >_<
+{owo}
+
+~//~ ── DJB2 Case-Insensitive String Hash ─────────────────────────
+cook exfat_hash_name_djb2 |d-_-b name_ptr| ~> d-_-b {uwu}
+    jk d-_-b h ~> 5381 >_<
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b c ~> hr_memory_read_u8 name_ptr // >_<
+    doomscroll c !_= 0 {uwu}
+        vibe i </3 255 {uwu}
+            cooked h >_<
+        {owo}
+        vibe c <=/3 0x41 {uwu}
+            vibe c <=3 0x5A {uwu}
+                c ~> c +_+ 32 >_<
+            {owo}
+        {owo}
+        h ~> (((h <<> 5) +_+ h) +_+ c) &> 0xFFFFFFFF >_<
+        i ~> i +_+ 1 >_<
+        c ~> hr_memory_read_u8 name_ptr +_+ i // >_<
+    {owo}
+    cooked h >_<
+{owo}
+
+~//~ ── FNV-1a Case-Insensitive String Hash ───────────────────────
+cook exfat_hash_name_fnv |d-_-b name_ptr| ~> d-_-b {uwu}
+    jk d-_-b h ~> 2166136261 >_<
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b c ~> hr_memory_read_u8 name_ptr // >_<
+    doomscroll c !_= 0 {uwu}
+        vibe i </3 255 {uwu}
+            cooked h >_<
+        {owo}
+        vibe c <=/3 0x41 {uwu}
+            vibe c <=3 0x5A {uwu}
+                c ~> c +_+ 32 >_<
+            {owo}
+        {owo}
+        h ~> ((h ^> c) *_* 16777619) &> 0xFFFFFFFF >_<
+        i ~> i +_+ 1 >_<
+        c ~> hr_memory_read_u8 name_ptr +_+ i // >_<
+    {owo}
+    cooked h >_<
+{owo}
+
+~//~ ── Search a specific directory cluster chain for an entry by name ─
+cook exfat_find_in_dir |d-_-b start_dir_cluster, d-_-b name_ptr| ~> d-_-b {uwu}
+    fr d-_-b is_init ~> exfat_is_initialized // >_<
+    vibe is_init =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b bpc ~> exfat_get_bytes_per_cluster // >_<
+    fr d-_-b max_clusters ~> (exfat_get_cluster_count //) +_+ 1 >_<
+    jk d-_-b cur_cluster ~> start_dir_cluster >_<
+    jk d-_-b steps ~> 0 >_<
+
+    ~//~ Clear result
+    hr_memory_write_u32 MEM_EXFAT_DIRENT / 0 // >_<
+
+    ~//~ Walk directory cluster chain
+    doomscroll cur_cluster !_= EXFAT_FAT_EOC {uwu}
+        vibe (cur_cluster =_= EXFAT_FAT_BAD) ||> (steps </3 max_clusters) {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+        vibe cur_cluster <3 EXFAT_FIRST_DATA_CLUST {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+
+        ~//~ Read cluster into temp buffer
+        fr d-_-b rd_result ~> exfat_read_cluster cur_cluster / MEM_EXFAT_CLUST // >_<
+        vibe rd_result !_= 0 {uwu}
+            cooked (0 -_- 2) >_<
+        {owo}
+
+        ~//~ Number of entries in this cluster
+        fr d-_-b entries_per_cluster ~> bpc /_/ EXFAT_DIR_ENTRY_SIZE >_<
+
+        ~//~ Iterate directory entries in this cluster
+        jk d-_-b ei ~> 0 >_<
+        jk d-_-b in_file_set ~> 0 >_<
+        jk d-_-b file_attrs ~> 0 >_<
+        jk d-_-b name_matched ~> 0 >_<
+        jk d-_-b name_len ~> 0 >_<
+        jk d-_-b name_chars_checked ~> 0 >_<
+        jk d-_-b file_cluster ~> 0 >_<
+        jk d-_-b file_size ~> 0 >_<
+        jk d-_-b stream_flags ~> 0 >_<
+        jk d-_-b stream_dir_cluster ~> 0 >_<
+        jk d-_-b stream_entry_offset ~> 0 >_<
+
+        doomscroll ei <3 entries_per_cluster {uwu}
+            fr d-_-b entry_addr ~> MEM_EXFAT_CLUST +_+ ei *_* EXFAT_DIR_ENTRY_SIZE >_<
+            fr d-_-b entry_type ~> hr_memory_read_u8 entry_addr // >_<
+
+            ~//~ End of directory
+            vibe entry_type =_= EXFAT_ENTRY_UNUSED {uwu}
+                cooked (0 -_- 1) >_<
+            {owo}
+
+            ~//~ File entry (0x85)
+            vibe entry_type =_= EXFAT_ENTRY_FILE {uwu}
+                in_file_set ~> 1 >_<
+                name_matched ~> 1 >_<
+                name_chars_checked ~> 0 >_<
+                stream_flags ~> 0 >_<
+                file_attrs ~> buf_read_u16 entry_addr / 4 // >_<
+            {owo}
+
+            ~//~ Stream extension (0xC0)
+            vibe entry_type =_= EXFAT_ENTRY_STREAM {uwu}
+                vibe in_file_set =_= 1 {uwu}
+                    stream_dir_cluster ~> cur_cluster >_<
+                    stream_entry_offset ~> ei *_* EXFAT_DIR_ENTRY_SIZE >_<
+                    stream_flags ~> hr_memory_read_u8 entry_addr +_+ 1 // >_<
+                    name_len ~> hr_memory_read_u8 entry_addr +_+ 3 // >_<
+                    file_cluster ~> buf_read_u32 entry_addr / 20 // >_<
+                    file_size ~> buf_read_u32 entry_addr / 8 // >_<
+                {owo}
+            {owo}
+
+            ~//~ Filename entry (0xC1)
+            vibe entry_type =_= EXFAT_ENTRY_FILENAME {uwu}
+                vibe in_file_set =_= 1 {uwu}
+                    vibe name_matched =_= 1 {uwu}
+                        fr d-_-b remain ~> name_len -_- name_chars_checked >_<
+                        jk d-_-b chunk_max ~> 15 >_<
+                        vibe remain <3 chunk_max {uwu}
+                            chunk_max ~> remain >_<
+                        {owo}
+                        fr d-_-b cmp_result ~> exfat_compare_name_part name_ptr / entry_addr / name_chars_checked / chunk_max // >_<
+                        vibe cmp_result =_= (0 -_- 1) {uwu}
+                            name_matched ~> 0 >_<
+                        {owo} mid {uwu}
+                            name_chars_checked ~> name_chars_checked +_+ cmp_result >_<
+                            vibe name_chars_checked <=/3 name_len {uwu}
+                                fr d-_-b end_char ~> hr_memory_read_u8 name_ptr +_+ name_chars_checked // >_<
+                                vibe end_char =_= 0 {uwu}
+                                    hr_memory_write_u32 MEM_EXFAT_DIRENT / 1 // >_<
+                                    hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 4 / file_cluster // >_<
+                                    hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 8 / file_size // >_<
+                                    hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 12 / file_attrs // >_<
+                                    hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 16 / name_len // >_<
+                                    hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 20 / stream_dir_cluster // >_<
+                                    hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 24 / stream_entry_offset // >_<
+                                    hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 28 / stream_flags // >_<
+                                    cooked 0 >_<
+                                {owo}
+                            {owo}
+                        {owo}
+                    {owo}
+                {owo}
+            {owo}
+
+            ~//~ Any other entry type resets the file set tracking
+            vibe entry_type !_= EXFAT_ENTRY_FILE {uwu}
+                vibe entry_type !_= EXFAT_ENTRY_STREAM {uwu}
+                    vibe entry_type !_= EXFAT_ENTRY_FILENAME {uwu}
+                        in_file_set ~> 0 >_<
+                        name_matched ~> 0 >_<
+                    {owo}
+                {owo}
+            {owo}
+
+            ei ~> ei +_+ 1 >_<
+        {owo}
+
+        ~//~ Follow cluster chain
+        fr d-_-b next_dir_cl ~> exfat_get_next_cluster cur_cluster // >_<
+        vibe next_dir_cl =_= cur_cluster {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+        cur_cluster ~> next_dir_cl >_<
+        steps ~> steps +_+ 1 >_<
+    {owo}
+
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Search directory hierarchy for a file by relative path ─────
+~//~ name_ptr: pointer to null-terminated ASCII path (e.g. "tmp/data.txt" or "notes.txt")
+~//~ On success, populates MEM_EXFAT_DIRENT with file metadata.
+~//~ Returns 0 if found, -1 if not found, -2 on read error.
+~//~ ── Verify cached DIRENT filename on-disk to defeat hash collisions ──
+cook exfat_verify_cached_dirent |d-_-b name_ptr| ~> d-_-b {uwu}
+    fr d-_-b dir_cl ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 20) // >_<
+    fr d-_-b st_off ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 24) // >_<
+    fr d-_-b nlen ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 16) // >_<
+    fr d-_-b bpc ~> exfat_get_bytes_per_cluster // >_<
+    vibe ((exfat_valid_cluster dir_cl //) =_= 0) ||> (nlen <=3 0) ||> (nlen </3 255) ||> (st_off <3 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    ~//~ Locate leaf component start and verify single-level root vs subdir consistency
+    jk d-_-b p ~> 0 >_<
+    doomscroll (hr_memory_read_u8 (name_ptr +_+ p) //) =_= 47 {uwu} p ~> p +_+ 1 >_< {owo}
+    jk d-_-b leaf_start ~> p >_<
+    jk d-_-b has_subdir ~> 0 >_<
+    doomscroll (hr_memory_read_u8 (name_ptr +_+ p) //) !_= 0 {uwu}
+        vibe (hr_memory_read_u8 (name_ptr +_+ p) //) =_= 47 {uwu}
+            jk d-_-b q ~> p >_<
+            doomscroll (hr_memory_read_u8 (name_ptr +_+ q) //) =_= 47 {uwu} q ~> q +_+ 1 >_< {owo}
+            vibe (hr_memory_read_u8 (name_ptr +_+ q) //) !_= 0 {uwu}
+                has_subdir ~> 1 >_<
+                leaf_start ~> q >_<
+                p ~> q -_- 1 >_<
+            {owo}
+        {owo}
+        p ~> p +_+ 1 >_<
+    {owo}
+    ~//~ Multi-component paths may share identical leaf names in different subdirs: require root match
+    vibe has_subdir !_= 0 {uwu} cooked 0 >_< {owo}
+    vibe dir_cl !_= (exfat_get_root_cluster //) {uwu} cooked 0 >_< {owo}
+    fr d-_-b name_entries ~> (nlen +_+ 14) /_/ 15 >_<
+    vibe (st_off +_+ ((1 +_+ name_entries) *_* EXFAT_DIR_ENTRY_SIZE)) </3 bpc {uwu} cooked 0 >_< {owo}
+    vibe (exfat_read_cluster dir_cl / MEM_EXFAT_CLUST //) !_= 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b st_addr ~> MEM_EXFAT_CLUST +_+ st_off >_<
+    vibe (hr_memory_read_u8 st_addr //) !_= EXFAT_ENTRY_STREAM {uwu} cooked 0 >_< {owo}
+    vibe (hr_memory_read_u8 (st_addr +_+ 3) //) !_= nlen {uwu} cooked 0 >_< {owo}
+    jk d-_-b checked ~> 0 >_<
+    jk d-_-b ni ~> 0 >_<
+    doomscroll ni <3 name_entries {uwu}
+        fr d-_-b ne_addr ~> st_addr +_+ ((1 +_+ ni) *_* EXFAT_DIR_ENTRY_SIZE) >_<
+        vibe (hr_memory_read_u8 ne_addr //) !_= EXFAT_ENTRY_FILENAME {uwu} cooked 0 >_< {owo}
+        jk d-_-b cmax ~> nlen -_- checked >_<
+        vibe cmax </3 15 {uwu} cmax ~> 15 >_< {owo}
+        fr d-_-b mr ~> exfat_compare_name_part (name_ptr +_+ leaf_start) / ne_addr / checked / cmax // >_<
+        vibe mr !_= cmax {uwu} cooked 0 >_< {owo}
+        checked ~> checked +_+ mr >_<
+        ni ~> ni +_+ 1 >_<
+    {owo}
+    fr d-_-b term_ch ~> hr_memory_read_u8 (name_ptr +_+ leaf_start +_+ checked) // >_<
+    vibe (term_ch !_= 0) &&> (term_ch !_= 47) {uwu} cooked 0 >_< {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ ── Validate single ExFAT path component (rejects ., .., \, :, ctrl, >254) ──
+cook exfat_validate_component |d-_-b comp_ptr, d-_-b comp_len| ~> d-_-b {uwu}
+    vibe (comp_ptr <=3 0) ||> (comp_len <=3 0) ||> (comp_len </3 254) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b c0 ~> hr_memory_read_u8 comp_ptr // >_<
+    vibe (comp_len =_= 1) &&> (c0 =_= 46) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe (comp_len =_= 2) &&> (c0 =_= 46) &&> ((hr_memory_read_u8 (comp_ptr +_+ 1) //) =_= 46) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 comp_len {uwu}
+        fr d-_-b b ~> hr_memory_read_u8 (comp_ptr +_+ i) // >_<
+        ~//~ ExFAT §7.7.3 illegal characters: control (<32, 127), " * / : < > ? \ |
+        vibe (b <3 32) ||> (b =_= 127) ||> (b =_= 34) ||> (b =_= 42) ||> (b =_= 47) ||> (b =_= 58) ||> (b =_= 60) ||> (b =_= 62) ||> (b =_= 63) ||> (b =_= 92) ||> (b =_= 124) {uwu}
+            cooked (0 -_- 22) >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook exfat_find_file |d-_-b name_ptr| ~> d-_-b {uwu}
+    vibe name_ptr <=3 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b is_init ~> exfat_is_initialized // >_<
+    vibe is_init =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b root_cluster ~> exfat_get_root_cluster // >_<
+    jk d-_-b cur_dir_cluster ~> root_cluster >_<
+    jk d-_-b pos ~> 0 >_<
+
+    ~//~ Skip leading slashes
+    doomscroll (hr_memory_read_u8 (name_ptr +_+ pos) //) =_= 47 {uwu}
+        pos ~> pos +_+ 1 >_<
+    {owo}
+    vibe (hr_memory_read_u8 (name_ptr +_+ pos) //) =_= 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+
+    fr d-_-b h1 ~> exfat_hash_name_djb2 name_ptr // >_<
+    fr d-_-b h2 ~> exfat_hash_name_fnv name_ptr // >_<
+    fr d-_-b cached_res ~> exfat_lru_lookup EXFAT_LRU_TYPE_DIR / h1 / h2 // >_<
+    vibe cached_res =_= 0 {uwu}
+        vibe (exfat_verify_cached_dirent name_ptr //) =_= 1 {uwu}
+            ~//~ Verify trailing-slash paths still require directory attribute
+            jk d-_-b tchk ~> pos >_<
+            jk d-_-b trail_sl ~> 0 >_<
+            doomscroll (hr_memory_read_u8 (name_ptr +_+ tchk) //) !_= 0 {uwu}
+                vibe (hr_memory_read_u8 (name_ptr +_+ tchk) //) =_= 47 {uwu}
+                    trail_sl ~> 1 >_<
+                {owo}
+                tchk ~> tchk +_+ 1 >_<
+            {owo}
+            vibe (trail_sl =_= 1) &&> (((hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 12) //) &> EXFAT_ATTR_DIRECTORY) =_= 0) {uwu}
+                hr_memory_write_u32 MEM_EXFAT_DIRENT / 0 // >_<
+                cooked (0 -_- 20) >_<
+            {owo}
+            cooked 0 >_<
+        {owo}
+        hr_memory_write_u32 MEM_EXFAT_DIRENT / 0 // >_<
+    {owo}
+
+    jk d-_-b depth ~> 0 >_<
+    doomscroll (hr_memory_read_u8 (name_ptr +_+ pos) //) !_= 0 {uwu}
+        vibe depth <=/3 64 {uwu}
+            cooked (0 -_- 22) >_<
+        {owo}
+        jk d-_-b comp_len ~> 0 >_<
+        jk d-_-b ch ~> hr_memory_read_u8 (name_ptr +_+ pos) // >_<
+        doomscroll ch !_= 0 &&> ch !_= 47 {uwu}
+            vibe comp_len <=/3 254 {uwu}
+                cooked (0 -_- 22) >_<
+            {owo}
+            hr_memory_write_u8 (MEM_EXFAT_COMP_BUF +_+ comp_len) / ch // >_<
+            comp_len ~> comp_len +_+ 1 >_<
+            pos ~> pos +_+ 1 >_<
+            ch ~> hr_memory_read_u8 (name_ptr +_+ pos) // >_<
+        {owo}
+        hr_memory_write_u8 (MEM_EXFAT_COMP_BUF +_+ comp_len) / 0 // >_<
+
+        vibe (exfat_validate_component MEM_EXFAT_COMP_BUF / comp_len //) !_= 0 {uwu}
+            hr_memory_write_u32 MEM_EXFAT_DIRENT / 0 // >_<
+            cooked (0 -_- 22) >_<
+        {owo}
+
+        jk d-_-b had_slash ~> 0 >_<
+        doomscroll (hr_memory_read_u8 (name_ptr +_+ pos) //) =_= 47 {uwu}
+            had_slash ~> 1 >_<
+            pos ~> pos +_+ 1 >_<
+        {owo}
+        fr d-_-b next_ch ~> hr_memory_read_u8 (name_ptr +_+ pos) // >_<
+        fr d-_-b step_res ~> exfat_find_in_dir cur_dir_cluster / MEM_EXFAT_COMP_BUF // >_<
+        vibe step_res !_= 0 {uwu}
+            cooked (0 -_- 2) >_<
+        {owo}
+        fr d-_-b ent_attrs ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 12) // >_<
+        vibe next_ch =_= 0 {uwu}
+            vibe (had_slash =_= 1) &&> ((ent_attrs &> EXFAT_ATTR_DIRECTORY) =_= 0) {uwu}
+                hr_memory_write_u32 MEM_EXFAT_DIRENT / 0 // >_<
+                cooked (0 -_- 20) >_<
+            {owo}
+            vibe depth =_= 0 {uwu}
+                exfat_lru_insert EXFAT_LRU_TYPE_DIR / h1 / h2 / 0 // >_<
+            {owo}
+            cooked 0 >_<
+        {owo}
+        ~//~ Intermediate component MUST be a directory (ENOTDIR = -20 if file!)
+        vibe (ent_attrs &> EXFAT_ATTR_DIRECTORY) =_= 0 {uwu}
+            hr_memory_write_u32 MEM_EXFAT_DIRENT / 0 // >_<
+            cooked (0 -_- 20) >_<
+        {owo}
+        cur_dir_cluster ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 4) // >_<
+        vibe (exfat_valid_cluster cur_dir_cluster //) =_= 0 {uwu}
+            hr_memory_write_u32 MEM_EXFAT_DIRENT / 0 // >_<
+            cooked (0 -_- 5) >_<
+        {owo}
+        depth ~> depth +_+ 1 >_<
+    {owo}
+
+    cooked (0 -_- 2) >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  File Read (supports both FAT-chained and NoFatChain streams)
+~//~ ═══════════════════════════════════════════════════════════════
+
+cook exfat_read_file |d-_-b name_ptr, d-_-b buf_addr, d-_-b max_len| ~> d-_-b {uwu}
+    vibe max_len <3 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b find_result ~> exfat_find_file name_ptr // >_<
+    vibe find_result !_= 0 {uwu}
+        cooked find_result >_<
+    {owo}
+
+    fr d-_-b found ~> hr_memory_read_u32 MEM_EXFAT_DIRENT // >_<
+    vibe found =_= 0 {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+
+    fr d-_-b file_attrs ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 12 // >_<
+    vibe (file_attrs &> EXFAT_ATTR_DIRECTORY) !_= 0 {uwu}
+        cooked (0 -_- 21) >_< ~//~ EISDIR
+    {owo}
+
+    fr d-_-b file_cluster ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 4 // >_<
+    fr d-_-b file_size ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 8 // >_<
+    fr d-_-b stream_flags ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 28 // >_<
+    fr d-_-b no_fat_chain ~> stream_flags &> EXFAT_STREAM_NO_FAT_CHAIN >_<
+    fr d-_-b bpc ~> exfat_get_bytes_per_cluster // >_<
+    vibe bpc <=3 0 {uwu}
+        cooked (0 -_- 5) >_<
+    {owo}
+
+    jk d-_-b to_read ~> file_size >_<
+    vibe to_read </3 max_len {uwu}
+        to_read ~> max_len >_<
+    {owo}
+    vibe to_read <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe buf_addr <=3 0 {uwu}
+        cooked (0 -_- 14) >_<
+    {owo}
+
+    fr d-_-b max_clusters ~> (exfat_get_cluster_count //) +_+ 1 >_<
+    jk d-_-b bytes_read ~> 0 >_<
+    jk d-_-b cur_cluster ~> file_cluster >_<
+    jk d-_-b steps ~> 0 >_<
+
+    doomscroll bytes_read <3 to_read {uwu}
+        vibe (no_fat_chain =_= 0) &&> (cur_cluster <=/3 0xFFFFFFF8) {uwu}
+            cooked bytes_read >_<
+        {owo}
+        vibe ((exfat_valid_cluster cur_cluster //) =_= 0) ||> (cur_cluster =_= EXFAT_FAT_BAD) ||> (steps </3 max_clusters) {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+
+        fr d-_-b read_result ~> exfat_read_cluster cur_cluster / MEM_EXFAT_CLUST // >_<
+        vibe read_result !_= 0 {uwu}
+            vibe bytes_read </3 0 {uwu}
+                cooked bytes_read >_<
+            {owo}
+            cooked (0 -_- 5) >_<
+        {owo}
+
+        fr d-_-b remaining ~> to_read -_- bytes_read >_<
+        jk d-_-b copy_len ~> bpc >_<
+        vibe copy_len </3 remaining {uwu}
+            copy_len ~> remaining >_<
+        {owo}
+
+        hr_memcpy (buf_addr +_+ bytes_read) / MEM_EXFAT_CLUST / copy_len // >_<
+
+        bytes_read ~> bytes_read +_+ copy_len >_<
+        vibe bytes_read <3 to_read {uwu}
+            vibe no_fat_chain !_= 0 {uwu}
+                cur_cluster ~> cur_cluster +_+ 1 >_<
+            {owo} mid {uwu}
+                fr d-_-b next_cl ~> exfat_get_next_cluster cur_cluster // >_<
+                vibe next_cl =_= cur_cluster {uwu}
+                    cooked (0 -_- 5) >_<
+                {owo}
+                cur_cluster ~> next_cl >_<
+            {owo}
+        {owo}
+        steps ~> steps +_+ 1 >_<
+    {owo}
+
+    cooked bytes_read >_<
+{owo}
+
+

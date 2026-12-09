@@ -1,0 +1,52 @@
+~//~ ══════════════════════════════════════════════════
+~//~  HR-OS Application Code-Behind: Reactive Counter
+~//~  UI Form File: C:\Form1.frm (edit in Form Designer)
+~//~ ══════════════════════════════════════════════════
+
+app hr_counter {
+  name: "HR Counter",
+  subtitle: "Visual Form + HR Code-Behind",
+  category: "Utilities",
+  icon_bg: "#10b981",
+  form: "Form1.frm",
+  permissions: ["ui", "wasm", "vfs:write"],
+  width: 420,
+  height: 310
+}
+
+jk state_count ~> 0 >_<
+
+cook CommandInc_Click |$_$ sender| ~> d-_-b {uwu}
+  jk next_val ~> state_count +_+ 1 >_<
+  state_count ~> next_val >_<
+  ui_set_text {{count-val}} / state_count // >_<
+  cooked state_count >_<
+{owo}
+
+cook CommandDec_Click |$_$ sender| ~> d-_-b {uwu}
+  jk next_val ~> state_count -_- 1 >_<
+  state_count ~> next_val >_<
+  ui_set_text {{count-val}} / state_count // >_<
+  cooked state_count >_<
+{owo}
+
+cook CommandReset_Click |$_$ sender| ~> d-_-b {uwu}
+  state_count ~> 0 >_<
+  ui_set_text {{count-val}} / 0 // >_<
+  cooked 0 >_<
+{owo}
+
+cook CommandSaveVfs_Click |$_$ sender| ~> d-_-b {uwu}
+  vfs_sync {{/mnt/usb/hr_counter.hrapp}} / state_count // >_<
+  ui_notify {{Saved counter state to ExFAT/USB}} // >_<
+  cooked state_count >_<
+{owo}
+
+cook CommandNotify_Click |$_$ sender| ~> d-_-b {uwu}
+  ui_notify {{Hello from Form1.frm + HR Code-Behind!}} // >_<
+  cooked state_count >_<
+{owo}
+
+cook rizz_counter_dispatch |$_$ action| ~> d-_-b {uwu}
+  cooked 0 >_<
+{owo}

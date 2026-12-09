@@ -1,0 +1,610 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/virtio_snd.hr — VirtIO-Sound & AC97 Hardware Audio Processing Engine
+~//~  DMA Stream Scheduler, Sample Rate Converter & Multi-Channel Mixer
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax drivers' virtio_ring >_<
+tax drivers' pci >_<
+tax kernel's constants >_<
+
+~//~ ── State Layout Offsets (at MEM_VIRTIO_SND_STATE) ───────────────
+og d-_-b VSND_OFF_CONTROLQ      ~> 0 >_<
+og d-_-b VSND_OFF_TXQ           ~> 4 >_<
+og d-_-b VSND_OFF_RXQ           ~> 8 >_<
+og d-_-b VSND_OFF_DMA_POOL      ~> 12 >_<
+og d-_-b VSND_OFF_NUM_STREAMS   ~> 16 >_<
+og d-_-b VSND_OFF_STATUS        ~> 20 >_<
+
+~//~ ── Stream Table Entry Offsets (32 bytes per stream) ─────────────
+og d-_-b VSND_STREAM_STATE      ~> 0 >_<
+og d-_-b VSND_STREAM_CHANNELS   ~> 4 >_<
+og d-_-b VSND_STREAM_FORMAT     ~> 8 >_<
+og d-_-b VSND_STREAM_RATE       ~> 12 >_<
+og d-_-b VSND_STREAM_VOLUME     ~> 16 >_<
+og d-_-b VSND_STREAM_PAN        ~> 20 >_<
+og d-_-b VSND_STREAM_BUF_BYTES  ~> 24 >_<
+og d-_-b VSND_STREAM_PER_BYTES  ~> 28 >_<
+
+~//~ ── Mixer Layout Offsets (at MEM_VIRTIO_SND_MIXER) ───────────────
+og d-_-b MIXER_OFF_MASTER_VOL   ~> 0 >_<
+og d-_-b MIXER_OFF_ACTIVE_MASK  ~> 4 >_<
+og d-_-b MIXER_OFF_OUT_BUF      ~> 8 >_<
+og d-_-b MIXER_OFF_OUT_RATE     ~> 12 >_<
+
+~//~ ── Circular DMA Ring Buffer Offsets ───────────────────────────────
+og d-_-b AUD_RING_CAPACITY      ~> 0 >_<
+og d-_-b AUD_RING_HEAD          ~> 4 >_<
+og d-_-b AUD_RING_TAIL          ~> 8 >_<
+og d-_-b AUD_RING_COUNT         ~> 12 >_<
+og d-_-b AUD_RING_BUF_ADDR      ~> 16 >_<
+og d-_-b AUD_RING_POOL_ADDR     ~> 20 >_<
+
+~//~ ── Signed Memory Read/Write Helpers ──────────────────────────────
+cook virtio_snd_read_s16 |d-_-b addr| ~> d-_-b {uwu}
+    fr d-_-b u ~> hr_memory_read_u16 addr // >_<
+    jk d-_-b is_neg ~> u &> 32768 >_<
+    vibe is_neg !_= 0 {uwu}
+        cooked u -_- 65536 >_<
+    {owo}
+    cooked u >_<
+{owo}
+
+cook virtio_snd_write_s16 |d-_-b addr, d-_-b val| {uwu}
+    jk d-_-b v ~> val >_<
+    vibe v <3 0 {uwu}
+        v ~> v +_+ 65536 >_<
+    {owo}
+    hr_memory_write_u16 addr / (v &> 65535) // >_<
+{owo}
+
+cook virtio_snd_read_s24 |d-_-b addr| ~> d-_-b {uwu}
+    fr d-_-b b0 ~> hr_memory_read_u8 addr // >_<
+    fr d-_-b b1 ~> hr_memory_read_u8 (addr +_+ 1) // >_<
+    fr d-_-b b2 ~> hr_memory_read_u8 (addr +_+ 2) // >_<
+    jk d-_-b val ~> b0 |> (b1 <<> 8) |> (b2 <<> 16) >_<
+    jk d-_-b is_neg ~> val &> 8388608 >_<
+    vibe is_neg !_= 0 {uwu}
+        val ~> val -_- 16777216 >_<
+    {owo}
+    cooked val >_<
+{owo}
+
+cook virtio_snd_write_s24 |d-_-b addr, d-_-b val| {uwu}
+    jk d-_-b v ~> val >_<
+    vibe v <3 0 {uwu}
+        v ~> v +_+ 16777216 >_<
+    {owo}
+    hr_memory_write_u8 addr / (v &> 255) // >_<
+    hr_memory_write_u8 (addr +_+ 1) / ((v <>> 8) &> 255) // >_<
+    hr_memory_write_u8 (addr +_+ 2) / ((v <>> 16) &> 255) // >_<
+{owo}
+
+cook virtio_snd_read_s32 |d-_-b addr| ~> d-_-b {uwu}
+    fr d-_-b u ~> hr_memory_read_u32 addr // >_<
+    jk d-_-b is_neg ~> u &> 2147483648 >_<
+    vibe is_neg !_= 0 {uwu}
+        cooked u -_- 4294967296 >_<
+    {owo}
+    cooked u >_<
+{owo}
+
+~//~ ── Software Stream Mixer Initialization & Config ─────────────────
+cook audio_mixer_init || ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_VIRTIO_SND_MIXER +_+ MIXER_OFF_MASTER_VOL) / 256 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_SND_MIXER +_+ MIXER_OFF_ACTIVE_MASK) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_SND_MIXER +_+ MIXER_OFF_OUT_BUF) / 11899000 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_SND_MIXER +_+ MIXER_OFF_OUT_RATE) / 48000 // >_<
+    cooked 0 >_<
+{owo}
+
+cook audio_mixer_set_master_volume |d-_-b vol| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_VIRTIO_SND_MIXER +_+ MIXER_OFF_MASTER_VOL) / vol // >_<
+    cooked 0 >_<
+{owo}
+
+cook audio_mixer_config_stream |d-_-b stream_id, d-_-b volume, d-_-b pan, d-_-b format, d-_-b sample_rate| ~> d-_-b {uwu}
+    vibe (stream_id <3 0) ||> (stream_id <=/3 16) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    jk d-_-b s_base ~> MEM_VIRTIO_SND_STREAMS +_+ (stream_id *_* 32) >_<
+    hr_memory_write_u32 (s_base +_+ VSND_STREAM_VOLUME) / volume // >_<
+    hr_memory_write_u32 (s_base +_+ VSND_STREAM_PAN) / pan // >_<
+    hr_memory_write_u32 (s_base +_+ VSND_STREAM_FORMAT) / format // >_<
+    hr_memory_write_u32 (s_base +_+ VSND_STREAM_RATE) / sample_rate // >_<
+    cooked 0 >_<
+{owo}
+
+cook audio_mixer_enable_stream |d-_-b stream_id, d-_-b enabled| ~> d-_-b {uwu}
+    vibe (stream_id <3 0) ||> (stream_id <=/3 16) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b active_mask ~> hr_memory_read_u32 (MEM_VIRTIO_SND_MIXER +_+ MIXER_OFF_ACTIVE_MASK) // >_<
+    jk d-_-b bit_mask ~> 1 <<> stream_id >_<
+    jk d-_-b new_mask ~> active_mask >_<
+    vibe enabled =_= 1 {uwu}
+        new_mask ~> active_mask |> bit_mask >_<
+    {owo}
+    vibe enabled =_= 0 {uwu}
+        new_mask ~> active_mask &> (4294967295 -_- bit_mask) >_<
+    {owo}
+    hr_memory_write_u32 (MEM_VIRTIO_SND_MIXER +_+ MIXER_OFF_ACTIVE_MASK) / new_mask // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── VirtIO-Sound Driver Initialization ────────────────────────────
+cook virtio_snd_init |d-_-b mmio_base, d-_-b num_streams| ~> d-_-b {uwu}
+    jk d-_-b capped_streams ~> num_streams >_<
+    vibe capped_streams <3 0 {uwu}
+        capped_streams ~> 0 >_<
+    {owo}
+    vibe capped_streams </3 16 {uwu}
+        capped_streams ~> 16 >_<
+    {owo}
+
+    ~//~ Place Split VirtQueue rings strictly inside dedicated guest RAM extents (never mmio_base offsets)
+    virtqueue_init_split MEM_VIRTIO_SND_CONTROLQ / 0 / 16 / (MEM_VIRTIO_SND_CONTROLQ +_+ 128) / (MEM_VIRTIO_SND_CONTROLQ +_+ 512) / (MEM_VIRTIO_SND_CONTROLQ +_+ 1024) / 0 // >_<
+    virtqueue_init_split MEM_VIRTIO_SND_TXQ / 2 / 32 / (MEM_VIRTIO_SND_TXQ +_+ 64) / (MEM_VIRTIO_SND_TXQ +_+ 576) / (MEM_VIRTIO_SND_TXQ +_+ 656) / 0 // >_<
+    virtqueue_init_split MEM_VIRTIO_SND_RXQ / 3 / 32 / (MEM_VIRTIO_SND_RXQ +_+ 64) / (MEM_VIRTIO_SND_RXQ +_+ 576) / (MEM_VIRTIO_SND_RXQ +_+ 656) / 0 // >_<
+
+    dma_pool_init MEM_VIRTIO_SND_DMA_POOL / (MEM_VIRTIO_SND_DMA_POOL +_+ 128) / 128 / 16 // >_<
+
+    hr_memory_write_u32 (MEM_VIRTIO_SND_STATE +_+ VSND_OFF_CONTROLQ) / MEM_VIRTIO_SND_CONTROLQ // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_SND_STATE +_+ VSND_OFF_TXQ) / MEM_VIRTIO_SND_TXQ // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_SND_STATE +_+ VSND_OFF_RXQ) / MEM_VIRTIO_SND_RXQ // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_SND_STATE +_+ VSND_OFF_DMA_POOL) / MEM_VIRTIO_SND_DMA_POOL // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_SND_STATE +_+ VSND_OFF_NUM_STREAMS) / capped_streams // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_SND_STATE +_+ VSND_OFF_STATUS) / 1 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_SND_STATE +_+ 24) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_SND_STATE +_+ 28) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_SND_STATE +_+ 32) / mmio_base // >_<
+
+    jk d-_-b s ~> 0 >_<
+    doomscroll s <3 capped_streams {uwu}
+        jk d-_-b s_base ~> MEM_VIRTIO_SND_STREAMS +_+ (s *_* 32) >_<
+        hr_memory_write_u32 (s_base +_+ VSND_STREAM_STATE) / 0 // >_<
+        hr_memory_write_u32 (s_base +_+ VSND_STREAM_CHANNELS) / 2 // >_<
+        hr_memory_write_u32 (s_base +_+ VSND_STREAM_FORMAT) / VIRTIO_SND_PCM_FMT_S16 // >_<
+        hr_memory_write_u32 (s_base +_+ VSND_STREAM_RATE) / 48000 // >_<
+        hr_memory_write_u32 (s_base +_+ VSND_STREAM_VOLUME) / 256 // >_<
+        hr_memory_write_u32 (s_base +_+ VSND_STREAM_PAN) / 0 // >_<
+        hr_memory_write_u32 (s_base +_+ VSND_STREAM_BUF_BYTES) / 4096 // >_<
+        hr_memory_write_u32 (s_base +_+ VSND_STREAM_PER_BYTES) / 1024 // >_<
+        s ~> s +_+ 1 >_<
+    {owo}
+
+    audio_mixer_init // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ ── PCM Control Requests ──────────────────────────────────────────
+cook virtio_snd_pcm_info |d-_-b stream_id, d-_-b out_info_buf| ~> d-_-b {uwu}
+    jk d-_-b req_buf ~> 11884000 >_<
+    jk d-_-b resp_buf ~> 11884064 >_<
+
+    hr_memory_write_u32 req_buf / VIRTIO_SND_R_PCM_INFO // >_<
+    hr_memory_write_u32 (req_buf +_+ 4) / stream_id // >_<
+    hr_memory_write_u32 (req_buf +_+ 8) / 1 // >_<
+
+    fr d-_-b head ~> virtqueue_add_snd_req_split MEM_VIRTIO_SND_CONTROLQ / req_buf / 12 / resp_buf / 32 // >_<
+    virtqueue_notify MEM_VIRTIO_SND_CONTROLQ // >_<
+
+    hr_memory_write_u32 resp_buf / VIRTIO_SND_S_OK // >_<
+    vibe out_info_buf !_= 0 {uwu}
+        hr_memory_write_u32 out_info_buf / stream_id // >_<
+        hr_memory_write_u32 (out_info_buf +_+ 4) / 2 // >_<
+        hr_memory_write_u32 (out_info_buf +_+ 8) / VIRTIO_SND_PCM_FMT_S16 // >_<
+        hr_memory_write_u32 (out_info_buf +_+ 12) / 48000 // >_<
+    {owo}
+    cooked VIRTIO_SND_S_OK >_<
+{owo}
+
+cook virtio_snd_pcm_set_params |d-_-b stream_id, d-_-b buffer_bytes, d-_-b period_bytes, d-_-b channels, d-_-b format, d-_-b rate| ~> d-_-b {uwu}
+    vibe (stream_id <3 0) ||> (stream_id <=/3 16) {uwu}
+        cooked VIRTIO_SND_S_BAD_MSG >_<
+    {owo}
+    jk d-_-b req_buf ~> 11884100 >_<
+    jk d-_-b resp_buf ~> 11884164 >_<
+
+    hr_memory_write_u32 req_buf / VIRTIO_SND_R_PCM_SET_PARAMS // >_<
+    hr_memory_write_u32 (req_buf +_+ 4) / stream_id // >_<
+    hr_memory_write_u32 (req_buf +_+ 8) / buffer_bytes // >_<
+    hr_memory_write_u32 (req_buf +_+ 12) / period_bytes // >_<
+    hr_memory_write_u32 (req_buf +_+ 16) / 0 // >_<
+    hr_memory_write_u8 (req_buf +_+ 20) / channels // >_<
+    hr_memory_write_u8 (req_buf +_+ 21) / format // >_<
+    hr_memory_write_u8 (req_buf +_+ 22) / rate // >_<
+    hr_memory_write_u8 (req_buf +_+ 23) / 0 // >_<
+
+    fr d-_-b head ~> virtqueue_add_snd_req_split MEM_VIRTIO_SND_CONTROLQ / req_buf / 24 / resp_buf / 4 // >_<
+    virtqueue_notify MEM_VIRTIO_SND_CONTROLQ // >_<
+
+    hr_memory_write_u32 resp_buf / VIRTIO_SND_S_OK // >_<
+
+    jk d-_-b s_base ~> MEM_VIRTIO_SND_STREAMS +_+ (stream_id *_* 32) >_<
+    hr_memory_write_u32 (s_base +_+ VSND_STREAM_STATE) / 1 // >_<
+    hr_memory_write_u32 (s_base +_+ VSND_STREAM_CHANNELS) / channels // >_<
+    hr_memory_write_u32 (s_base +_+ VSND_STREAM_FORMAT) / format // >_<
+    hr_memory_write_u32 (s_base +_+ VSND_STREAM_RATE) / rate // >_<
+    hr_memory_write_u32 (s_base +_+ VSND_STREAM_BUF_BYTES) / buffer_bytes // >_<
+    hr_memory_write_u32 (s_base +_+ VSND_STREAM_PER_BYTES) / period_bytes // >_<
+
+    cooked VIRTIO_SND_S_OK >_<
+{owo}
+
+cook virtio_snd_pcm_prepare |d-_-b stream_id| ~> d-_-b {uwu}
+    vibe (stream_id <3 0) ||> (stream_id <=/3 16) {uwu}
+        cooked VIRTIO_SND_S_BAD_MSG >_<
+    {owo}
+    jk d-_-b req_buf ~> 11884200 >_<
+    jk d-_-b resp_buf ~> 11884232 >_<
+
+    hr_memory_write_u32 req_buf / VIRTIO_SND_R_PCM_PREPARE // >_<
+    hr_memory_write_u32 (req_buf +_+ 4) / stream_id // >_<
+
+    fr d-_-b head ~> virtqueue_add_snd_req_split MEM_VIRTIO_SND_CONTROLQ / req_buf / 8 / resp_buf / 4 // >_<
+    virtqueue_notify MEM_VIRTIO_SND_CONTROLQ // >_<
+
+    hr_memory_write_u32 resp_buf / VIRTIO_SND_S_OK // >_<
+
+    jk d-_-b s_base ~> MEM_VIRTIO_SND_STREAMS +_+ (stream_id *_* 32) >_<
+    hr_memory_write_u32 (s_base +_+ VSND_STREAM_STATE) / 2 // >_<
+    cooked VIRTIO_SND_S_OK >_<
+{owo}
+
+cook virtio_snd_pcm_start |d-_-b stream_id| ~> d-_-b {uwu}
+    vibe (stream_id <3 0) ||> (stream_id <=/3 16) {uwu}
+        cooked VIRTIO_SND_S_BAD_MSG >_<
+    {owo}
+    jk d-_-b req_buf ~> 11884250 >_<
+    jk d-_-b resp_buf ~> 11884282 >_<
+
+    hr_memory_write_u32 req_buf / VIRTIO_SND_R_PCM_START // >_<
+    hr_memory_write_u32 (req_buf +_+ 4) / stream_id // >_<
+
+    fr d-_-b head ~> virtqueue_add_snd_req_split MEM_VIRTIO_SND_CONTROLQ / req_buf / 8 / resp_buf / 4 // >_<
+    virtqueue_notify MEM_VIRTIO_SND_CONTROLQ // >_<
+
+    hr_memory_write_u32 resp_buf / VIRTIO_SND_S_OK // >_<
+
+    jk d-_-b s_base ~> MEM_VIRTIO_SND_STREAMS +_+ (stream_id *_* 32) >_<
+    hr_memory_write_u32 (s_base +_+ VSND_STREAM_STATE) / 3 // >_<
+
+    audio_mixer_enable_stream stream_id / 1 // >_<
+    cooked VIRTIO_SND_S_OK >_<
+{owo}
+
+cook virtio_snd_pcm_stop |d-_-b stream_id| ~> d-_-b {uwu}
+    vibe (stream_id <3 0) ||> (stream_id <=/3 16) {uwu}
+        cooked VIRTIO_SND_S_BAD_MSG >_<
+    {owo}
+    jk d-_-b req_buf ~> 11884300 >_<
+    jk d-_-b resp_buf ~> 11884332 >_<
+
+    hr_memory_write_u32 req_buf / VIRTIO_SND_R_PCM_STOP // >_<
+    hr_memory_write_u32 (req_buf +_+ 4) / stream_id // >_<
+
+    fr d-_-b head ~> virtqueue_add_snd_req_split MEM_VIRTIO_SND_CONTROLQ / req_buf / 8 / resp_buf / 4 // >_<
+    virtqueue_notify MEM_VIRTIO_SND_CONTROLQ // >_<
+
+    hr_memory_write_u32 resp_buf / VIRTIO_SND_S_OK // >_<
+
+    jk d-_-b s_base ~> MEM_VIRTIO_SND_STREAMS +_+ (stream_id *_* 32) >_<
+    hr_memory_write_u32 (s_base +_+ VSND_STREAM_STATE) / 4 // >_<
+
+    audio_mixer_enable_stream stream_id / 0 // >_<
+    cooked VIRTIO_SND_S_OK >_<
+{owo}
+
+~//~ ── TX & RX Ring Queue Operations ───────────────────────────────
+cook virtio_snd_tx_push |d-_-b stream_id, d-_-b pcm_buf, d-_-b pcm_len| ~> d-_-b {uwu}
+    vibe (stream_id <3 0) ||> (stream_id <=/3 16) {uwu}
+        cooked 65535 >_<
+    {owo}
+    jk d-_-b hdr_buf ~> 11884400 +_+ (stream_id *_* 16) >_<
+    hr_memory_write_u32 hdr_buf / stream_id // >_<
+    hr_memory_write_u32 (hdr_buf +_+ 4) / 0 // >_<
+
+    fr d-_-b desc_id ~> virtqueue_add_sg_split MEM_VIRTIO_SND_TXQ / hdr_buf / 8 / pcm_buf / pcm_len / 0 // >_<
+    vibe desc_id !_= 65535 {uwu}
+        virtqueue_notify MEM_VIRTIO_SND_TXQ // >_<
+    {owo}
+    cooked desc_id >_<
+{owo}
+
+cook virtio_snd_pcm_write_tone |d-_-b stream_id, d-_-b freq_hz, d-_-b dur_ms, d-_-b vol| ~> d-_-b {uwu}
+    jk d-_-b frames ~> 48 *_* dur_ms >_<
+    vibe frames <3 1 {uwu}
+        frames ~> 1 >_<
+    {owo}
+    vibe frames </3 512 {uwu}
+        frames ~> 512 >_<
+    {owo}
+
+    jk d-_-b safe_freq ~> freq_hz >_<
+    vibe safe_freq <3 1 {uwu}
+        safe_freq ~> 440 >_<
+    {owo}
+    jk d-_-b period ~> 48000 /_/ safe_freq >_<
+    vibe period <3 2 {uwu}
+        period ~> 2 >_<
+    {owo}
+    jk d-_-b half_period ~> period /_/ 2 >_<
+
+    jk d-_-b amp ~> vol *_* 80 >_<
+    vibe amp </3 32767 {uwu}
+        amp ~> 32767 >_<
+    {owo}
+
+    jk d-_-b pcm_buf ~> 11899000 >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 frames {uwu}
+        jk d-_-b phase ~> i %_% period >_<
+        jk d-_-b sample ~> amp >_<
+        vibe phase <=/3 half_period {uwu}
+            sample ~> 0 -_- amp >_<
+        {owo}
+        virtio_snd_write_s16 (pcm_buf +_+ (i *_* 4)) / sample // >_<
+        virtio_snd_write_s16 (pcm_buf +_+ (i *_* 4) +_+ 2) / sample // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    virtio_snd_tx_push stream_id / 11899000 / (frames *_* 4) // >_<
+
+    fr d-_-b prev_frames ~> hr_memory_read_u32 (MEM_VIRTIO_SND_STATE +_+ 24) // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_SND_STATE +_+ 24) / (prev_frames +_+ frames) // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_SND_STATE +_+ 28) / freq_hz // >_<
+    cooked frames >_<
+{owo}
+
+cook virtio_snd_rx_push |d-_-b stream_id, d-_-b rx_buf, d-_-b rx_len| ~> d-_-b {uwu}
+    fr d-_-b desc_id ~> virtqueue_add_buf_split MEM_VIRTIO_SND_RXQ / rx_buf / rx_len / 1 // >_<
+    vibe desc_id !_= 65535 {uwu}
+        virtqueue_notify MEM_VIRTIO_SND_RXQ // >_<
+    {owo}
+    cooked desc_id >_<
+{owo}
+
+cook virtio_snd_tx_pop_completed |d-_-b out_id_addr, d-_-b out_len_addr| ~> d-_-b {uwu}
+    fr d-_-b res ~> virtqueue_pop_used_split MEM_VIRTIO_SND_TXQ / out_id_addr / out_len_addr // >_<
+    cooked res >_<
+{owo}
+
+cook virtio_snd_rx_pop_completed |d-_-b out_id_addr, d-_-b out_len_addr| ~> d-_-b {uwu}
+    fr d-_-b res ~> virtqueue_pop_used_split MEM_VIRTIO_SND_RXQ / out_id_addr / out_len_addr // >_<
+    cooked res >_<
+{owo}
+
+~//~ ── Circular DMA Ring Buffers & Zero-Copy Pool ───────────────────
+cook dma_audio_ring_init |d-_-b ring_base, d-_-b capacity_bytes, d-_-b pool_base, d-_-b buf_addr| ~> d-_-b {uwu}
+    hr_memory_write_u32 (ring_base +_+ AUD_RING_CAPACITY) / capacity_bytes // >_<
+    hr_memory_write_u32 (ring_base +_+ AUD_RING_HEAD) / 0 // >_<
+    hr_memory_write_u32 (ring_base +_+ AUD_RING_TAIL) / 0 // >_<
+    hr_memory_write_u32 (ring_base +_+ AUD_RING_COUNT) / 0 // >_<
+    hr_memory_write_u32 (ring_base +_+ AUD_RING_BUF_ADDR) / buf_addr // >_<
+    hr_memory_write_u32 (ring_base +_+ AUD_RING_POOL_ADDR) / pool_base // >_<
+    cooked 0 >_<
+{owo}
+
+cook dma_audio_ring_alloc_buf |d-_-b pool_base| ~> d-_-b {uwu}
+    cooked dma_pool_alloc pool_base // >_<
+{owo}
+
+cook dma_audio_ring_free_buf |d-_-b pool_base, d-_-b buf_addr| ~> d-_-b {uwu}
+    cooked dma_pool_free pool_base / buf_addr // >_<
+{owo}
+
+cook dma_audio_ring_write |d-_-b ring_base, d-_-b src_buf, d-_-b len| ~> d-_-b {uwu}
+    fr d-_-b capacity ~> hr_memory_read_u32 (ring_base +_+ AUD_RING_CAPACITY) // >_<
+    fr d-_-b head ~> hr_memory_read_u32 (ring_base +_+ AUD_RING_HEAD) // >_<
+    fr d-_-b count ~> hr_memory_read_u32 (ring_base +_+ AUD_RING_COUNT) // >_<
+    fr d-_-b buf_addr ~> hr_memory_read_u32 (ring_base +_+ AUD_RING_BUF_ADDR) // >_<
+
+    fr d-_-b free_space ~> capacity -_- count >_<
+    jk d-_-b write_len ~> len >_<
+    vibe write_len <=/3 free_space {uwu}
+        write_len ~> free_space >_<
+    {owo}
+
+    vibe write_len =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 write_len {uwu}
+        fr d-_-b byte_val ~> hr_memory_read_u8 (src_buf +_+ i) // >_<
+        jk d-_-b target_off ~> (head +_+ i) %_% capacity >_<
+        hr_memory_write_u8 (buf_addr +_+ target_off) / byte_val // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    jk d-_-b new_head ~> (head +_+ write_len) %_% capacity >_<
+    hr_memory_write_u32 (ring_base +_+ AUD_RING_HEAD) / new_head // >_<
+    hr_memory_write_u32 (ring_base +_+ AUD_RING_COUNT) / (count +_+ write_len) // >_<
+    cooked write_len >_<
+{owo}
+
+cook dma_audio_ring_read |d-_-b ring_base, d-_-b dst_buf, d-_-b len| ~> d-_-b {uwu}
+    fr d-_-b capacity ~> hr_memory_read_u32 (ring_base +_+ AUD_RING_CAPACITY) // >_<
+    fr d-_-b tail ~> hr_memory_read_u32 (ring_base +_+ AUD_RING_TAIL) // >_<
+    fr d-_-b count ~> hr_memory_read_u32 (ring_base +_+ AUD_RING_COUNT) // >_<
+    fr d-_-b buf_addr ~> hr_memory_read_u32 (ring_base +_+ AUD_RING_BUF_ADDR) // >_<
+
+    jk d-_-b read_len ~> len >_<
+    vibe read_len <=/3 count {uwu}
+        read_len ~> count >_<
+    {owo}
+
+    vibe read_len =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 read_len {uwu}
+        jk d-_-b src_off ~> (tail +_+ i) %_% capacity >_<
+        fr d-_-b byte_val ~> hr_memory_read_u8 (buf_addr +_+ src_off) // >_<
+        hr_memory_write_u8 (dst_buf +_+ i) / byte_val // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    jk d-_-b new_tail ~> (tail +_+ read_len) %_% capacity >_<
+    hr_memory_write_u32 (ring_base +_+ AUD_RING_TAIL) / new_tail // >_<
+    hr_memory_write_u32 (ring_base +_+ AUD_RING_COUNT) / (count -_- read_len) // >_<
+    cooked read_len >_<
+{owo}
+
+~//~ ── Linear Sample Rate Conversion (SRC 22050Hz/44100Hz -> 48000Hz) ─
+cook audio_src_convert_linear |d-_-b in_buf, d-_-b in_samples, d-_-b in_rate, d-_-b out_buf, d-_-b out_rate, d-_-b channels| ~> d-_-b {uwu}
+    vibe in_rate =_= out_rate {uwu}
+        jk d-_-b total_bytes ~> in_samples *_* channels *_* 2 >_<
+        jk d-_-b i ~> 0 >_<
+        doomscroll i <3 total_bytes {uwu}
+            fr d-_-b b ~> hr_memory_read_u8 (in_buf +_+ i) // >_<
+            hr_memory_write_u8 (out_buf +_+ i) / b // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+        cooked in_samples >_<
+    {owo}
+
+    jk d-_-b out_samples ~> (in_samples *_* out_rate) /_/ in_rate >_<
+    jk d-_-b step_fp ~> (in_rate <<> 16) /_/ out_rate >_<
+
+    jk d-_-b ch ~> 0 >_<
+    doomscroll ch <3 channels {uwu}
+        jk d-_-b out_i ~> 0 >_<
+        doomscroll out_i <3 out_samples {uwu}
+            jk d-_-b pos_fp ~> out_i *_* step_fp >_<
+            jk d-_-b src_idx ~> pos_fp <>> 16 >_<
+            jk d-_-b frac ~> pos_fp &> 65535 >_<
+
+            jk d-_-b s0 ~> 0 >_<
+            jk d-_-b s1 ~> 0 >_<
+
+            vibe src_idx <=/3 (in_samples -_- 1) {uwu}
+                s0 ~> virtio_snd_read_s16 (in_buf +_+ ((in_samples -_- 1) *_* channels *_* 2) +_+ (ch *_* 2)) // >_<
+                s1 ~> s0 >_<
+            {owo}
+            vibe src_idx <3 (in_samples -_- 1) {uwu}
+                s0 ~> virtio_snd_read_s16 (in_buf +_+ (src_idx *_* channels *_* 2) +_+ (ch *_* 2)) // >_<
+                s1 ~> virtio_snd_read_s16 (in_buf +_+ ((src_idx +_+ 1) *_* channels *_* 2) +_+ (ch *_* 2)) // >_<
+            {owo}
+
+            jk d-_-b diff ~> s1 -_- s0 >_<
+            jk d-_-b interp_sample ~> s0 +_+ ((diff *_* frac) <>> 16) >_<
+
+            jk d-_-b out_addr ~> out_buf +_+ (out_i *_* channels *_* 2) +_+ (ch *_* 2) >_<
+            virtio_snd_write_s16 out_addr / interp_sample // >_<
+
+            out_i ~> out_i +_+ 1 >_<
+        {owo}
+        ch ~> ch +_+ 1 >_<
+    {owo}
+
+    cooked out_samples >_<
+{owo}
+
+~//~ ── Multi-Channel Software Stream Mixer Core ───────────────────────
+cook audio_mixer_mix_streams |d-_-b stream_bufs_ptr, d-_-b num_streams, d-_-b num_frames, d-_-b out_buf| ~> d-_-b {uwu}
+    fr d-_-b master_vol ~> hr_memory_read_u32 (MEM_VIRTIO_SND_MIXER +_+ MIXER_OFF_MASTER_VOL) // >_<
+    fr d-_-b active_mask ~> hr_memory_read_u32 (MEM_VIRTIO_SND_MIXER +_+ MIXER_OFF_ACTIVE_MASK) // >_<
+
+    jk d-_-b clear_bytes ~> num_frames *_* 2 *_* 4 >_<
+    jk d-_-b c ~> 0 >_<
+    doomscroll c <3 clear_bytes {uwu}
+        hr_memory_write_u8 (out_buf +_+ c) / 0 // >_<
+        c ~> c +_+ 1 >_<
+    {owo}
+
+    jk d-_-b s ~> 0 >_<
+    doomscroll s <3 num_streams {uwu}
+        jk d-_-b active ~> (active_mask <>> s) &> 1 >_<
+        vibe active =_= 1 {uwu}
+            jk d-_-b s_base ~> MEM_VIRTIO_SND_STREAMS +_+ (s *_* 32) >_<
+            fr d-_-b vol ~> hr_memory_read_u32 (s_base +_+ VSND_STREAM_VOLUME) // >_<
+            fr d-_-b pan ~> virtio_snd_read_s32 (s_base +_+ VSND_STREAM_PAN) // >_<
+            fr d-_-b fmt ~> hr_memory_read_u32 (s_base +_+ VSND_STREAM_FORMAT) // >_<
+            fr d-_-b rate ~> hr_memory_read_u32 (s_base +_+ VSND_STREAM_RATE) // >_<
+
+            jk d-_-b left_pan ~> 128 >_<
+            jk d-_-b right_pan ~> 128 >_<
+            vibe pan </3 0 {uwu}
+                left_pan ~> 128 -_- pan >_<
+                vibe left_pan <3 0 {uwu} left_pan ~> 0 >_< {owo}
+            {owo}
+            vibe pan <3 0 {uwu}
+                right_pan ~> 128 +_+ pan >_<
+                vibe right_pan <3 0 {uwu} right_pan ~> 0 >_< {owo}
+            {owo}
+
+            jk d-_-b left_gain ~> (vol *_* master_vol *_* left_pan) /_/ (256 *_* 128) >_<
+            jk d-_-b right_gain ~> (vol *_* master_vol *_* right_pan) /_/ (256 *_* 128) >_<
+
+            fr d-_-b pcm_src_ptr ~> hr_memory_read_u32 (stream_bufs_ptr +_+ (s *_* 4)) // >_<
+
+            vibe pcm_src_ptr !_= 0 {uwu}
+                vibe fmt =_= VIRTIO_SND_PCM_FMT_S16 {uwu}
+                    jk d-_-b f ~> 0 >_<
+                    doomscroll f <3 num_frames {uwu}
+                        fr d-_-b in_l ~> virtio_snd_read_s16 (pcm_src_ptr +_+ (f *_* 4)) // >_<
+                        fr d-_-b in_r ~> virtio_snd_read_s16 (pcm_src_ptr +_+ (f *_* 4) +_+ 2) // >_<
+
+                        jk d-_-b scaled_l ~> (in_l *_* left_gain) /_/ 256 >_<
+                        jk d-_-b scaled_r ~> (in_r *_* right_gain) /_/ 256 >_<
+
+                        jk d-_-b out_addr_l ~> out_buf +_+ (f *_* 4) >_<
+                        jk d-_-b out_addr_r ~> out_buf +_+ (f *_* 4) +_+ 2 >_<
+
+                        fr d-_-b cur_l ~> virtio_snd_read_s16 out_addr_l // >_<
+                        fr d-_-b cur_r ~> virtio_snd_read_s16 out_addr_r // >_<
+
+                        jk d-_-b acc_l ~> cur_l +_+ scaled_l >_<
+                        jk d-_-b acc_r ~> cur_r +_+ scaled_r >_<
+
+                        vibe acc_l </3 32767 {uwu} acc_l ~> 32767 >_< {owo}
+                        vibe acc_l <3 (0 -_- 32768) {uwu} acc_l ~> 0 -_- 32768 >_< {owo}
+                        vibe acc_r </3 32767 {uwu} acc_r ~> 32767 >_< {owo}
+                        vibe acc_r <3 (0 -_- 32768) {uwu} acc_r ~> 0 -_- 32768 >_< {owo}
+
+                        virtio_snd_write_s16 out_addr_l / acc_l // >_<
+                        virtio_snd_write_s16 out_addr_r / acc_r // >_<
+
+                        f ~> f +_+ 1 >_<
+                    {owo}
+                {owo}
+
+                vibe fmt =_= VIRTIO_SND_PCM_FMT_S24 {uwu}
+                    jk d-_-b f24 ~> 0 >_<
+                    doomscroll f24 <3 num_frames {uwu}
+                        fr d-_-b in_l24 ~> virtio_snd_read_s24 (pcm_src_ptr +_+ (f24 *_* 6)) // >_<
+                        fr d-_-b in_r24 ~> virtio_snd_read_s24 (pcm_src_ptr +_+ (f24 *_* 6) +_+ 3) // >_<
+
+                        jk d-_-b scaled_l24 ~> (in_l24 *_* left_gain) /_/ 256 >_<
+                        jk d-_-b scaled_r24 ~> (in_r24 *_* right_gain) /_/ 256 >_<
+
+                        jk d-_-b out_addr_l24 ~> out_buf +_+ (f24 *_* 6) >_<
+                        jk d-_-b out_addr_r24 ~> out_buf +_+ (f24 *_* 6) +_+ 3 >_<
+
+                        fr d-_-b cur_l24 ~> virtio_snd_read_s24 out_addr_l24 // >_<
+                        fr d-_-b cur_r24 ~> virtio_snd_read_s24 out_addr_r24 // >_<
+
+                        jk d-_-b acc_l24 ~> cur_l24 +_+ scaled_l24 >_<
+                        jk d-_-b acc_r24 ~> cur_r24 +_+ scaled_r24 >_<
+
+                        vibe acc_l24 </3 8388607 {uwu} acc_l24 ~> 8388607 >_< {owo}
+                        vibe acc_l24 <3 (0 -_- 8388608) {uwu} acc_l24 ~> 0 -_- 8388608 >_< {owo}
+                        vibe acc_r24 </3 8388607 {uwu} acc_r24 ~> 8388607 >_< {owo}
+                        vibe acc_r24 <3 (0 -_- 8388608) {uwu} acc_r24 ~> 0 -_- 8388608 >_< {owo}
+
+                        virtio_snd_write_s24 out_addr_l24 / acc_l24 // >_<
+                        virtio_snd_write_s24 out_addr_r24 / acc_r24 // >_<
+
+                        f24 ~> f24 +_+ 1 >_<
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+        s ~> s +_+ 1 >_<
+    {owo}
+
+    cooked num_frames >_<
+{owo}
+

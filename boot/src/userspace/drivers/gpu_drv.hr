@@ -1,0 +1,377 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  userspace/drivers/gpu_drv.hr — Display & Framebuffer GPU Driver Daemon
+~//~  Runs outside ring 0 as an isolated user-space process daemon.
+~//~  Manages framebuffer memory mapping via SYS_VMO_MAP.
+~//~  Handles VBLANK IRQ for tearing-free page flipping (zero polling).
+~//~  Receives render commands from client applications via IPC port.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Syscall Numbers ─────────────────────────────────────────────
+og d-_-b SYS_PORT_SEND    ~> 52 >_<
+og d-_-b SYS_PORT_RECV    ~> 53 >_<
+og d-_-b SYS_PORT_CREATE  ~> 57 >_<
+og d-_-b SYS_PORT_GET_CAP ~> 58 >_<
+og d-_-b SYS_VMO_LOAN     ~> 65 >_<
+og d-_-b SYS_VMO_RECLAIM  ~> 66 >_<
+og d-_-b SYS_VMO_UNMAP    ~> 67 >_<
+og d-_-b SYS_VMO_TRANSFER ~> 68 >_<
+og d-_-b SYS_IRQ_ATTACH   ~> 75 >_<
+og d-_-b SYS_IRQ_WAIT     ~> 76 >_<
+og d-_-b SYS_IRQ_ACK      ~> 77 >_<
+og d-_-b SYS_VMO_CREATE   ~> 80 >_<
+og d-_-b SYS_VMO_MAP      ~> 81 >_<
+
+~//~ ── VMO Capability & Mapping Flags ──────────────────────────────
+og d-_-b VMO_FLAG_READABLE   ~> 1 >_<
+og d-_-b VMO_FLAG_WRITABLE   ~> 2 >_<
+og d-_-b VMO_FLAG_SHARED     ~> 4 >_<
+og d-_-b VMO_FLAG_PINNED     ~> 8 >_<
+og d-_-b PTE_NX              ~> (1 <<> 63) >_<
+og d-_-b PTE_USER_RW         ~> (7 |> PTE_NX) >_<
+
+~//~ ── GPU Hardware & VBLANK IRQ Constants ─────────────────────────
+og d-_-b GPU_VBLANK_IRQ      ~> 16 >_<
+og d-_-b MSG_TYPE_IRQ        ~> 65 >_<
+
+~//~ ── Framebuffer Geometry (1024x768 32-bit ARGB) ─────────────────
+og d-_-b FB_WIDTH            ~> 1024 >_<
+og d-_-b FB_HEIGHT           ~> 768 >_<
+og d-_-b FB_BPP              ~> 4 >_<
+og d-_-b FB_PITCH            ~> 4096 >_<    ~//~ 1024 * 4
+og d-_-b FB_SIZE_BYTES       ~> 3145728 >_< ~//~ 1024 * 768 * 4 (3MB)
+
+~//~ ── User Virtual Address Spaces for Double-Buffered Scanout ─────
+~//~ Located within standalone user VMA range [0x30000000..0x60000000)
+og d-_-b FB_FRONT_VADDR      ~> 1325400064 >_< ~//~ 0x4F000000
+og d-_-b FB_BACK_VADDR       ~> 1329594368 >_< ~//~ 0x4F400000
+
+~//~ ── IPC GPU Render Commands ─────────────────────────────────────
+og d-_-b GPU_CMD_CREATE_SURFACE ~> 1 >_<
+og d-_-b GPU_CMD_FILL_RECT      ~> 2 >_<
+og d-_-b GPU_CMD_BLIT_SURFACE   ~> 3 >_<
+og d-_-b GPU_CMD_CLEAR          ~> 4 >_<
+og d-_-b GPU_CMD_PAGE_FLIP      ~> 5 >_<
+og d-_-b GPU_CMD_GET_FB_INFO    ~> 6 >_<
+og d-_-b GPU_CMD_QUERY_CAPS     ~> 7 >_<
+og d-_-b GPU_CMD_FLUSH_RECT     ~> 8 >_<
+og d-_-b GPU_CMD_SELFTEST_3D    ~> 9 >_<
+og d-_-b GPU_RESP_OK            ~> 100 >_<
+og d-_-b GPU_RESP_ERR           ~> 101 >_<
+
+~//~ ── GPU Driver State Layout (64 bytes at MEM_GPU_DRV_STATE) ─────
+~//~   offset  0: port_id           (4 bytes) — IPC port
+~//~   offset  4: pid               (4 bytes) — process ID of driver daemon
+~//~   offset  8: fb_vmo_front      (4 bytes) — front buffer VMO ID
+~//~   offset 12: fb_vmo_back       (4 bytes) — back buffer VMO ID
+~//~   offset 16: active_buffer     (4 bytes) — 0 = front, 1 = back
+~//~   offset 20: vblank_count      (4 bytes) — total VBLANK IRQ events
+~//~   offset 24: frames_presented  (4 bytes) — total frames flipped
+~//~   offset 28: render_cmds_count (4 bytes) — total render commands executed
+~//~   offset 32: running           (4 bytes) — daemon active flag
+og d-_-b MEM_GPU_DRV_STATE       ~> 8487264 >_<
+og d-_-b MEM_GPU_IPC_BUF         ~> 8487328 >_<
+
+~//~ ── FFI declarations for User-Space Runtime & Syscalls ──────────
+jailbreak {{rust}} {uwu}
+    cook hr_memory_write_u8 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u8 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u32 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u32 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memcpy |d-_-b dst, d-_-b src, d-_-b len| >_<
+    cook port_create |d-_-b owner_pid| ~> d-_-b >_<
+    cook port_get_cap |d-_-b port_id| ~> d-_-b >_<
+    cook port_lookup_cap_for_pid |d-_-b port_id, d-_-b holder_pid, d-_-b req_rights| ~> d-_-b >_<
+    cook port_recv |d-_-b port_id, d-_-b caller_pid, d-_-b cap, d-_-b out0, d-_-b out1, d-_-b out2, d-_-b out3, d-_-b out4| ~> d-_-b >_<
+    cook port_send |d-_-b port_id, d-_-b sender_pid, d-_-b cap, d-_-b msg_type, d-_-b p0, d-_-b p1, d-_-b p2, d-_-b p3| ~> d-_-b >_<
+    cook vmo_create_obj |d-_-b owner_pid, d-_-b size_bytes, d-_-b flags| ~> d-_-b >_<
+    cook vmo_map_obj |d-_-b vmo_id, d-_-b target_pid, d-_-b target_vaddr, d-_-b flags| ~> d-_-b >_<
+    cook vmo_unmap_obj |d-_-b target_pid, d-_-b target_vaddr, d-_-b size_bytes| ~> d-_-b >_<
+    cook vmo_transfer_obj |d-_-b vmo_id, d-_-b sender_pid, d-_-b target_pid, d-_-b receiver_vaddr| ~> d-_-b >_<
+    cook irq_attach |d-_-b irq_num, d-_-b port_id| ~> d-_-b >_<
+    cook irq_wait |d-_-b irq_num, d-_-b caller_pid| ~> d-_-b >_<
+    cook irq_ack |d-_-b irq_num| ~> d-_-b >_<
+    cook proc_add_port |d-_-b pid, d-_-b port_id| >_<
+    cook proc_get_port |d-_-b pid| ~> d-_-b >_<
+    cook userslice_check_read |d-_-b pid, d-_-b ptr, d-_-b len| ~> d-_-b >_<
+    cook hr_gpu_backend_kind || ~> d-_-b >_<
+    cook hr_gpu_width || ~> d-_-b >_<
+    cook hr_gpu_height || ~> d-_-b >_<
+    cook hr_gpu_features || ~> d-_-b >_<
+    cook hr_gpu_capset_mask || ~> d-_-b >_<
+    cook hr_gpu_last_fence || ~> d-_-b >_<
+    cook hr_gpu_flush_rect |d-_-b x, d-_-b y, d-_-b width, d-_-b height| ~> d-_-b >_<
+    cook hr_gpu_page_flip || ~> d-_-b >_<
+    cook hr_gpu_selftest_virgl || ~> d-_-b >_<
+{owo}
+
+cook gpu_drv_reply |d-_-b sender_pid, d-_-b driver_pid, d-_-b fallback_cap, d-_-b msg_type, d-_-b r0, d-_-b r1, d-_-b r2, d-_-b r3| {uwu}
+    vibe sender_pid <=3 0 {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b reply_port ~> proc_get_port sender_pid // >_<
+    vibe reply_port </3 0 {uwu}
+        fr d-_-b reply_cap ~> port_lookup_cap_for_pid reply_port / driver_pid / 2 // >_<
+        vibe reply_cap !_= 0 {uwu}
+            port_send reply_port / driver_pid / reply_cap / msg_type / r0 / r1 / r2 / r3 // >_<
+            cooked >_<
+        {owo}
+    {owo}
+    port_send sender_pid / driver_pid / fallback_cap / msg_type / r0 / r1 / r2 / r3 // >_<
+{owo}
+
+~//~ ── Initialize the userspace GPU Driver Daemon ──────────────────
+cook gpu_drv_init |d-_-b driver_pid| ~> d-_-b {uwu}
+    fr d-_-b port_id ~> port_create driver_pid // >_<
+    vibe port_id <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    irq_attach GPU_VBLANK_IRQ / port_id // >_<
+
+    fr d-_-b vmo_front ~> vmo_create_obj driver_pid / FB_SIZE_BYTES / (VMO_FLAG_READABLE |> VMO_FLAG_WRITABLE |> VMO_FLAG_SHARED) // >_<
+    vibe vmo_front <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b vmo_back ~> vmo_create_obj driver_pid / FB_SIZE_BYTES / (VMO_FLAG_READABLE |> VMO_FLAG_WRITABLE |> VMO_FLAG_SHARED) // >_<
+    vibe vmo_back <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b map_front ~> vmo_map_obj vmo_front / driver_pid / FB_FRONT_VADDR / PTE_USER_RW // >_<
+    vibe map_front <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b map_back ~> vmo_map_obj vmo_back / driver_pid / FB_BACK_VADDR / PTE_USER_RW // >_<
+    vibe map_back <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    hr_memory_write_u32 MEM_GPU_DRV_STATE / port_id // >_<
+    hr_memory_write_u32 (MEM_GPU_DRV_STATE +_+ 4) / driver_pid // >_<
+    hr_memory_write_u32 (MEM_GPU_DRV_STATE +_+ 8) / vmo_front // >_<
+    hr_memory_write_u32 (MEM_GPU_DRV_STATE +_+ 12) / vmo_back // >_<
+    hr_memory_write_u32 (MEM_GPU_DRV_STATE +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (MEM_GPU_DRV_STATE +_+ 20) / 0 // >_<
+    hr_memory_write_u32 (MEM_GPU_DRV_STATE +_+ 24) / 0 // >_<
+    hr_memory_write_u32 (MEM_GPU_DRV_STATE +_+ 28) / 0 // >_<
+    hr_memory_write_u32 (MEM_GPU_DRV_STATE +_+ 32) / 1 // >_<
+    hr_memory_write_u32 (MEM_GPU_DRV_STATE +_+ 36) / 0 // >_<
+
+    proc_add_port driver_pid / port_id // >_<
+    cooked port_id >_<
+{owo}
+
+~//~ ── Fill Rectangle on Back Buffer ───────────────────────────────
+cook gpu_drv_fill_rect |d-_-b rx, d-_-b ry, d-_-b rw, d-_-b rh, d-_-b color| {uwu}
+    vibe (rw <=3 0) ||> (rh <=3 0) {uwu}
+        cooked >_<
+    {owo}
+    jk d-_-b x ~> rx >_<
+    jk d-_-b w ~> rw >_<
+    vibe x <3 0 {uwu}
+        w ~> w +_+ x >_<
+        x ~> 0 >_<
+    {owo}
+    jk d-_-b y ~> ry >_<
+    jk d-_-b h ~> rh >_<
+    vibe y <3 0 {uwu}
+        h ~> h +_+ y >_<
+        y ~> 0 >_<
+    {owo}
+    vibe (w <=3 0) ||> (h <=3 0) ||> (x <=/3 FB_WIDTH) ||> (y <=/3 FB_HEIGHT) {uwu}
+        cooked >_<
+    {owo}
+    vibe w </3 (FB_WIDTH -_- x) {uwu}
+        w ~> FB_WIDTH -_- x >_<
+    {owo}
+    vibe h </3 (FB_HEIGHT -_- y) {uwu}
+        h ~> FB_HEIGHT -_- y >_<
+    {owo}
+
+    fr d-_-b back_base ~> FB_BACK_VADDR >_<
+    jk d-_-b row ~> 0 >_<
+    doomscroll row <3 h {uwu}
+        fr d-_-b row_addr ~> back_base +_+ ((y +_+ row) *_* FB_PITCH) +_+ (x *_* FB_BPP) >_<
+        jk d-_-b col ~> 0 >_<
+        doomscroll col <3 w {uwu}
+            hr_memory_write_u32 (row_addr +_+ col *_* 4) / color // >_<
+            col ~> col +_+ 1 >_<
+        {owo}
+        row ~> row +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Clear Back Buffer with Solid Color ──────────────────────────
+cook gpu_drv_clear |d-_-b color| {uwu}
+    fr d-_-b total_pixels ~> FB_WIDTH *_* FB_HEIGHT >_<
+    fr d-_-b back_base ~> FB_BACK_VADDR >_<
+    jk d-_-b pi ~> 0 >_<
+    doomscroll pi <3 total_pixels {uwu}
+        hr_memory_write_u32 (back_base +_+ pi *_* 4) / color // >_<
+        pi ~> pi +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Blit Surface Rect from User VMO to Back Buffer ──────────────
+cook gpu_drv_blit_surface |d-_-b src_addr, d-_-b dx, d-_-b dy, d-_-b w, d-_-b h| ~> d-_-b {uwu}
+    vibe (src_addr <=3 0) ||> (dx <3 0) ||> (dy <3 0) ||> (w <=3 0) ||> (h <=3 0) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe (dx <=/3 FB_WIDTH) ||> (dy <=/3 FB_HEIGHT) ||> (w </3 (FB_WIDTH -_- dx)) ||> (h </3 (FB_HEIGHT -_- dy)) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b back_base ~> FB_BACK_VADDR >_<
+    fr d-_-b row_bytes ~> w *_* FB_BPP >_<
+    jk d-_-b row ~> 0 >_<
+    doomscroll row <3 h {uwu}
+        fr d-_-b dst_row ~> back_base +_+ ((dy +_+ row) *_* FB_PITCH) +_+ (dx *_* FB_BPP) >_<
+        fr d-_-b src_row ~> src_addr +_+ (row *_* row_bytes) >_<
+        hr_memcpy dst_row / src_row / row_bytes // >_<
+        row ~> row +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Tearing-Free Page Flip on VBLANK IRQ ────────────────────────
+cook gpu_drv_page_flip || ~> d-_-b {uwu}
+    fr d-_-b driver_pid ~> hr_memory_read_u32 (MEM_GPU_DRV_STATE +_+ 4) // >_<
+
+    vibe (hr_memory_read_u32 (MEM_GPU_DRV_STATE +_+ 36) //) !_= 0 {uwu}
+        fr d-_-b hw_rc ~> hr_gpu_page_flip // >_<
+        vibe hw_rc <3 0 {uwu}
+            cooked hw_rc >_<
+        {owo}
+    {owo} mid {uwu}
+        irq_wait GPU_VBLANK_IRQ / driver_pid // >_<
+        irq_ack GPU_VBLANK_IRQ // >_<
+        hr_memcpy FB_FRONT_VADDR / FB_BACK_VADDR / FB_SIZE_BYTES // >_<
+    {owo}
+
+    fr d-_-b frames ~> hr_memory_read_u32 (MEM_GPU_DRV_STATE +_+ 24) // >_<
+    hr_memory_write_u32 (MEM_GPU_DRV_STATE +_+ 24) / frames +_+ 1 // >_<
+
+    fr d-_-b vb ~> hr_memory_read_u32 (MEM_GPU_DRV_STATE +_+ 20) // >_<
+    hr_memory_write_u32 (MEM_GPU_DRV_STATE +_+ 20) / vb +_+ 1 // >_<
+
+    cooked 0 >_<
+{owo}
+
+~//~ ── Daemon Step (Zero Polling) ──────────────────────────────────
+cook gpu_drv_daemon_step |d-_-b port_id, d-_-b driver_pid| ~> d-_-b {uwu}
+    fr d-_-b cap ~> port_get_cap port_id // >_<
+    fr d-_-b sender ~> port_recv port_id / driver_pid / cap / MEM_GPU_IPC_BUF / (MEM_GPU_IPC_BUF +_+ 4) / (MEM_GPU_IPC_BUF +_+ 8) / (MEM_GPU_IPC_BUF +_+ 12) / (MEM_GPU_IPC_BUF +_+ 16) // >_<
+
+    vibe sender <3 0 {uwu}
+        fr d-_-b wait_res ~> irq_wait GPU_VBLANK_IRQ / driver_pid // >_<
+        vibe wait_res =_= 0 {uwu}
+            fr d-_-b vb ~> hr_memory_read_u32 (MEM_GPU_DRV_STATE +_+ 20) // >_<
+            hr_memory_write_u32 (MEM_GPU_DRV_STATE +_+ 20) / vb +_+ 1 // >_<
+            irq_ack GPU_VBLANK_IRQ // >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b msg_type ~> hr_memory_read_u32 MEM_GPU_IPC_BUF // >_<
+    fr d-_-b p0 ~> hr_memory_read_u32 (MEM_GPU_IPC_BUF +_+ 4) // >_<
+    fr d-_-b p1 ~> hr_memory_read_u32 (MEM_GPU_IPC_BUF +_+ 8) // >_<
+    fr d-_-b p2 ~> hr_memory_read_u32 (MEM_GPU_IPC_BUF +_+ 12) // >_<
+
+    vibe msg_type =_= MSG_TYPE_IRQ {uwu}
+        vibe sender =_= 0 {uwu}
+            fr d-_-b vb ~> hr_memory_read_u32 (MEM_GPU_DRV_STATE +_+ 20) // >_<
+            hr_memory_write_u32 (MEM_GPU_DRV_STATE +_+ 20) / vb +_+ 1 // >_<
+            irq_ack GPU_VBLANK_IRQ // >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    vibe sender =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    vibe msg_type =_= GPU_CMD_CLEAR {uwu}
+        gpu_drv_clear p0 // >_<
+        gpu_drv_reply sender / driver_pid / cap / GPU_RESP_OK / 0 / 0 / 0 / 0 // >_<
+    {owo}
+
+    vibe msg_type =_= GPU_CMD_FILL_RECT {uwu}
+        fr d-_-b rx ~> p0 &> 65535 >_<
+        fr d-_-b ry ~> (p0 <>> 16) &> 65535 >_<
+        fr d-_-b rw ~> p1 &> 65535 >_<
+        fr d-_-b rh ~> (p1 <>> 16) &> 65535 >_<
+        gpu_drv_fill_rect rx / ry / rw / rh / p2 // >_<
+        gpu_drv_reply sender / driver_pid / cap / GPU_RESP_OK / 0 / 0 / 0 / 0 // >_<
+    {owo}
+
+    vibe msg_type =_= GPU_CMD_BLIT_SURFACE {uwu}
+        fr d-_-b bdx ~> p1 &> 65535 >_<
+        fr d-_-b bdy ~> (p1 <>> 16) &> 65535 >_<
+        fr d-_-b bw  ~> p2 &> 65535 >_<
+        fr d-_-b bh  ~> (p2 <>> 16) &> 65535 >_<
+        vibe (bw <=3 0) ||> (bh <=3 0) ||> (bdx <=/3 FB_WIDTH) ||> (bdy <=/3 FB_HEIGHT) ||> (bw </3 (FB_WIDTH -_- bdx)) ||> (bh </3 (FB_HEIGHT -_- bdy)) {uwu}
+            gpu_drv_reply sender / driver_pid / cap / GPU_RESP_ERR / (0 -_- 22) / 0 / 0 / 0 // >_<
+            cooked (0 -_- 22) >_<
+        {owo}
+        fr d-_-b total_bytes ~> bw *_* bh *_* FB_BPP >_<
+        vibe (sender </3 1) &&> (sender !_= driver_pid) &&> ((userslice_check_read sender / p0 / total_bytes //) =_= 0) {uwu}
+            gpu_drv_reply sender / driver_pid / cap / GPU_RESP_ERR / (0 -_- 14) / 0 / 0 / 0 // >_<
+            cooked (0 -_- 14) >_<
+        {owo}
+        fr d-_-b bres ~> gpu_drv_blit_surface p0 / bdx / bdy / bw / bh // >_<
+        gpu_drv_reply sender / driver_pid / cap / GPU_RESP_OK / bres / 0 / 0 / 0 // >_<
+    {owo}
+
+    vibe msg_type =_= GPU_CMD_PAGE_FLIP {uwu}
+        fr d-_-b flip_res ~> gpu_drv_page_flip // >_<
+        gpu_drv_reply sender / driver_pid / cap / GPU_RESP_OK / flip_res / 0 / 0 / 0 // >_<
+    {owo}
+
+    vibe msg_type =_= GPU_CMD_GET_FB_INFO {uwu}
+        jk d-_-b info_w ~> FB_WIDTH >_<
+        jk d-_-b info_h ~> FB_HEIGHT >_<
+        vibe (hr_memory_read_u32 (MEM_GPU_DRV_STATE +_+ 36) //) !_= 0 {uwu}
+            info_w ~> hr_gpu_width // >_<
+            info_h ~> hr_gpu_height // >_<
+        {owo}
+        gpu_drv_reply sender / driver_pid / cap / GPU_RESP_OK / info_w / info_h / (info_w *_* FB_BPP) / FB_BPP // >_<
+    {owo}
+
+    vibe msg_type =_= GPU_CMD_QUERY_CAPS {uwu}
+        gpu_drv_reply sender / driver_pid / cap / GPU_RESP_OK / (hr_gpu_backend_kind //) / (hr_gpu_features //) / (hr_gpu_capset_mask //) / (hr_gpu_last_fence //) // >_<
+    {owo}
+
+    vibe msg_type =_= GPU_CMD_FLUSH_RECT {uwu}
+        fr d-_-b fx ~> p0 &> 65535 >_<
+        fr d-_-b fy ~> (p0 <>> 16) &> 65535 >_<
+        fr d-_-b fw ~> p1 &> 65535 >_<
+        fr d-_-b fh ~> (p1 <>> 16) &> 65535 >_<
+        fr d-_-b frc ~> hr_gpu_flush_rect fx / fy / fw / fh // >_<
+        gpu_drv_reply sender / driver_pid / cap / GPU_RESP_OK / frc / 0 / 0 / 0 // >_<
+    {owo}
+
+    vibe msg_type =_= GPU_CMD_SELFTEST_3D {uwu}
+        fr d-_-b st_rc ~> hr_gpu_selftest_virgl // >_<
+        gpu_drv_reply sender / driver_pid / cap / GPU_RESP_OK / st_rc / 0 / 0 / 0 // >_<
+    {owo}
+
+    fr d-_-b cmds ~> hr_memory_read_u32 (MEM_GPU_DRV_STATE +_+ 28) // >_<
+    hr_memory_write_u32 (MEM_GPU_DRV_STATE +_+ 28) / cmds +_+ 1 // >_<
+
+    cooked 0 >_<
+{owo}
+
+~//~ ── Daemon Main Loop ────────────────────────────────────────────
+cook gpu_drv_main |d-_-b driver_pid| {uwu}
+    fr d-_-b port_id ~> gpu_drv_init driver_pid // >_<
+    vibe port_id <3 0 {uwu}
+        cooked >_<
+    {owo}
+
+    jk d-_-b running ~> hr_memory_read_u32 (MEM_GPU_DRV_STATE +_+ 32) // >_<
+    doomscroll running =_= 1 {uwu}
+        gpu_drv_daemon_step port_id / driver_pid // >_<
+        running ~> hr_memory_read_u32 (MEM_GPU_DRV_STATE +_+ 32) // >_<
+    {owo}
+{owo}

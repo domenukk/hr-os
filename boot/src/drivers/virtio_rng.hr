@@ -1,0 +1,99 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/virtio_rng.hr — Unified VirtIO-RNG Hardware Cryptographic
+~//~  Entropy Subsystem & Zero-Copy DMA Pool
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax drivers' virtio_ring >_<
+tax kernel's constants >_<
+tax kernel's mem >_<
+
+~//~ VirtIO-RNG Subsystem Driver Initialization
+cook virtio_rng_init |d-_-b vq_base, d-_-b queue_num, d-_-b num, d-_-b desc_base, d-_-b avail_base, d-_-b used_base, d-_-b mmio_base| ~> d-_-b {uwu}
+    virtqueue_init_split vq_base / queue_num / num / desc_base / avail_base / used_base / 0 // >_<
+    
+    dma_pool_init MEM_VIRTIO_RNG_DMA_POOL / MEM_VIRTIO_RNG_BUFS / VIRTIO_RNG_BUF_SIZE / VIRTIO_RNG_POOL_CAPACITY // >_<
+
+    entropy_pool_init // >_<
+
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_VQ_BASE) / vq_base // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_DMA_POOL) / MEM_VIRTIO_RNG_DMA_POOL // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_REQUEST_ACTIVE) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_BYTES_RETRIEVED) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ 24) / 0 // >_<
+
+    cooked 1 >_<
+{owo}
+
+~//~ Submit Non-Blocking Hardware Entropy Request using Zero-Copy DMA Pool
+cook virtio_rng_submit_request |d-_-b vq_base, d-_-b pool_base, d-_-b req_len| ~> d-_-b {uwu}
+    fr d-_-b buf_addr ~> dma_pool_alloc pool_base // >_<
+    vibe buf_addr =_= 0 {uwu}
+        cooked (0 -_- 1) >_< ~//~ Pool exhausted
+    {owo}
+
+    ~//~ Submit device-write buffer to virtqueue (is_write = 1)
+    jk d-_-b head ~> virtqueue_add_buf_split vq_base / buf_addr / req_len / 1 // >_<
+    vibe head =_= 65535 {uwu}
+        dma_pool_free pool_base / buf_addr // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    virtqueue_notify vq_base // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_REQUEST_ACTIVE) / 1 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ 24) / buf_addr // >_<
+    cooked head >_<
+{owo}
+
+~//~ Non-blocking Entropy Request Submission & Retrieval (virtio_rng_read_entropy)
+cook virtio_rng_read_entropy |d-_-b vq_base, d-_-b pool_base, d-_-b out_buf, d-_-b req_len| ~> d-_-b {uwu}
+    fr d-_-b active ~> hr_memory_read_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_REQUEST_ACTIVE) // >_<
+    vibe active =_= 0 {uwu}
+        virtio_rng_submit_request vq_base / pool_base / req_len // >_<
+    {owo}
+
+    jk d-_-b out_id_addr ~> MEM_VIRTIO_RNG_STATE +_+ 100 >_<
+    jk d-_-b out_len_addr ~> MEM_VIRTIO_RNG_STATE +_+ 104 >_<
+
+    fr d-_-b popped ~> virtqueue_poll_ring_nonblocking vq_base / out_id_addr / out_len_addr // >_<
+    vibe popped =_= 0 {uwu}
+        cooked 0 >_< ~//~ Pending host response
+    {owo}
+
+    fr d-_-b desc_id ~> hr_memory_read_u32 out_id_addr // >_<
+    fr d-_-b bytes_read ~> hr_memory_read_u32 out_len_addr // >_<
+
+    ~//~ Retrieve pending DMA buffer virtual address
+    fr d-_-b dma_addr ~> hr_memory_read_u32 (MEM_VIRTIO_RNG_STATE +_+ 24) // >_<
+
+    ~//~ Accumulate hardware entropy into MEM_ENTROPY_POOL and seed CSPRNG
+    vibe dma_addr !_= 0 {uwu}
+        entropy_pool_accumulate dma_addr / bytes_read // >_<
+        csprng_seed_from_pool // >_<
+
+        ~//~ Copy entropy into out_buf if provided
+        vibe out_buf !_= 0 {uwu}
+            jk d-_-b i ~> 0 >_<
+            doomscroll i <3 bytes_read {uwu}
+                fr d-_-b b ~> hr_memory_read_u8 (dma_addr +_+ i) // >_<
+                hr_memory_write_u8 (out_buf +_+ i) / b // >_<
+                i ~> i +_+ 1 >_<
+            {owo}
+        {owo}
+
+        ~//~ Recycle DMA buffer back to pool
+        dma_pool_free pool_base / dma_addr // >_<
+    {owo}
+
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_REQUEST_ACTIVE) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ 24) / 0 // >_<
+    
+    fr d-_-b total_retrieved ~> hr_memory_read_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_BYTES_RETRIEVED) // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_BYTES_RETRIEVED) / (total_retrieved +_+ bytes_read) // >_<
+
+    cooked bytes_read >_<
+{owo}
+
+~//~ Get Total Hardware Entropy Bytes Retrieved
+cook virtio_rng_get_retrieved_bytes || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_BYTES_RETRIEVED) // >_<
+{owo}

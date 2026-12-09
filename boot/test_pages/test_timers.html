@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>HR-OS E2E Test: JavaScript Timers &amp; Lifecycle</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #0b0f19;
+      color: #e2e8f0;
+      font-family: monospace, sans-serif;
+      padding: 24px;
+      line-height: 1.5;
+    }
+    .header {
+      border-bottom: 2px solid #38bdf8;
+      padding-bottom: 12px;
+      margin-bottom: 20px;
+    }
+    h1 {
+      color: #38bdf8;
+      font-size: 22px;
+      margin-bottom: 6px;
+    }
+    .status-badge {
+      display: inline-block;
+      padding: 4px 10px;
+      background: #0284c7;
+      color: white;
+      font-weight: bold;
+      border-radius: 4px;
+      font-size: 13px;
+    }
+    .container {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      max-width: 760px;
+    }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 16px;
+    }
+    .card-title {
+      color: #a5f3fc;
+      font-size: 16px;
+      font-weight: bold;
+      margin-bottom: 10px;
+      border-bottom: 1px solid #334155;
+      padding-bottom: 4px;
+    }
+    .counter-display {
+      font-size: 36px;
+      font-weight: bold;
+      color: #4ade80;
+      letter-spacing: 2px;
+      padding: 10px;
+      background: #0f172a;
+      border: 1px solid #22c55e;
+      border-radius: 6px;
+      text-align: center;
+      margin: 8px 0;
+    }
+    .progress-track {
+      width: 100%;
+      height: 24px;
+      background: #0f172a;
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid #475569;
+      margin-top: 8px;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #38bdf8, #818cf8);
+      transition: width 0.1s linear;
+    }
+    .btn-group {
+      display: flex;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    button {
+      background: #2563eb;
+      color: white;
+      border: none;
+      padding: 8px 16px;
+      font-size: 14px;
+      font-weight: bold;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #1d4ed8;
+    }
+    .log-box {
+      background: #020617;
+      border: 1px solid #1e293b;
+      border-radius: 4px;
+      padding: 8px 12px;
+      font-size: 12px;
+      color: #94a3b8;
+      max-height: 120px;
+      overflow: hidden;
+      font-family: monospace;
+    }
+    .timeout-banner {
+      background: #065f46;
+      color: #6ee7b7;
+      border: 1px solid #10b981;
+      padding: 10px;
+      border-radius: 6px;
+      font-weight: bold;
+      text-align: center;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>HR-OS Servo Testbed: Timers &amp; Continuous Ticking</h1>
+    <span class="status-badge" id="runtime-status">STATUS: INITIALIZING</span>
+    <span style="margin-left: 10px; color: #94a3b8;">Token: TIMER_VERIFICATION_TOKEN_8831</span>
+  </div>
+
+  <div class="container">
+    <div class="card">
+      <div class="card-title">1. High-Frequency Interval (setInterval @ 100ms)</div>
+      <div class="counter-display" id="interval-counter">0</div>
+      <div class="progress-track">
+        <div class="progress-fill" id="progress-bar"></div>
+      </div>
+      <div class="btn-group">
+        <button id="btn-pause" onclick="toggleTimer()">Pause Timer</button>
+        <button id="btn-reset" onclick="resetCounter()">Reset Counter</button>
+        <button id="btn-turbo" onclick="setSpeed(20)">Turbo (20ms)</button>
+        <button id="btn-normal" onclick="setSpeed(100)">Normal (100ms)</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">2. Delayed Execution (setTimeout Lifecycle)</div>
+      <div id="timeout-msg" class="timeout-banner">
+        🎉 setTimeout(1000ms) FIRED SUCCESSFULLY! DOM UPDATED DYNAMICALLY.
+      </div>
+      <div id="second-timeout-msg" style="margin-top: 8px; color: #cbd5e1; font-size: 13px;">
+        Waiting for secondary timeout (2500ms)...
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">3. Multi-Timer Tick Log</div>
+      <div class="log-box" id="event-log">
+        [INIT] Timer testbed script started.<br>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    var count = 0;
+    var timerInterval = 100;
+    var timerId = null;
+    var isRunning = true;
+    var logBox = document.getElementById('event-log');
+    var counterElem = document.getElementById('interval-counter');
+    var progressElem = document.getElementById('progress-bar');
+    var statusElem = document.getElementById('runtime-status');
+
+    function appendLog(msg) {
+      if (!logBox) return;
+      var entry = document.createElement('div');
+      entry.textContent = "[" + new Date().toISOString().substring(11, 19) + "] " + msg;
+      logBox.appendChild(entry);
+    }
+
+    function tick() {
+      count++;
+      counterElem.textContent = count;
+      var pct = (count % 100);
+      progressElem.style.width = pct + "%";
+
+      if (count % 20 === 0) {
+        appendLog("Interval reached tick " + count);
+      }
+    }
+
+    function startTimer() {
+      if (timerId !== null) clearInterval(timerId);
+      timerId = setInterval(tick, timerInterval);
+      isRunning = true;
+      statusElem.textContent = "STATUS: RUNNING (" + timerInterval + "ms)";
+      statusElem.style.background = "#059669";
+    }
+
+    function toggleTimer() {
+      if (isRunning) {
+        clearInterval(timerId);
+        timerId = null;
+        isRunning = false;
+        document.getElementById('btn-pause').textContent = "Resume Timer";
+        statusElem.textContent = "STATUS: PAUSED";
+        statusElem.style.background = "#d97706";
+        appendLog("Timer paused by user click.");
+      } else {
+        startTimer();
+        document.getElementById('btn-pause').textContent = "Pause Timer";
+        appendLog("Timer resumed.");
+      }
+    }
+
+    function resetCounter() {
+      count = 0;
+      counterElem.textContent = "0";
+      progressElem.style.width = "0%";
+      appendLog("Counter reset to 0.");
+    }
+
+    function setSpeed(ms) {
+      timerInterval = ms;
+      if (isRunning) {
+        startTimer();
+      }
+      appendLog("Timer interval updated to " + ms + "ms");
+    }
+
+    // Start interval
+    startTimer();
+
+    // Single-shot timeouts
+    setTimeout(function() {
+      var banner = document.getElementById('timeout-msg');
+      if (banner) {
+        banner.style.display = 'block';
+      }
+      appendLog("Primary setTimeout(1000ms) executed.");
+    }, 1000);
+
+    setTimeout(function() {
+      var secMsg = document.getElementById('second-timeout-msg');
+      if (secMsg) {
+        secMsg.innerHTML = "<b style='color:#38bdf8'>✓ Secondary setTimeout(2500ms) executed cleanly. Multi-timer queue verified.</b>";
+      }
+      appendLog("Secondary setTimeout(2500ms) executed.");
+    }, 2500);
+  </script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+# Portable workspace Cargo defaults.
+# Note: `--features codegen` discovers LLVM 18 via `llvm-config-18` / `llvm-config` on PATH
+# or an explicit `LLVM_SYS_180_PREFIX` environment variable (e.g. Homebrew `llvm@18` on macOS).
+
+[env]
+RUST_TEST_THREADS = { value = "4", force = false }

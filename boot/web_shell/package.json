@@ -1,0 +1,20 @@
+{
+  "name": "hros-web-shell",
+  "version": "0.1.0",
+  "private": true,
+  "description": "HR-OS Cobalt Classic desktop shell, Window Manager, and 21 built-in applications.",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/domenukk/hr-os",
+    "directory": "boot/web_shell"
+  },
+  "scripts": {
+    "build": "python3 -B build.py",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "terser": "5.36.0",
+    "typescript": "5.6.3"
+  }
+}

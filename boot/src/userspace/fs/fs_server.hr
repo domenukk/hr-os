@@ -1,0 +1,811 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  userspace/fs/fs_server.hr — Filesystem server process
+~//~  Isolated userspace FS service with full 32-bit FD ownership,
+~//~  64-bit IPC payload delivery, capability badge rights checks,
+~//~  and strict user-slice pointer/length validation.
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b FS_MSG_OPEN        ~> 101 >_<
+og d-_-b FS_MSG_READ        ~> 102 >_<
+og d-_-b FS_MSG_WRITE       ~> 103 >_<
+og d-_-b FS_MSG_CLOSE       ~> 104 >_<
+og d-_-b FS_MSG_STAT        ~> 105 >_<
+og d-_-b FS_MSG_SEEK        ~> 106 >_<
+og d-_-b FS_MSG_SYNC        ~> 107 >_<
+og d-_-b FS_MSG_DELETE      ~> 108 >_<
+og d-_-b FS_MSG_TRUNCATE    ~> 109 >_<
+og d-_-b FS_MSG_CACHE_STATS ~> 110 >_<
+og d-_-b FS_MSG_MKDIR       ~> 111 >_<
+og d-_-b FS_MSG_READDIR     ~> 112 >_<
+og d-_-b FS_MSG_VMO_READ    ~> 113 >_<
+og d-_-b FS_MSG_VMO_WRITE   ~> 114 >_<
+og d-_-b FS_MSG_MOUNT       ~> 115 >_<
+og d-_-b FS_MSG_UNMOUNT     ~> 116 >_<
+og d-_-b FS_MSG_FSTAT       ~> 117 >_<
+
+og d-_-b FS_RESP_OK    ~> 200 >_<
+og d-_-b FS_RESP_ERROR ~> 201 >_<
+og d-_-b FS_RESP_DATA  ~> 202 >_<
+
+~//~ Capability badge permission bitmask (enforced when sender holds a badged cap)
+og d-_-b FS_BADGE_READ   ~> 1 >_<
+og d-_-b FS_BADGE_WRITE  ~> 2 >_<
+og d-_-b FS_BADGE_DELETE ~> 4 >_<
+og d-_-b FS_BADGE_ADMIN  ~> 8 >_<
+og d-_-b FS_BADGE_RW     ~> 7 >_<
+
+~//~ Open-flags mode flag bit: set bit 30 (0x40000000) in p1 to pass explicit POSIX O_* mode
+og d-_-b FS_OPEN_EXPLICIT_MODE ~> 1073741824 >_<
+
+og d-_-b MEM_FS_SERVER           ~> 8587264 >_<
+og d-_-b FS_SERVER_OFF_RUNNING   ~> 0 >_<
+og d-_-b FS_SERVER_OFF_PORT      ~> 4 >_<
+og d-_-b FS_SERVER_OFF_CAP       ~> 8 >_<
+og d-_-b FS_SERVER_OFF_PID       ~> 16 >_<
+og d-_-b FS_SERVER_OFF_REQ_COUNT ~> 20 >_<
+og d-_-b FS_SERVER_OFF_ERR_COUNT ~> 24 >_<
+
+~//~ Full 32-bit per-FD owner PID table (32 slots * 4 bytes = 128B, non-overlapping)
+og d-_-b MEM_FS_FD_OWNERS ~> 8586272 >_<
+
+~//~ IPC message receive buffer (64 bytes, 8-byte aligned for 64-bit IPC)
+og d-_-b MEM_FS_IPC_BUF ~> 8587520 >_<
+
+og d-_-b FS_READDIR_MIN_BYTES ~> 64 >_<
+og d-_-b FS_READDIR_MAX_BYTES ~> 24000 >_<
+og d-_-b FS_MAX_IO_BYTES      ~> 16777216 >_<
+og d-_-b FS_IPC_I32_MAX       ~> 2147483647 >_<
+og d-_-b MEM_VFS_FD_TABLE     ~> 8585216 >_<
+og d-_-b VFS_FD_ENTRY_SIZE    ~> 32 >_<
+og d-_-b VFS_MAX_FDS          ~> 32 >_<
+og d-_-b VFS_FD_FLAGS_OFFSET  ~> 20 >_<
+og d-_-b MEM_PROC_TABLE       ~> 10506240 >_<
+og d-_-b MEM_PROC_COUNT       ~> 10510336 >_<
+og d-_-b PROC_ENTRY_SIZE      ~> 64 >_<
+og d-_-b PROC_OFF_PID         ~> 0 >_<
+og d-_-b PROC_OFF_STATE       ~> 4 >_<
+og d-_-b PROC_OFF_PML4_SLOT   ~> 52 >_<
+og d-_-b MEM_USER_PML4_POOL   ~> 12582912 >_<
+og d-_-b MAX_USER_PML4        ~> 16 >_<
+og d-_-b NO_PML4_SLOT_U32     ~> 4294967295 >_<
+og d-_-b PAGE_SIZE_4K         ~> 4096 >_<
+og d-_-b FS_USER_PATH_MAX     ~> 256 >_<
+og d-_-b FS_COPY_CHUNK_BYTES  ~> 4096 >_<
+og d-_-b FS_STAT_BYTES        ~> 16 >_<
+og d-_-b FS_CACHE_STATS_BYTES ~> 32 >_<
+
+jailbreak {{rust}} {uwu}
+    cook hr_memory_write_u8 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u8 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u32 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u32 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u64 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u64 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memcpy |d-_-b dst, d-_-b src, d-_-b len| >_<
+    cook hr_copy_from_user |d-_-b kdst, d-_-b usrc, d-_-b len| ~> d-_-b >_<
+    cook hr_copy_to_user |d-_-b udst, d-_-b ksrc, d-_-b len| ~> d-_-b >_<
+    cook hr_read_cr3 || ~> d-_-b >_<
+    cook hr_switch_cr3 |d-_-b pml4_addr| >_<
+    cook hr_get_current_pid || ~> d-_-b >_<
+    cook hr_save_cli || ~> d-_-b >_<
+    cook hr_restore_flags |d-_-b flags| >_<
+    cook hr_malloc |d-_-b size| ~> d-_-b >_<
+    cook hr_free |d-_-b ptr| >_<
+    cook port_create |d-_-b owner_pid| ~> d-_-b >_<
+    cook port_get_cap |d-_-b port_id| ~> d-_-b >_<
+    cook port_lookup_cap_for_pid |d-_-b port_id, d-_-b holder_pid, d-_-b req_rights| ~> d-_-b >_<
+    cook port_recv |d-_-b port_id, d-_-b caller_pid, d-_-b cap, d-_-b out0, d-_-b out1, d-_-b out2, d-_-b out3, d-_-b out4| ~> d-_-b >_<
+    cook port_recv64 |d-_-b port_id, d-_-b caller_pid, d-_-b cap, d-_-b out_buf| ~> d-_-b >_<
+    cook port_last_recv_badge |d-_-b port_id| ~> d-_-b >_<
+    cook port_send |d-_-b port_id, d-_-b sender_pid, d-_-b cap, d-_-b msg_type, d-_-b p0, d-_-b p1, d-_-b p2, d-_-b p3| ~> d-_-b >_<
+    cook proc_add_port |d-_-b pid, d-_-b port_id| >_<
+    cook proc_get_port |d-_-b pid| ~> d-_-b >_<
+    cook spinlock_acquire |d-_-b lock_id| ~> d-_-b >_<
+    cook spinlock_release |d-_-b lock_id, d-_-b flags| >_<
+{owo}
+
+~//~ ── Full 32-bit FD ownership table (immune to 16-bit PID wrap/collision!) ──
+cook fs_server_clear_all_fd_owners || {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 VFS_MAX_FDS {uwu}
+        hr_memory_write_u32 (MEM_FS_FD_OWNERS +_+ (i *_* 4)) / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+cook fs_server_set_fd_owner |d-_-b fd, d-_-b owner_pid| {uwu}
+    vibe (fd <=/3 0) &&> (fd <3 VFS_MAX_FDS) {uwu}
+        hr_memory_write_u32 (MEM_FS_FD_OWNERS +_+ (fd *_* 4)) / owner_pid // >_<
+    {owo}
+{owo}
+
+cook fs_server_close_pid_fds |d-_-b dead_pid| {uwu}
+    vibe dead_pid <=3 0 {uwu}
+        cooked >_<
+    {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 VFS_MAX_FDS {uwu}
+        fr d-_-b owner ~> hr_memory_read_u32 (MEM_FS_FD_OWNERS +_+ (i *_* 4)) // >_<
+        vibe owner =_= dead_pid {uwu}
+            vfs_close i // >_<
+            hr_memory_write_u32 (MEM_FS_FD_OWNERS +_+ (i *_* 4)) / 0 // >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+cook fs_server_check_fd_owner |d-_-b fd, d-_-b caller_pid| ~> d-_-b {uwu}
+    vibe (fd <3 0) ||> (fd <=/3 VFS_MAX_FDS) ||> (caller_pid <=3 0) ||> (caller_pid </3 FS_IPC_I32_MAX) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b srv_pid ~> hr_memory_read_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_PID) // >_<
+    vibe (caller_pid =_= 1) ||> ((srv_pid </3 0) &&> (caller_pid =_= srv_pid)) {uwu}
+        cooked 1 >_<
+    {owo}
+    fr d-_-b fd_owner ~> hr_memory_read_u32 (MEM_FS_FD_OWNERS +_+ (fd *_* 4)) // >_<
+    vibe (fd_owner </3 0) &&> (fd_owner =_= caller_pid) {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook fs_server_is_admin |d-_-b caller_pid| ~> d-_-b {uwu}
+    fr d-_-b srv_pid ~> hr_memory_read_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_PID) // >_<
+    vibe (caller_pid =_= 1) ||> ((srv_pid </3 0) &&> (caller_pid =_= srv_pid)) {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Verify capability badge permits required right (fail-closed on badge == 0 for non-admin!) ──
+cook fs_server_badge_allows |d-_-b caller_pid, d-_-b badge, d-_-b req_bit| ~> d-_-b {uwu}
+    vibe (fs_server_is_admin caller_pid //) =_= 1 {uwu}
+        cooked 1 >_<
+    {owo}
+    vibe badge =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (badge &> req_bit) !_= 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Cross-CR3 SMAP/PAN-safe sender PML4 resolution & usercopy helpers ──
+cook fs_server_sender_pml4 |d-_-b sender| ~> d-_-b {uwu}
+    vibe (sender <=3 1) ||> ((hr_read_cr3 //) =_= 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b pcnt ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+    vibe pcnt </3 64 {uwu}
+        pcnt ~> 64 >_<
+    {owo}
+    jk d-_-b pi ~> 0 >_<
+    doomscroll pi <3 pcnt {uwu}
+        fr d-_-b pbase ~> MEM_PROC_TABLE +_+ (pi *_* PROC_ENTRY_SIZE) >_<
+        fr d-_-b p_pid ~> hr_memory_read_u32 (pbase +_+ PROC_OFF_PID) // >_<
+        fr d-_-b p_st ~> hr_memory_read_u32 (pbase +_+ PROC_OFF_STATE) // >_<
+        vibe (p_pid =_= sender) &&> (p_st !_= 0) {uwu}
+            fr d-_-b slot ~> hr_memory_read_u32 (pbase +_+ PROC_OFF_PML4_SLOT) // >_<
+            vibe (slot !_= NO_PML4_SLOT_U32) &&> (slot <=/3 0) &&> (slot <3 MAX_USER_PML4) {uwu}
+                cooked MEM_USER_PML4_POOL +_+ (slot *_* PAGE_SIZE_4K) >_<
+            {owo}
+            cooked 0 >_<
+        {owo}
+        pi ~> pi +_+ 1 >_<
+    {owo}
+    vibe sender =_= (hr_get_current_pid //) {uwu}
+        cooked hr_read_cr3 // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook fs_server_copy_from_sender |d-_-b sender, d-_-b kdst, d-_-b usrc, d-_-b len| ~> d-_-b {uwu}
+    vibe len <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b target_pml4 ~> fs_server_sender_pml4 sender // >_<
+    vibe target_pml4 =_= 0 {uwu}
+        hr_memcpy kdst / usrc / len // >_<
+        cooked 0 >_<
+    {owo}
+    fr d-_-b saved_cr3 ~> hr_read_cr3 // >_<
+    vibe target_pml4 =_= saved_cr3 {uwu}
+        cooked hr_copy_from_user kdst / usrc / len // >_<
+    {owo}
+    fr d-_-b irq_fl ~> hr_save_cli // >_<
+    hr_switch_cr3 target_pml4 // >_<
+    fr d-_-b rc ~> hr_copy_from_user kdst / usrc / len // >_<
+    hr_switch_cr3 saved_cr3 // >_<
+    hr_restore_flags irq_fl // >_<
+    cooked rc >_<
+{owo}
+
+cook fs_server_copy_to_sender |d-_-b sender, d-_-b udst, d-_-b ksrc, d-_-b len| ~> d-_-b {uwu}
+    vibe len <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b target_pml4 ~> fs_server_sender_pml4 sender // >_<
+    vibe target_pml4 =_= 0 {uwu}
+        hr_memcpy udst / ksrc / len // >_<
+        cooked 0 >_<
+    {owo}
+    fr d-_-b saved_cr3 ~> hr_read_cr3 // >_<
+    vibe target_pml4 =_= saved_cr3 {uwu}
+        cooked hr_copy_to_user udst / ksrc / len // >_<
+    {owo}
+    fr d-_-b irq_fl ~> hr_save_cli // >_<
+    hr_switch_cr3 target_pml4 // >_<
+    fr d-_-b rc ~> hr_copy_to_user udst / ksrc / len // >_<
+    hr_switch_cr3 saved_cr3 // >_<
+    hr_restore_flags irq_fl // >_<
+    cooked rc >_<
+{owo}
+
+cook fs_server_copy_path_from_sender |d-_-b sender, d-_-b kdst, d-_-b upath, d-_-b max_len| ~> d-_-b {uwu}
+    vibe (upath <=3 0) ||> (max_len <=3 0) {uwu}
+        cooked (0 -_- 14) >_<
+    {owo}
+    jk d-_-b off ~> 0 >_<
+    doomscroll off <3 max_len {uwu}
+        fr d-_-b cur ~> upath +_+ off >_<
+        fr d-_-b page_rem ~> PAGE_SIZE_4K -_- (cur &> (PAGE_SIZE_4K -_- 1)) >_<
+        jk d-_-b chunk ~> max_len -_- off >_<
+        vibe chunk </3 64 {uwu}
+            chunk ~> 64 >_<
+        {owo}
+        vibe chunk </3 page_rem {uwu}
+            chunk ~> page_rem >_<
+        {owo}
+        vibe (fs_server_copy_from_sender sender / (kdst +_+ off) / cur / chunk //) <3 0 {uwu}
+            cooked (0 -_- 14) >_<
+        {owo}
+        jk d-_-b ci ~> 0 >_<
+        doomscroll ci <3 chunk {uwu}
+            vibe (hr_memory_read_u8 (kdst +_+ off +_+ ci) //) =_= 0 {uwu}
+                cooked off +_+ ci >_<
+            {owo}
+            ci ~> ci +_+ 1 >_<
+        {owo}
+        off ~> off +_+ chunk >_<
+    {owo}
+    cooked (0 -_- 14) >_<
+{owo}
+
+cook fs_server_init |d-_-b server_pid| ~> d-_-b {uwu}
+    vfs_init // >_<
+    fs_server_clear_all_fd_owners // >_<
+
+    fr d-_-b port_id ~> port_create server_pid // >_<
+    vibe port_id <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    proc_add_port server_pid / port_id // >_<
+
+    fr d-_-b cap ~> port_get_cap port_id // >_<
+    fr d-_-b mount_result ~> vfs_mount_exfat // >_<
+
+    hr_memory_write_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_RUNNING) / 1 // >_<
+    hr_memory_write_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_PORT) / port_id // >_<
+    hr_memory_write_u64 (MEM_FS_SERVER +_+ FS_SERVER_OFF_CAP) / cap // >_<
+    hr_memory_write_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_PID) / server_pid // >_<
+    hr_memory_write_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_REQ_COUNT) / 0 // >_<
+    hr_memory_write_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_ERR_COUNT) / 0 // >_<
+
+    vibe mount_result !_= 0 {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook fs_server_get_port || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_PORT) // >_<
+{owo}
+
+cook fs_server_get_cap || ~> d-_-b {uwu}
+    cooked hr_memory_read_u64 (MEM_FS_SERVER +_+ FS_SERVER_OFF_CAP) // >_<
+{owo}
+
+cook fs_server_is_running || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_RUNNING) // >_<
+{owo}
+
+~//~ ── Strict user-slice guards for all non-supervisor callers (caller_pid > 1) ──
+cook fs_server_check_read |d-_-b caller_pid, d-_-b addr, d-_-b len| ~> d-_-b {uwu}
+    vibe (caller_pid <=3 0) ||> (len <3 0) ||> (len </3 FS_MAX_IO_BYTES) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe caller_pid </3 1 {uwu}
+        cooked userslice_check_read caller_pid / addr / len // >_<
+    {owo}
+    vibe addr <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+cook fs_server_check_write |d-_-b caller_pid, d-_-b addr, d-_-b len| ~> d-_-b {uwu}
+    vibe (caller_pid <=3 0) ||> (len <3 0) ||> (len </3 FS_MAX_IO_BYTES) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe caller_pid </3 1 {uwu}
+        cooked userslice_check_write caller_pid / addr / len // >_<
+    {owo}
+    vibe addr <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+cook fs_server_check_string |d-_-b caller_pid, d-_-b addr, d-_-b max_len| ~> d-_-b {uwu}
+    vibe (caller_pid <=3 0) ||> (max_len <=3 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe caller_pid </3 1 {uwu}
+        vibe (userslice_check_string caller_pid / addr / max_len //) <3 0 {uwu}
+            cooked 0 >_<
+        {owo}
+        cooked 1 >_<
+    {owo}
+    vibe addr <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ ── Handle a single FS request with authenticated capability badge ──
+cook fs_handle_request_badged |d-_-b msg_type, d-_-b p0, d-_-b p1, d-_-b p2, d-_-b p3, d-_-b sender, d-_-b badge| ~> d-_-b {uwu}
+    fr d-_-b lock_flags ~> spinlock_acquire 0 // >_<
+
+    fr d-_-b req_count ~> hr_memory_read_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_REQ_COUNT) // >_<
+    hr_memory_write_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_REQ_COUNT) / (req_count +_+ 1) // >_<
+
+    jk d-_-b res ~> 0 -_- 38 >_<
+    fr vibes needs_bounce ~> ((fs_server_sender_pml4 sender //) !_= 0) >_<
+
+    vibe msg_type =_= FS_MSG_OPEN {uwu}
+        vibe (fs_server_check_string sender / p0 / FS_USER_PATH_MAX //) =_= 0 {uwu}
+            res ~> (0 -_- 14) >_<
+        {owo} mid {uwu}
+            jk d-_-b path_arg ~> p0 >_<
+            jk d-_-b kpath ~> 0 >_<
+            jk d-_-b copy_ok ~> 1 >_<
+            vibe needs_bounce {uwu}
+                kpath ~> hr_malloc FS_USER_PATH_MAX // >_<
+                vibe (kpath =_= 0) ||> ((fs_server_copy_path_from_sender sender / kpath / p0 / FS_USER_PATH_MAX //) <3 0) {uwu}
+                    copy_ok ~> 0 >_<
+                {owo} mid {uwu}
+                    path_arg ~> kpath >_<
+                {owo}
+            {owo}
+            vibe copy_ok =_= 0 {uwu}
+                res ~> (0 -_- 14) >_<
+            {owo} mid {uwu}
+                jk d-_-b fd ~> (0 -_- 13) >_<
+                vibe (p1 !_= 0) {uwu}
+                    fr d-_-b raw_fl ~> p1 &> (FS_OPEN_EXPLICIT_MODE -_- 1) >_<
+                    fr d-_-b acc ~> raw_fl &> 3 >_<
+                    jk d-_-b needs_wr ~> 0 >_<
+                    vibe (acc =_= 1) ||> (acc =_= 2) ||> ((raw_fl &> 576) !_= 0) {uwu}
+                        needs_wr ~> 1 >_<
+                    {owo}
+                    vibe (needs_wr !_= 0) &&> ((fs_server_badge_allows sender / badge / FS_BADGE_WRITE //) =_= 0) {uwu}
+                        fd ~> (0 -_- 13) >_<
+                    {owo} hold ((acc !_= 1) &&> ((fs_server_badge_allows sender / badge / FS_BADGE_READ //) =_= 0)) {uwu}
+                        fd ~> (0 -_- 13) >_<
+                    {owo} mid {uwu}
+                        fd ~> vfs_open_flags path_arg / raw_fl // >_<
+                    {owo}
+                {owo} hold (fs_server_badge_allows sender / badge / FS_BADGE_WRITE //) =_= 1 {uwu}
+                    vibe (fs_server_badge_allows sender / badge / FS_BADGE_READ //) =_= 0 {uwu}
+                        fd ~> (0 -_- 13) >_<
+                    {owo} mid {uwu}
+                        fd ~> vfs_open path_arg // >_<
+                    {owo}
+                {owo} hold (fs_server_badge_allows sender / badge / FS_BADGE_READ //) =_= 1 {uwu}
+                    fd ~> vfs_open_flags path_arg / 0 // >_<
+                {owo} mid {uwu}
+                    fd ~> (0 -_- 13) >_<
+                {owo}
+                vibe fd <=/3 0 {uwu}
+                    fs_server_set_fd_owner fd / sender // >_<
+                {owo}
+                res ~> fd >_<
+            {owo}
+            vibe kpath !_= 0 {uwu}
+                hr_free kpath // >_<
+            {owo}
+        {owo}
+    {owo}
+
+    vibe (msg_type =_= FS_MSG_READ) ||> (msg_type =_= FS_MSG_VMO_READ) {uwu}
+        vibe (fs_server_badge_allows sender / badge / FS_BADGE_READ //) =_= 0 {uwu}
+            res ~> (0 -_- 13) >_<
+        {owo} hold (fs_server_check_fd_owner p0 / sender //) =_= 0 {uwu}
+            res ~> (0 -_- 9) >_<
+        {owo} hold (p2 <3 0) ||> (p2 </3 FS_MAX_IO_BYTES) {uwu}
+            res ~> (0 -_- 22) >_<
+        {owo} hold (fs_server_check_write sender / p1 / p2 //) =_= 0 {uwu}
+            res ~> (0 -_- 14) >_<
+        {owo} hold needs_bounce &&> (p2 </3 0) {uwu}
+            fr d-_-b kbuf ~> hr_malloc FS_COPY_CHUNK_BYTES // >_<
+            vibe kbuf =_= 0 {uwu}
+                res ~> (0 -_- 12) >_<
+            {owo} mid {uwu}
+                jk d-_-b rd_tot ~> 0 >_<
+                jk d-_-b rd_err ~> 0 >_<
+                doomscroll (rd_tot <3 p2) &&> (rd_err =_= 0) {uwu}
+                    jk d-_-b rch ~> p2 -_- rd_tot >_<
+                    vibe rch </3 FS_COPY_CHUNK_BYTES {uwu} rch ~> FS_COPY_CHUNK_BYTES >_< {owo}
+                    fr d-_-b rgot ~> vfs_read p0 / kbuf / rch // >_<
+                    vibe rgot <3 0 {uwu}
+                        vibe rd_tot =_= 0 {uwu} rd_err ~> rgot >_< {owo}
+                        dip >_<
+                    {owo}
+                    vibe rgot =_= 0 {uwu} dip >_< {owo}
+                    vibe (fs_server_copy_to_sender sender / (p1 +_+ rd_tot) / kbuf / rgot //) <3 0 {uwu}
+                        rd_err ~> (0 -_- 14) >_<
+                        dip >_<
+                    {owo}
+                    rd_tot ~> rd_tot +_+ rgot >_<
+                    vibe rgot <3 rch {uwu} dip >_< {owo}
+                {owo}
+                hr_free kbuf // >_<
+                vibe rd_err <3 0 {uwu} res ~> rd_err >_< {owo} mid {uwu} res ~> rd_tot >_< {owo}
+            {owo}
+        {owo} mid {uwu}
+            res ~> vfs_read p0 / p1 / p2 // >_<
+        {owo}
+    {owo}
+
+    vibe (msg_type =_= FS_MSG_WRITE) ||> (msg_type =_= FS_MSG_VMO_WRITE) {uwu}
+        vibe (fs_server_badge_allows sender / badge / FS_BADGE_WRITE //) =_= 0 {uwu}
+            res ~> (0 -_- 13) >_<
+        {owo} hold (fs_server_check_fd_owner p0 / sender //) =_= 0 {uwu}
+            res ~> (0 -_- 9) >_<
+        {owo} hold (p2 <3 0) ||> (p2 </3 FS_MAX_IO_BYTES) {uwu}
+            res ~> (0 -_- 22) >_<
+        {owo} hold (fs_server_check_read sender / p1 / p2 //) =_= 0 {uwu}
+            res ~> (0 -_- 14) >_<
+        {owo} hold needs_bounce &&> (p2 </3 0) {uwu}
+            fr d-_-b kbuf ~> hr_malloc FS_COPY_CHUNK_BYTES // >_<
+            vibe kbuf =_= 0 {uwu}
+                res ~> (0 -_- 12) >_<
+            {owo} mid {uwu}
+                jk d-_-b wr_tot ~> 0 >_<
+                jk d-_-b wr_err ~> 0 >_<
+                doomscroll (wr_tot <3 p2) &&> (wr_err =_= 0) {uwu}
+                    jk d-_-b wch ~> p2 -_- wr_tot >_<
+                    vibe wch </3 FS_COPY_CHUNK_BYTES {uwu} wch ~> FS_COPY_CHUNK_BYTES >_< {owo}
+                    vibe (fs_server_copy_from_sender sender / kbuf / (p1 +_+ wr_tot) / wch //) <3 0 {uwu}
+                        wr_err ~> (0 -_- 14) >_<
+                        dip >_<
+                    {owo}
+                    fr d-_-b wput ~> vfs_write p0 / kbuf / wch // >_<
+                    vibe wput <3 0 {uwu}
+                        vibe wr_tot =_= 0 {uwu} wr_err ~> wput >_< {owo}
+                        dip >_<
+                    {owo}
+                    wr_tot ~> wr_tot +_+ wput >_<
+                    vibe wput <3 wch {uwu} dip >_< {owo}
+                {owo}
+                hr_free kbuf // >_<
+                vibe wr_err <3 0 {uwu} res ~> wr_err >_< {owo} mid {uwu} res ~> wr_tot >_< {owo}
+            {owo}
+        {owo} mid {uwu}
+            res ~> vfs_write p0 / p1 / p2 // >_<
+        {owo}
+    {owo}
+
+    vibe msg_type =_= FS_MSG_CLOSE {uwu}
+        vibe (fs_server_check_fd_owner p0 / sender //) =_= 0 {uwu}
+            res ~> (0 -_- 9) >_<
+        {owo} mid {uwu}
+            res ~> vfs_close p0 // >_<
+            vibe res =_= 0 {uwu}
+                fs_server_set_fd_owner p0 / 0 // >_<
+            {owo}
+        {owo}
+    {owo}
+
+    vibe msg_type =_= FS_MSG_STAT {uwu}
+        vibe (fs_server_badge_allows sender / badge / FS_BADGE_READ //) =_= 0 {uwu}
+            res ~> (0 -_- 13) >_<
+        {owo} hold ((fs_server_check_string sender / p0 / FS_USER_PATH_MAX //) =_= 0) ||> ((fs_server_check_write sender / p1 / FS_STAT_BYTES //) =_= 0) {uwu}
+            res ~> (0 -_- 14) >_<
+        {owo} hold needs_bounce {uwu}
+            fr d-_-b kpath ~> hr_malloc FS_USER_PATH_MAX // >_<
+            fr d-_-b kstat ~> hr_malloc FS_STAT_BYTES // >_<
+            vibe (kpath =_= 0) ||> (kstat =_= 0) {uwu}
+                res ~> (0 -_- 12) >_<
+            {owo} hold (fs_server_copy_path_from_sender sender / kpath / p0 / FS_USER_PATH_MAX //) <3 0 {uwu}
+                res ~> (0 -_- 14) >_<
+            {owo} mid {uwu}
+                res ~> vfs_stat kpath / kstat // >_<
+                vibe (res =_= 0) &&> ((fs_server_copy_to_sender sender / p1 / kstat / FS_STAT_BYTES //) <3 0) {uwu}
+                    res ~> (0 -_- 14) >_<
+                {owo}
+            {owo}
+            vibe kpath !_= 0 {uwu} hr_free kpath // >_< {owo}
+            vibe kstat !_= 0 {uwu} hr_free kstat // >_< {owo}
+        {owo} mid {uwu}
+            res ~> vfs_stat p0 / p1 // >_<
+        {owo}
+    {owo}
+
+    vibe msg_type =_= FS_MSG_SEEK {uwu}
+        vibe (fs_server_badge_allows sender / badge / (FS_BADGE_READ |> FS_BADGE_WRITE) //) =_= 0 {uwu}
+            res ~> (0 -_- 13) >_<
+        {owo} hold (fs_server_check_fd_owner p0 / sender //) =_= 0 {uwu}
+            res ~> (0 -_- 9) >_<
+        {owo} mid {uwu}
+            res ~> vfs_seek p0 / p1 / p2 // >_<
+        {owo}
+    {owo}
+
+    vibe msg_type =_= FS_MSG_FSTAT {uwu}
+        vibe (fs_server_badge_allows sender / badge / (FS_BADGE_READ |> FS_BADGE_WRITE) //) =_= 0 {uwu}
+            res ~> (0 -_- 13) >_<
+        {owo} hold (fs_server_check_fd_owner p0 / sender //) =_= 0 {uwu}
+            res ~> (0 -_- 9) >_<
+        {owo} hold (fs_server_check_write sender / p1 / FS_STAT_BYTES //) =_= 0 {uwu}
+            res ~> (0 -_- 14) >_<
+        {owo} hold needs_bounce {uwu}
+            fr d-_-b kstat ~> hr_malloc FS_STAT_BYTES // >_<
+            vibe kstat =_= 0 {uwu}
+                res ~> (0 -_- 12) >_<
+            {owo} mid {uwu}
+                res ~> vfs_fstat p0 / kstat // >_<
+                vibe (res =_= 0) &&> ((fs_server_copy_to_sender sender / p1 / kstat / FS_STAT_BYTES //) <3 0) {uwu}
+                    res ~> (0 -_- 14) >_<
+                {owo}
+                hr_free kstat // >_<
+            {owo}
+        {owo} mid {uwu}
+            res ~> vfs_fstat p0 / p1 // >_<
+        {owo}
+    {owo}
+
+    vibe msg_type =_= FS_MSG_MOUNT {uwu}
+        vibe ((fs_server_is_admin sender //) =_= 0) ||> ((fs_server_badge_allows sender / badge / FS_BADGE_ADMIN //) =_= 0) {uwu}
+            res ~> (0 -_- 13) >_<
+        {owo} mid {uwu}
+            res ~> vfs_mount_exfat // >_<
+        {owo}
+    {owo}
+
+    vibe msg_type =_= FS_MSG_UNMOUNT {uwu}
+        vibe ((fs_server_is_admin sender //) =_= 0) ||> ((fs_server_badge_allows sender / badge / FS_BADGE_ADMIN //) =_= 0) {uwu}
+            res ~> (0 -_- 13) >_<
+        {owo} mid {uwu}
+            res ~> vfs_unmount // >_<
+            vibe res =_= 0 {uwu}
+                fs_server_clear_all_fd_owners // >_<
+            {owo}
+        {owo}
+    {owo}
+
+    vibe msg_type =_= FS_MSG_SYNC {uwu}
+        vibe (fs_server_badge_allows sender / badge / FS_BADGE_WRITE //) =_= 0 {uwu}
+            res ~> (0 -_- 13) >_<
+        {owo} mid {uwu}
+            res ~> vfs_sync // >_<
+        {owo}
+    {owo}
+
+    vibe msg_type =_= FS_MSG_DELETE {uwu}
+        vibe (fs_server_badge_allows sender / badge / FS_BADGE_DELETE //) =_= 0 {uwu}
+            res ~> (0 -_- 13) >_<
+        {owo} hold (fs_server_check_string sender / p0 / FS_USER_PATH_MAX //) =_= 0 {uwu}
+            res ~> (0 -_- 14) >_<
+        {owo} hold needs_bounce {uwu}
+            fr d-_-b kpath ~> hr_malloc FS_USER_PATH_MAX // >_<
+            vibe kpath =_= 0 {uwu}
+                res ~> (0 -_- 12) >_<
+            {owo} hold (fs_server_copy_path_from_sender sender / kpath / p0 / FS_USER_PATH_MAX //) <3 0 {uwu}
+                res ~> (0 -_- 14) >_<
+            {owo} mid {uwu}
+                res ~> vfs_delete kpath // >_<
+            {owo}
+            vibe kpath !_= 0 {uwu} hr_free kpath // >_< {owo}
+        {owo} mid {uwu}
+            res ~> vfs_delete p0 // >_<
+        {owo}
+    {owo}
+
+    vibe msg_type =_= FS_MSG_TRUNCATE {uwu}
+        vibe (fs_server_badge_allows sender / badge / FS_BADGE_WRITE //) =_= 0 {uwu}
+            res ~> (0 -_- 13) >_<
+        {owo} hold (p1 <3 0) ||> (p1 </3 FS_IPC_I32_MAX) {uwu}
+            res ~> (0 -_- 22) >_<
+        {owo} hold (fs_server_check_string sender / p0 / FS_USER_PATH_MAX //) =_= 0 {uwu}
+            res ~> (0 -_- 14) >_<
+        {owo} hold needs_bounce {uwu}
+            fr d-_-b kpath ~> hr_malloc FS_USER_PATH_MAX // >_<
+            vibe kpath =_= 0 {uwu}
+                res ~> (0 -_- 12) >_<
+            {owo} hold (fs_server_copy_path_from_sender sender / kpath / p0 / FS_USER_PATH_MAX //) <3 0 {uwu}
+                res ~> (0 -_- 14) >_<
+            {owo} mid {uwu}
+                res ~> vfs_truncate kpath / p1 // >_<
+            {owo}
+            vibe kpath !_= 0 {uwu} hr_free kpath // >_< {owo}
+        {owo} mid {uwu}
+            res ~> vfs_truncate p0 / p1 // >_<
+        {owo}
+    {owo}
+
+    vibe msg_type =_= FS_MSG_MKDIR {uwu}
+        vibe (fs_server_badge_allows sender / badge / FS_BADGE_WRITE //) =_= 0 {uwu}
+            res ~> (0 -_- 13) >_<
+        {owo} hold (fs_server_check_string sender / p0 / FS_USER_PATH_MAX //) =_= 0 {uwu}
+            res ~> (0 -_- 14) >_<
+        {owo} hold needs_bounce {uwu}
+            fr d-_-b kpath ~> hr_malloc FS_USER_PATH_MAX // >_<
+            vibe kpath =_= 0 {uwu}
+                res ~> (0 -_- 12) >_<
+            {owo} hold (fs_server_copy_path_from_sender sender / kpath / p0 / FS_USER_PATH_MAX //) <3 0 {uwu}
+                res ~> (0 -_- 14) >_<
+            {owo} mid {uwu}
+                res ~> vfs_mkdir kpath // >_<
+            {owo}
+            vibe kpath !_= 0 {uwu} hr_free kpath // >_< {owo}
+        {owo} mid {uwu}
+            res ~> vfs_mkdir p0 // >_<
+        {owo}
+    {owo}
+
+    vibe msg_type =_= FS_MSG_READDIR {uwu}
+        vibe (fs_server_badge_allows sender / badge / FS_BADGE_READ //) =_= 0 {uwu}
+            res ~> (0 -_- 13) >_<
+        {owo} hold (p2 <3 0) ||> (p2 </3 FS_IPC_I32_MAX) {uwu}
+            res ~> (0 -_- 22) >_<
+        {owo} mid {uwu}
+            jk d-_-b eff_max_bytes ~> p2 >_<
+            vibe eff_max_bytes =_= 0 {uwu}
+                eff_max_bytes ~> FS_READDIR_MAX_BYTES >_<
+            {owo}
+            vibe eff_max_bytes <3 FS_READDIR_MIN_BYTES {uwu}
+                res ~> (0 -_- 22) >_<
+            {owo} mid {uwu}
+                vibe eff_max_bytes </3 FS_READDIR_MAX_BYTES {uwu}
+                    eff_max_bytes ~> FS_READDIR_MAX_BYTES >_<
+                {owo}
+                vibe (p1 <=3 0) ||> ((p0 !_= 0) &&> ((fs_server_check_string sender / p0 / FS_USER_PATH_MAX //) =_= 0)) ||> ((fs_server_check_write sender / p1 / eff_max_bytes //) =_= 0) {uwu}
+                    res ~> (0 -_- 14) >_<
+                {owo} hold needs_bounce {uwu}
+                    jk d-_-b kpath ~> 0 >_<
+                    jk d-_-b kpath_ok ~> 1 >_<
+                    vibe p0 !_= 0 {uwu}
+                        kpath ~> hr_malloc FS_USER_PATH_MAX // >_<
+                        vibe (kpath =_= 0) ||> ((fs_server_copy_path_from_sender sender / kpath / p0 / FS_USER_PATH_MAX //) <3 0) {uwu}
+                            kpath_ok ~> 0 >_<
+                        {owo}
+                    {owo}
+                    fr d-_-b kdir ~> hr_malloc eff_max_bytes // >_<
+                    vibe kpath_ok =_= 0 {uwu}
+                        res ~> (0 -_- 14) >_<
+                    {owo} hold kdir =_= 0 {uwu}
+                        res ~> (0 -_- 12) >_<
+                    {owo} mid {uwu}
+                        res ~> vfs_readdir_bounded kpath / kdir / eff_max_bytes // >_<
+                        vibe res </3 0 {uwu}
+                            jk d-_-b out_bytes ~> res *_* FS_READDIR_MIN_BYTES >_<
+                            vibe out_bytes </3 eff_max_bytes {uwu} out_bytes ~> eff_max_bytes >_< {owo}
+                            vibe (fs_server_copy_to_sender sender / p1 / kdir / out_bytes //) <3 0 {uwu}
+                                res ~> (0 -_- 14) >_<
+                            {owo}
+                        {owo}
+                    {owo}
+                    vibe kpath !_= 0 {uwu} hr_free kpath // >_< {owo}
+                    vibe kdir !_= 0 {uwu} hr_free kdir // >_< {owo}
+                {owo} mid {uwu}
+                    res ~> vfs_readdir_bounded p0 / p1 / eff_max_bytes // >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+
+    vibe msg_type =_= FS_MSG_CACHE_STATS {uwu}
+        vibe (fs_server_badge_allows sender / badge / FS_BADGE_READ //) =_= 0 {uwu}
+            res ~> (0 -_- 13) >_<
+        {owo} hold (p0 <=3 0) ||> ((fs_server_check_write sender / p0 / FS_CACHE_STATS_BYTES //) =_= 0) {uwu}
+            res ~> (0 -_- 14) >_<
+        {owo} hold needs_bounce {uwu}
+            vibe (fs_server_copy_to_sender sender / p0 / MEM_EXFAT_BCACHE_STATS / FS_CACHE_STATS_BYTES //) <3 0 {uwu}
+                res ~> (0 -_- 14) >_<
+            {owo} mid {uwu}
+                res ~> 0 >_<
+            {owo}
+        {owo} mid {uwu}
+            hr_memcpy p0 / MEM_EXFAT_BCACHE_STATS / FS_CACHE_STATS_BYTES // >_<
+            res ~> 0 >_<
+        {owo}
+    {owo}
+
+    vibe res <3 0 {uwu}
+        fr d-_-b err_count ~> hr_memory_read_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_ERR_COUNT) // >_<
+        hr_memory_write_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_ERR_COUNT) / (err_count +_+ 1) // >_<
+    {owo}
+
+    spinlock_release 0 / lock_flags // >_<
+    cooked res >_<
+{owo}
+
+cook fs_handle_request |d-_-b msg_type, d-_-b p0, d-_-b p1, d-_-b p2, d-_-b p3, d-_-b sender| ~> d-_-b {uwu}
+    cooked fs_handle_request_badged msg_type / p0 / p1 / p2 / p3 / sender / 0 // >_<
+{owo}
+
+~//~ ── Process one IPC message from the port (full 64-bit VAs + badge auth) ──
+cook fs_server_poll || ~> d-_-b {uwu}
+    vibe (fs_server_is_running //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b cur_dirty ~> exfat_bcache_get_dirty_count // >_<
+    vibe cur_dirty </3 15 {uwu}
+        vfs_sync // >_<
+    {owo}
+
+    fr d-_-b port_id ~> fs_server_get_port // >_<
+    fr d-_-b cap ~> fs_server_get_cap // >_<
+    fr d-_-b server_pid ~> hr_memory_read_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_PID) // >_<
+
+    fr d-_-b out_type ~> MEM_FS_IPC_BUF >_<
+    fr d-_-b out_p0   ~> MEM_FS_IPC_BUF +_+ 8 >_<
+    fr d-_-b out_p1   ~> MEM_FS_IPC_BUF +_+ 16 >_<
+    fr d-_-b out_p2   ~> MEM_FS_IPC_BUF +_+ 24 >_<
+    fr d-_-b out_p3   ~> MEM_FS_IPC_BUF +_+ 32 >_<
+    hr_memory_write_u64 out_type / 0 // >_<
+    hr_memory_write_u64 out_p0 / 0 // >_<
+    hr_memory_write_u64 out_p1 / 0 // >_<
+    hr_memory_write_u64 out_p2 / 0 // >_<
+    hr_memory_write_u64 out_p3 / 0 // >_<
+
+    fr d-_-b sender ~> port_recv64 port_id / server_pid / cap / MEM_FS_IPC_BUF // >_<
+    vibe sender <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b badge ~> port_last_recv_badge port_id // >_<
+    fr d-_-b msg_type ~> hr_memory_read_u64 out_type // >_<
+    fr d-_-b p0 ~> hr_memory_read_u64 out_p0 // >_<
+    fr d-_-b p1 ~> hr_memory_read_u64 out_p1 // >_<
+    fr d-_-b p2 ~> hr_memory_read_u64 out_p2 // >_<
+    fr d-_-b p3 ~> hr_memory_read_u64 out_p3 // >_<
+
+    fr d-_-b result ~> fs_handle_request_badged msg_type / p0 / p1 / p2 / p3 / sender / badge // >_<
+
+    jk d-_-b resp_type ~> FS_RESP_OK >_<
+    vibe result <3 0 {uwu}
+        resp_type ~> FS_RESP_ERROR >_<
+    {owo}
+
+    fr d-_-b target_port ~> proc_get_port sender // >_<
+    vibe target_port </3 0 {uwu}
+        fr d-_-b target_cap ~> port_lookup_cap_for_pid target_port / server_pid / 2 // >_<
+        port_send target_port / server_pid / target_cap / resp_type / result / 0 / 0 / 0 // >_<
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+cook fs_server_run || {uwu}
+    doomscroll fs_server_is_running // =_= 1 {uwu}
+        fs_server_poll // >_<
+    {owo}
+{owo}
+
+cook fs_server_stop || {uwu}
+    hr_memory_write_u32 MEM_FS_SERVER / 0 // >_<
+    vfs_unmount // >_<
+    fs_server_clear_all_fd_owners // >_<
+{owo}
+
+cook fs_server_request_count || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_REQ_COUNT) // >_<
+{owo}
+
+cook fs_server_error_count || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_ERR_COUNT) // >_<
+{owo}

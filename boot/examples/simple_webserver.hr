@@ -1,0 +1,280 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  simple_webserver.hr — Minimal HTTP server for HR-OS
+~//~  Written in HR-Lang, designed to be compiled from ExFAT disk
+~//~  via the 'compile' shell command.
+~//~
+~//~  This program demonstrates the ExFAT → compile → execute flow:
+~//~    1. Place this file on the ExFAT disk image
+~//~    2. Boot HR-OS with serial shell
+~//~    3. Run: compile simple_webserver.hr
+~//~    4. The server uses kernel FFI to write an HTTP response
+~//~
+~//~  Note: Since JIT-compiled code runs in kernel space (Ring 0),
+~//~  it can directly call registered stdlib functions like
+~//~  hr_print_str, hr_memory_write_u8, etc.
+~//~ ═══════════════════════════════════════════════════════════════
+~//~ Response buffer at a scratch area (we use a fixed address)
+og d-_-b RESP_BUF ~> 3500000 >_<
+
+og d-_-b RESP_MAX ~> 4096 >_<
+
+~//~ ── Build HTTP response in memory ─────────────────────────────
+~//~ Writes "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<body>"
+~//~ Returns: total length of response
+cook build_http_response |d-_-b addr| ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    ~//~ HTTP/1.0 200 OK\r\n
+    ~//~ H
+    hr_memory_write_u8 addr +_+ i / 72 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ T
+    hr_memory_write_u8 addr +_+ i / 84 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ T
+    hr_memory_write_u8 addr +_+ i / 84 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ P
+    hr_memory_write_u8 addr +_+ i / 80 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ /
+    hr_memory_write_u8 addr +_+ i / 47 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ 1
+    hr_memory_write_u8 addr +_+ i / 49 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ .
+    hr_memory_write_u8 addr +_+ i / 46 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ 0
+    hr_memory_write_u8 addr +_+ i / 48 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ (space)
+    hr_memory_write_u8 addr +_+ i / 32 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ 2
+    hr_memory_write_u8 addr +_+ i / 50 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ 0
+    hr_memory_write_u8 addr +_+ i / 48 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ 0
+    hr_memory_write_u8 addr +_+ i / 48 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ (space)
+    hr_memory_write_u8 addr +_+ i / 32 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ O
+    hr_memory_write_u8 addr +_+ i / 79 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ K
+    hr_memory_write_u8 addr +_+ i / 75 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ \r
+    hr_memory_write_u8 addr +_+ i / 13 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ \n
+    hr_memory_write_u8 addr +_+ i / 10 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ Content-Type: text/html\r\n
+    ~//~ C
+    hr_memory_write_u8 addr +_+ i / 67 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ o
+    hr_memory_write_u8 addr +_+ i / 111 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ n
+    hr_memory_write_u8 addr +_+ i / 110 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ t
+    hr_memory_write_u8 addr +_+ i / 116 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ e
+    hr_memory_write_u8 addr +_+ i / 101 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ n
+    hr_memory_write_u8 addr +_+ i / 110 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ t
+    hr_memory_write_u8 addr +_+ i / 116 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ -
+    hr_memory_write_u8 addr +_+ i / 45 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ T
+    hr_memory_write_u8 addr +_+ i / 84 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ y
+    hr_memory_write_u8 addr +_+ i / 121 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ p
+    hr_memory_write_u8 addr +_+ i / 112 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ e
+    hr_memory_write_u8 addr +_+ i / 101 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ :
+    hr_memory_write_u8 addr +_+ i / 58 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ (space)
+    hr_memory_write_u8 addr +_+ i / 32 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ t
+    hr_memory_write_u8 addr +_+ i / 116 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ e
+    hr_memory_write_u8 addr +_+ i / 101 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ x
+    hr_memory_write_u8 addr +_+ i / 120 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ t
+    hr_memory_write_u8 addr +_+ i / 116 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ /
+    hr_memory_write_u8 addr +_+ i / 47 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ h
+    hr_memory_write_u8 addr +_+ i / 104 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ t
+    hr_memory_write_u8 addr +_+ i / 116 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ m
+    hr_memory_write_u8 addr +_+ i / 109 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ l
+    hr_memory_write_u8 addr +_+ i / 108 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ \r
+    hr_memory_write_u8 addr +_+ i / 13 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ \n
+    hr_memory_write_u8 addr +_+ i / 10 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ \r\n (end of headers)
+    ~//~ \r
+    hr_memory_write_u8 addr +_+ i / 13 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ \n
+    hr_memory_write_u8 addr +_+ i / 10 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ <h1>HR-OS compiled from disk!</h1>
+    ~//~ <
+    hr_memory_write_u8 addr +_+ i / 60 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ h
+    hr_memory_write_u8 addr +_+ i / 104 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ 1
+    hr_memory_write_u8 addr +_+ i / 49 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ >
+    hr_memory_write_u8 addr +_+ i / 62 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ H
+    hr_memory_write_u8 addr +_+ i / 72 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ R
+    hr_memory_write_u8 addr +_+ i / 82 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ -
+    hr_memory_write_u8 addr +_+ i / 45 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ O
+    hr_memory_write_u8 addr +_+ i / 79 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ S
+    hr_memory_write_u8 addr +_+ i / 83 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ (space)
+    hr_memory_write_u8 addr +_+ i / 32 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ c
+    hr_memory_write_u8 addr +_+ i / 99 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ o
+    hr_memory_write_u8 addr +_+ i / 111 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ m
+    hr_memory_write_u8 addr +_+ i / 109 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ p
+    hr_memory_write_u8 addr +_+ i / 112 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ i
+    hr_memory_write_u8 addr +_+ i / 105 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ l
+    hr_memory_write_u8 addr +_+ i / 108 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ e
+    hr_memory_write_u8 addr +_+ i / 101 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ d
+    hr_memory_write_u8 addr +_+ i / 100 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ (space)
+    hr_memory_write_u8 addr +_+ i / 32 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ f
+    hr_memory_write_u8 addr +_+ i / 102 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ r
+    hr_memory_write_u8 addr +_+ i / 114 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ o
+    hr_memory_write_u8 addr +_+ i / 111 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ m
+    hr_memory_write_u8 addr +_+ i / 109 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ (space)
+    hr_memory_write_u8 addr +_+ i / 32 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ d
+    hr_memory_write_u8 addr +_+ i / 100 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ i
+    hr_memory_write_u8 addr +_+ i / 105 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ s
+    hr_memory_write_u8 addr +_+ i / 115 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ k
+    hr_memory_write_u8 addr +_+ i / 107 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ !
+    hr_memory_write_u8 addr +_+ i / 33 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ <
+    hr_memory_write_u8 addr +_+ i / 60 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ /
+    hr_memory_write_u8 addr +_+ i / 47 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ h
+    hr_memory_write_u8 addr +_+ i / 104 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ 1
+    hr_memory_write_u8 addr +_+ i / 49 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ >
+    hr_memory_write_u8 addr +_+ i / 62 // >_<
+    i ~> i +_+ 1 >_<
+    cooked i >_<
+{owo}
+
+~//~ ── Main entry ────────────────────────────────────────────────
+~//~ When JIT-compiled, this is what runs.
+~//~ Builds the HTTP response and prints its length.
+cook main || ~> d-_-b {uwu}
+    ngl {{simple_webserver: building HTTP response...}} >_<
+    fr d-_-b resp_len ~> build_http_response RESP_BUF // >_<
+    ngl resp_len >_<
+    ngl {{simple_webserver: response ready, waiting for network}} >_<
+    cooked resp_len >_<
+{owo}
+
+fr d-_-b result ~> main // >_<
+
+cooked result >_<

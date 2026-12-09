@@ -1,0 +1,105 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/loader.hr — Userspace program loader for HR-OS
+~//~  Loads executables into process address space and transitions
+~//~  to ring 3 (x86) or EL0 (aarch64) via syscall return.
+~//~  
+~//~  Architecture:
+~//~    init (PID 1) is the first userspace process.
+~//~    It spawns httpd as PID 2 via fork+exec style.
+~//~    All userspace programs communicate via syscalls only.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Loader memory layout ────────────────────────────────────────
+~//~ Each process gets a 64KB address space:
+~//~   0x000000 - 0x00FFFF: code + rodata
+~//~   0x010000 - 0x01FFFF: stack (grows down)
+
+og d-_-b LOADER_CODE_BASE   ~> 1845493760 >_<
+og d-_-b LOADER_STACK_SIZE  ~> 65536 >_<
+og d-_-b LOADER_MAX_PROCS   ~> 16 >_<
+og d-_-b LOADER_PROC_SPACE  ~> 131072 >_<
+
+~//~ ── Process image header ────────────────────────────────────────
+~//~ First 16 bytes of a loaded image:
+~//~   [0..3]:  magic "HR\0\0" (0x48520000)
+~//~   [4..7]:  entry point offset
+~//~   [8..11]: code size
+~//~   [12..15]: flags (0=normal, 1=privileged)
+
+og d-_-b LOADER_MAGIC ~> 1213071360 >_<
+
+~//~ ── Load an init process ──────────────────────────────────────
+~//~ Sets up init (PID 1) as the first userspace task.
+~//~ In our kernel, init is the httpd server.
+cook loader_init |SerialPort serial| {uwu}
+    serial's println {{[LOADER] Initializing userspace loader}} // >_<
+    
+    ~//~ Allocate process slot for init
+    fr d-_-b init_pid ~> proc_create {{init}} // >_<
+    serial's print {{[LOADER] init PID=}} // >_<
+    serial's print_num init_pid // >_<
+    serial's newline // >_<
+    
+    ~//~ Set up init's stack pointer
+    fr d-_-b init_base ~> LOADER_CODE_BASE >_<
+    fr d-_-b init_stack ~> init_base +_+ LOADER_PROC_SPACE -_- 8 >_<
+    
+    ~//~ Write stack pointer to process entry
+    ~//~ Process table stores stack_base for context switching
+    serial's print {{[LOADER] init stack=0x}} // >_<
+    serial's print_num init_stack // >_<
+    serial's newline // >_<
+    
+    serial's println {{[LOADER] Userspace loader ready}} // >_<
+{owo}
+
+~//~ ── Create a userspace task for httpd ─────────────────────────
+~//~ Spawns the httpd server as a userspace process with its own
+~//~ address space. The httpd communicates with the kernel via
+~//~ syscalls (SYS_SOCKET, SYS_BIND, SYS_ACCEPT, SYS_SEND, etc.)
+cook loader_spawn_httpd |d-_-b worker_id, SerialPort serial| ~> d-_-b {uwu}
+    ~//~ Each worker gets its own process slot
+    jk d-_-b name_buf ~> MEM_SERIAL_CMD_BUF +_+ 200 >_<
+    ~//~ Build name "httpd-N"
+    hr_memory_write_u8 name_buf / 104 // >_<
+    hr_memory_write_u8 name_buf +_+ 1 / 116 // >_<
+    hr_memory_write_u8 name_buf +_+ 2 / 116 // >_<
+    hr_memory_write_u8 name_buf +_+ 3 / 112 // >_<
+    hr_memory_write_u8 name_buf +_+ 4 / 100 // >_<
+    hr_memory_write_u8 name_buf +_+ 5 / 45 // >_<
+    hr_memory_write_u8 name_buf +_+ 6 / 48 +_+ worker_id // >_<
+    hr_memory_write_u8 name_buf +_+ 7 / 0 // >_<
+    
+    fr d-_-b pid ~> proc_create {{httpd}} // >_<
+    
+    ~//~ Allocate code/stack space for this worker
+    fr d-_-b worker_base ~> LOADER_CODE_BASE +_+ (pid *_* LOADER_PROC_SPACE) >_<
+    fr d-_-b worker_stack ~> worker_base +_+ LOADER_PROC_SPACE -_- 8 >_<
+    
+    serial's print {{[LOADER] httpd worker }} // >_<
+    serial's print_num worker_id // >_<
+    serial's print {{ PID=}} // >_<
+    serial's print_num pid // >_<
+    serial's newline // >_<
+    
+    cooked pid >_<
+{owo}
+
+~//~ ── Transition to userspace ───────────────────────────────────
+~//~ Architecture-specific privilege drop:
+~//~   x86_64: SYSRETQ to ring 3 with RSP/RIP from process entry
+~//~   aarch64: ERET to EL0 with SP_EL0/ELR_EL1 from process entry
+~//~
+~//~ NOTE: In our current cooperative model, "userspace" runs at
+~//~ the same privilege level but uses syscall dispatch for all
+~//~ kernel services. True ring separation requires page table
+~//~ setup which is architecture-specific and handled by the
+~//~ Rust runtime.
+cook loader_enter_userspace |d-_-b pid, SerialPort serial| {uwu}
+    serial's print {{[LOADER] Entering userspace for PID }} // >_<
+    serial's print_num pid // >_<
+    serial's newline // >_<
+    ~//~ In cooperative model, we just call the userspace entry point
+    ~//~ In true preemptive model, this would do SYSRETQ/ERET
+{owo}
+

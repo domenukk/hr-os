@@ -1,0 +1,377 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/serial.hr — Non-blocking UART & VirtIO-Console Serial Driver
+~//~  Provides non-blocking UART ring buffering and IED ring event integration
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+
+~//~ PL011 UART MMIO registers & flag bits (QEMU virt ARM64, 32-bit MMIO)
+og d-_-b PL011_DR      ~> 150994944 >_<
+og d-_-b PL011_FR      ~> 150994968 >_<
+og d-_-b PL011_FR_RXFE ~> 16 >_<
+og d-_-b PL011_FR_TXFF ~> 32 >_<
+og d-_-b UART_BYTE_MASK ~> 255 >_<
+
+~//~ x86 16550 UART I/O ports
+og d-_-b COM1_IER  ~> 1017 >_<
+og d-_-b COM1_IIR  ~> 1018 >_<
+og d-_-b COM1_FCR  ~> 1018 >_<
+og d-_-b COM1_LCR  ~> 1019 >_<
+og d-_-b COM1_MCR  ~> 1020 >_<
+og d-_-b COM1_FIFO ~> 1018 >_<
+
+~//~ ── UART Ring Buffer & State Layout (at MEM_UART_STATE) ─────────
+og d-_-b UART_RING_SIZE       ~> 256 >_<
+og d-_-b UART_OFF_RX_HEAD     ~> 0 >_<
+og d-_-b UART_OFF_RX_TAIL     ~> 4 >_<
+og d-_-b UART_OFF_TX_HEAD     ~> 8 >_<
+og d-_-b UART_OFF_TX_TAIL     ~> 12 >_<
+og d-_-b UART_OFF_IED_ID      ~> 16 >_<
+og d-_-b UART_OFF_INIT        ~> 20 >_<
+og d-_-b UART_OFF_VIRTIO_PORT ~> 24 >_<
+
+~//~ Bind SerialPort driver to VirtIO-Console multiplexed port
+cook serial_bind_virtio_console |d-_-b port_id| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_UART_STATE +_+ UART_OFF_VIRTIO_PORT) / port_id // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Initialize Non-Blocking UART Ring Buffers and Interrupt Event Descriptor (IED)
+cook serial_init_ring_buffer || ~> d-_-b {uwu}
+    fr d-_-b is_init ~> hr_memory_read_u32 (MEM_UART_STATE +_+ UART_OFF_INIT) // >_<
+    vibe is_init =_= 1 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    hr_memory_write_u32 (MEM_UART_STATE +_+ UART_OFF_RX_HEAD) / 0 // >_<
+    hr_memory_write_u32 (MEM_UART_STATE +_+ UART_OFF_RX_TAIL) / 0 // >_<
+    hr_memory_write_u32 (MEM_UART_STATE +_+ UART_OFF_TX_HEAD) / 0 // >_<
+    hr_memory_write_u32 (MEM_UART_STATE +_+ UART_OFF_TX_TAIL) / 0 // >_<
+    hr_memory_write_u32 (MEM_UART_STATE +_+ UART_OFF_VIRTIO_PORT) / 4294967295 // >_<
+
+    ~//~ Register IED for Serial IRQ (x86 COM1 IRQ 4 / Vector 36, ARM IRQ 33)
+    jk d-_-b irq_vec ~> 36 >_<
+    vibe hr_arch_id // =_= 2 {uwu}
+        irq_vec ~> 33 >_<
+    {owo}
+
+    fr d-_-b ied_id ~> ied_register irq_vec / (IED_FLAG_ACTIVE |> IED_FLAG_RING) / MEM_UART_RX_RING / UART_RING_SIZE // >_<
+    hr_memory_write_u32 (MEM_UART_STATE +_+ UART_OFF_IED_ID) / ied_id // >_<
+    hr_memory_write_u32 (MEM_UART_STATE +_+ UART_OFF_INIT) / 1 // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Factory function — creates a SerialPort handle
+cook serial_create || ~> SerialPort {uwu}
+    serial_init_ring_buffer // >_<
+
+    ~//~ Check architecture
+    vibe hr_arch_id // =_= 2 {uwu}
+        ~//~ aarch64: PL011 UART needs no init on QEMU virt
+        cooked SerialPort {| data_port: PL011_DR, lsr_port: PL011_FR |} >_<
+    {owo}
+
+    ~//~ x86_64: Initialize COM1 at 115200 baud, 8N1
+    hr_io_write_u8 COM1_IER / 0 // >_<
+    hr_io_write_u8 COM1_LCR / 128 // >_<
+    hr_io_write_u8 COM1_DATA / 1 // >_<
+    hr_io_write_u8 COM1_IER / 0 // >_<
+    hr_io_write_u8 COM1_LCR / 3 // >_<
+    hr_io_write_u8 COM1_FIFO / 199 // >_<
+    hr_io_write_u8 COM1_MCR / 11 // >_<
+
+    cooked SerialPort {| data_port: COM1_DATA, lsr_port: COM1_LSR |} >_<
+{owo}
+
+~//~ Writes a single character to serial console
+cook serial_putchar |d-_-b c| {uwu}
+    jk s ~> serial_create // >_<
+    s' putchar c // >_<
+{owo}
+
+lock_in SerialPort {uwu}
+    ~//~ Flush queued bytes from TX ring buffer non-blockingly
+    cook flush_tx |me| {uwu}
+        fr d-_-b tx_head ~> hr_memory_read_u32 (MEM_UART_STATE +_+ UART_OFF_TX_HEAD) // >_<
+        fr d-_-b tx_tail ~> hr_memory_read_u32 (MEM_UART_STATE +_+ UART_OFF_TX_TAIL) // >_<
+
+        vibe tx_head =_= tx_tail {uwu}
+            cooked >_<
+        {owo}
+
+        vibe hr_arch_id // =_= 2 {uwu}
+            fr d-_-b a_fr ~> hr_memory_read_u32 my lsr_port // >_<
+            ~//~ Check PL011 UARTFR.TXFF (bit 5 = 32): 0 means TX FIFO accepts data
+            vibe (a_fr &> PL011_FR_TXFF) =_= 0 {uwu}
+                fr d-_-b byte_a ~> hr_memory_read_u8 (MEM_UART_TX_RING +_+ tx_tail) // >_<
+                hr_memory_write_u32 my data_port / (byte_a &> UART_BYTE_MASK) // >_<
+                fr d-_-b next_tail_a ~> (tx_tail +_+ 1) %_% UART_RING_SIZE >_<
+                hr_memory_write_u32 (MEM_UART_STATE +_+ UART_OFF_TX_TAIL) / next_tail_a // >_<
+            {owo}
+            cooked >_<
+        {owo}
+
+        fr d-_-b lsr ~> hr_io_read_u8 my lsr_port // >_<
+        ~//~ Check THRE (Transmit Holding Register Empty, bit 5 = 32)
+        vibe lsr &> 32 !_= 0 {uwu}
+            fr d-_-b byte_x ~> hr_memory_read_u8 (MEM_UART_TX_RING +_+ tx_tail) // >_<
+            hr_io_write_u8 my data_port / byte_x // >_<
+            fr d-_-b next_tail_x ~> (tx_tail +_+ 1) %_% UART_RING_SIZE >_<
+            hr_memory_write_u32 (MEM_UART_STATE +_+ UART_OFF_TX_TAIL) / next_tail_x // >_<
+        {owo}
+    {owo}
+
+    ~//~ Send one byte without busy-wait spinning (non-blocking ring buffer fallback)
+    cook putchar |me, d-_-b c| {uwu}
+        fr d-_-b vport ~> hr_memory_read_u32 (MEM_UART_STATE +_+ UART_OFF_VIRTIO_PORT) // >_<
+        vibe vport !_= 4294967295 {uwu}
+            virtio_console_putchar_port vport / c // >_<
+            cooked >_<
+        {owo}
+
+        my flush_tx // >_<
+
+        vibe hr_arch_id // =_= 2 {uwu}
+            ~//~ aarch64: 32-bit PL011 UARTFR.TXFF (bit 5) & UARTDR MMIO access
+            fr d-_-b a_fr ~> hr_memory_read_u32 my lsr_port // >_<
+            vibe (a_fr &> PL011_FR_TXFF) =_= 0 {uwu}
+                hr_memory_write_u32 my data_port / (c &> UART_BYTE_MASK) // >_<
+                cooked >_<
+            {owo}
+            ~//~ Non-blocking enqueue to TX ring buffer if hardware busy
+            fr d-_-b tx_h_a ~> hr_memory_read_u32 (MEM_UART_STATE +_+ UART_OFF_TX_HEAD) // >_<
+            fr d-_-b tx_t_a ~> hr_memory_read_u32 (MEM_UART_STATE +_+ UART_OFF_TX_TAIL) // >_<
+            fr d-_-b next_h_a ~> (tx_h_a +_+ 1) %_% UART_RING_SIZE >_<
+            vibe next_h_a !_= tx_t_a {uwu}
+                hr_memory_write_u8 (MEM_UART_TX_RING +_+ tx_h_a) / (c &> UART_BYTE_MASK) // >_<
+                hr_memory_write_u32 (MEM_UART_STATE +_+ UART_OFF_TX_HEAD) / next_h_a // >_<
+            {owo}
+            cooked >_<
+        {owo}
+
+        ~//~ x86_64: Check THRE bit (32) immediately
+        fr d-_-b lsr ~> hr_io_read_u8 my lsr_port // >_<
+        vibe lsr &> 32 !_= 0 {uwu}
+            hr_io_write_u8 my data_port / c // >_<
+            cooked >_<
+        {owo}
+
+        ~//~ Non-blocking enqueue to TX ring buffer if hardware busy
+        fr d-_-b tx_h ~> hr_memory_read_u32 (MEM_UART_STATE +_+ UART_OFF_TX_HEAD) // >_<
+        fr d-_-b tx_t ~> hr_memory_read_u32 (MEM_UART_STATE +_+ UART_OFF_TX_TAIL) // >_<
+        fr d-_-b next_h ~> (tx_h +_+ 1) %_% UART_RING_SIZE >_<
+        vibe next_h !_= tx_t {uwu}
+            hr_memory_write_u8 (MEM_UART_TX_RING +_+ tx_h) / (c &> 255) // >_<
+            hr_memory_write_u32 (MEM_UART_STATE +_+ UART_OFF_TX_HEAD) / next_h // >_<
+        {owo}
+    {owo}
+
+    ~//~ Write exact UTF-8 string bytes safely (msg@i returns Unicode codepoints, not raw bytes)
+    cook print |me, $_$ msg| {uwu}
+        fr d-_-b base ~> msg ~~~> d-_-b >_<
+        vibe base =_= 0 {uwu}
+            fr d-_-b ch_len ~> #msg >_<
+            jk d-_-b ci ~> 0 >_<
+            doomscroll ci <3 ch_len {uwu}
+                my putchar ((msg@ci) ~~~> d-_-b) // >_<
+                ci ~> ci +_+ 1 >_<
+            {owo}
+            cooked >_<
+        {owo}
+        jk d-_-b i ~> 0 >_<
+        doomscroll love =_= love {uwu}
+            fr d-_-b byte_val ~> hr_memory_read_u8 (base +_+ i) // >_<
+            vibe byte_val =_= 0 {uwu}
+                dip >_<
+            {owo}
+            my putchar byte_val // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+    {owo}
+
+    ~//~ Write a number as decimal digits
+    cook print_num |me, d-_-b num| {uwu}
+        jk d-_-b n ~> num >_<
+        vibe n <3 0 {uwu}
+            my putchar 45 // >_<
+            n ~> 0 -_- n >_<
+        {owo}
+        vibe n =_= 0 {uwu}
+            my putchar 48 // >_<
+            cooked >_<
+        {owo}
+        jk d-_-b divisor ~> 1 >_<
+        doomscroll divisor *_* 10 <=3 n {uwu}
+            divisor ~> divisor *_* 10 >_<
+        {owo}
+        doomscroll divisor </3 0 {uwu}
+            jk d-_-b digit ~> n /_/ divisor >_<
+            my putchar digit +_+ 48 // >_<
+            n ~> n %_% divisor >_<
+            divisor ~> divisor /_/ 10 >_<
+        {owo}
+    {owo}
+
+    ~//~ Write a newline (CR + LF)
+    cook newline |me| {uwu}
+        my putchar 13 // >_<
+        my putchar 10 // >_<
+    {owo}
+
+    ~//~ Write a string followed by a newline
+    cook println |me, $_$ msg| {uwu}
+        my print msg // >_<
+        my newline // >_<
+    {owo}
+
+    ~//~ Read one byte from serial (non-blocking: checks IED ring buffer then hardware), returns -1 if no data
+    cook getchar |me| ~> d-_-b {uwu}
+        fr d-_-b vport ~> hr_memory_read_u32 (MEM_UART_STATE +_+ UART_OFF_VIRTIO_PORT) // >_<
+        vibe vport !_= 4294967295 {uwu}
+            fr d-_-b vbyte ~> virtio_console_getchar_port vport // >_<
+            vibe vbyte !_= 4294967295 {uwu}
+                cooked vbyte >_<
+            {owo}
+        {owo}
+
+        ~//~ Check IED ring buffer first
+        fr d-_-b ied_id ~> hr_memory_read_u32 (MEM_UART_STATE +_+ UART_OFF_IED_ID) // >_<
+        vibe ied_id <=/3 0 {uwu}
+            fr d-_-b ring_val ~> ied_pop_ring ied_id // >_<
+            vibe ring_val </3 0 {uwu}
+                cooked ring_val >_<
+            {owo}
+        {owo}
+
+        vibe hr_arch_id // =_= 2 {uwu}
+            ~//~ aarch64: 32-bit PL011 MMIO — UARTFR.RXFE (bit 4 = 16) is set when RX FIFO is empty
+            fr d-_-b a_status ~> hr_memory_read_u32 my lsr_port // >_<
+            vibe (a_status &> PL011_FR_RXFE) !_= 0 {uwu}
+                cooked (0 -_- 1) >_<
+            {owo}
+            fr d-_-b a_byte ~> (hr_memory_read_u32 my data_port //) &> UART_BYTE_MASK >_<
+            cooked a_byte >_<
+        {owo}
+        ~//~ x86_64: COM1 I/O ports
+        fr d-_-b status ~> hr_io_read_u8 my lsr_port // >_<
+        ~//~ Bit 0 of LSR = Data Ready
+        vibe status &> 1 =_= 0 {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+        fr d-_-b byte ~> hr_io_read_u8 my data_port // >_<
+        cooked byte >_<
+    {owo}
+{owo}
+
+~//~ ── Modernized Safe Serial Port with Place-Based Ring Buffers ──────────
+drip SerialRingBuffer {uwu}
+    d-_-b head >_<
+    d-_-b tail >_<
+    d-_-b capacity >_<
+    d-_-b storage_base >_<
+    d-_-b is_pinned >_<
+{owo}
+
+drip SafeSerialPort {uwu}
+    d-_-b data_port >_<
+    d-_-b lsr_port >_<
+    SerialRingBuffer rx_ring >_<
+    SerialRingBuffer tx_ring >_<
+{owo}
+
+cook serial_safe_create || ~> SafeSerialPort {uwu}
+    cooked SafeSerialPort {|
+        data_port: COM1_DATA,
+        lsr_port: COM1_LSR,
+        rx_ring: SerialRingBuffer {|
+            head: 0,
+            tail: 0,
+            capacity: UART_RING_SIZE,
+            storage_base: MEM_UART_RX_RING,
+            is_pinned: 1
+        |},
+        tx_ring: SerialRingBuffer {|
+            head: 0,
+            tail: 0,
+            capacity: UART_RING_SIZE,
+            storage_base: MEM_UART_TX_RING,
+            is_pinned: 1
+        |}
+    |} >_<
+{owo}
+
+lock_in SafeSerialPort {uwu}
+    ~//~ Disjoint Ring Flush: Borrows tx_ring without locking rx_ring
+    cook flush_tx |&jk me| {uwu}
+        fr d-_-b head ~> my tx_ring's head >_<
+        fr d-_-b tail ~> my tx_ring's tail >_<
+
+        vibe head =_= tail {uwu}
+            cooked >_<
+        {owo}
+
+        fr d-_-b lsr ~> hr_io_read_u8 my lsr_port // >_<
+        vibe (lsr &> 32) !_= 0 {uwu}
+            fr d-_-b byte_val ~> hr_memory_read_u8 (my tx_ring's storage_base +_+ tail) // >_<
+            hr_io_write_u8 my data_port / byte_val // >_<
+            my tx_ring's tail ~> (tail +_+ 1) %_% my tx_ring's capacity >_<
+        {owo}
+    {owo}
+
+    ~//~ Send Byte with Non-Blocking Ring Buffer Fallback
+    cook putchar |&jk me, d-_-b c| {uwu}
+        my flush_tx // >_<
+
+        fr d-_-b lsr ~> hr_io_read_u8 my lsr_port // >_<
+        vibe (lsr &> 32) !_= 0 {uwu}
+            hr_io_write_u8 my data_port / c // >_<
+            cooked >_<
+        {owo}
+
+        ~//~ Enqueue into TX ring using place-based disjoint head projection
+        fr d-_-b next_head ~> (my tx_ring's head +_+ 1) %_% my tx_ring's capacity >_<
+        vibe next_head !_= my tx_ring's tail {uwu}
+            hr_memory_write_u8 (my tx_ring's storage_base +_+ my tx_ring's head) / (c &> 255) // >_<
+            my tx_ring's head ~> next_head >_<
+        {owo}
+    {owo}
+
+    ~//~ Safe UTF-8 String Printing: Emit exact UTF-8 byte sequence
+    cook print |&jk me, $_$ msg| {uwu}
+        fr d-_-b base ~> msg ~~~> d-_-b >_<
+        vibe base =_= 0 {uwu}
+            fr d-_-b ch_len ~> #msg >_<
+            jk d-_-b ci ~> 0 >_<
+            doomscroll ci <3 ch_len {uwu}
+                my putchar ((msg@ci) ~~~> d-_-b) // >_<
+                ci ~> ci +_+ 1 >_<
+            {owo}
+            cooked >_<
+        {owo}
+        jk d-_-b i ~> 0 >_<
+        doomscroll love =_= love {uwu}
+            fr d-_-b byte_val ~> hr_memory_read_u8 (base +_+ i) // >_<
+            vibe byte_val =_= 0 {uwu}
+                dip >_<
+            {owo}
+            my putchar byte_val // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+    {owo}
+
+    cook println |&jk me, $_$ msg| {uwu}
+        my print msg // >_<
+        my putchar 13 // >_<
+        my putchar 10 // >_<
+    {owo}
+
+    ~//~ Non-blocking character receive
+    cook getchar |&jk me| ~> d-_-b {uwu}
+        fr d-_-b lsr ~> hr_io_read_u8 my lsr_port // >_<
+        vibe (lsr &> 1) =_= 0 {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+        cooked hr_io_read_u8 my data_port // >_<
+    {owo}
+{owo}
+

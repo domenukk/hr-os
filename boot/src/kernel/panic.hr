@@ -1,0 +1,102 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/panic.hr — HR-OS Kernel Panic Handler
+~//~  When the vibes are NOT immaculate. BSOD but make it HR.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+tax hal's canvas >_<
+tax hal's traits >_<
+
+~//~ ── FFI for system info ───────────────────────────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_get_ticks || ~> d-_-b >_<
+    cook hr_alloc_used || ~> d-_-b >_<
+{owo}
+
+~//~ ── Color constants for panic screen ──────────────────────────
+og d-_-b COLOR_BG_RED    ~> 64 >_<
+og d-_-b COLOR_PANIC_WHT ~> 79 >_<
+og d-_-b COLOR_PANIC_YLW ~> 78 >_<
+og d-_-b COLOR_PANIC_CYN ~> 75 >_<
+og d-_-b COLOR_PANIC_GRY ~> 72 >_<
+
+~//~ ── Select a fun panic message based on tick parity ───────────
+cook panic_flavor |d-_-b seed| ~> $_$ {uwu}
+    jk d-_-b pick ~> seed %_% 6 >_<
+
+    vibe (pick =_= 0) {uwu}
+        cooked {{revoked}} >_<
+    {owo} hold (pick =_= 1) {uwu}
+        cooked {{skill_issue}} >_<
+    {owo} hold (pick =_= 2) {uwu}
+        cooked {{ratio}} >_<
+    {owo} hold (pick =_= 3) {uwu}
+        cooked {{not_bussin}} >_<
+    {owo} hold (pick =_= 4) {uwu}
+        cooked {{catastrophic}} >_<
+    {owo} mid {uwu}
+        cooked {{mega_oof}} >_<
+    {owo}
+{owo}
+
+~//~ ── Main panic handler ────────────────────────────────────────
+~//~ Call this when the system encounters an unrecoverable error.
+~//~ Clears the screen red and displays an HR-themed BSOD.
+cook kernel_panic |VgaConsole vga, Keyboard kb, $_$ error_msg| {uwu}
+    ~//~ Clear the entire screen to red background
+    jk d-_-b pos ~> 0 >_<
+    doomscroll pos <3 VGA_SIZE {uwu}
+        (VGA_BASE +_+ pos) 1337 32 >_<
+        (VGA_BASE +_+ pos +_+ 1) 1337 COLOR_BG_RED >_<
+        pos ~> pos +_+ 2 >_<
+    {owo}
+
+    ~//~ ── Sad face ─────────────────────────────────────────────
+    vga's print 37 / 3 / {{:-(}} / COLOR_PANIC_WHT // >_<
+
+    ~//~ ── Title ────────────────────────────────────────────────
+    vga's print 20 / 5 / {{╔══════════════════════════════════════╗}} / COLOR_PANIC_WHT // >_<
+    vga's print 20 / 6 / {{║                                      ║}} / COLOR_PANIC_WHT // >_<
+    vga's print 22 / 6 / {{   HR-OS KERNEL PANIC  (BSOD)     }} / COLOR_PANIC_YLW // >_<
+    vga's print 20 / 7 / {{╚══════════════════════════════════════╝}} / COLOR_PANIC_WHT // >_<
+
+    ~//~ ── Error details ────────────────────────────────────────
+    vga's print 15 / 9 / {{FATAL ERROR:}} / COLOR_PANIC_YLW // >_<
+    vga's print 28 / 9 / error_msg / COLOR_PANIC_WHT // >_<
+
+    ~//~ ── Fun panic message ────────────────────────────────────
+    jk d-_-b ticks ~> hr_get_ticks // >_<
+    jk $_$ flavor ~> panic_flavor ticks // >_<
+    vga's print 15 / 11 / flavor / COLOR_PANIC_CYN // >_<
+
+    ~//~ ── Technical info ───────────────────────────────────────
+    vga's print 15 / 13 / {{STOP CODE:  0xDEAD_VIBE}} / COLOR_PANIC_GRY // >_<
+
+    vga's print 15 / 14 / {{Uptime ticks:}} / COLOR_PANIC_GRY // >_<
+    vga's print_num 30 / 14 / ticks / COLOR_PANIC_WHT // >_<
+
+    jk d-_-b mem_used ~> hr_alloc_used // >_<
+    vga's print 15 / 15 / {{Memory used:}} / COLOR_PANIC_GRY // >_<
+    vga's print_num 30 / 15 / mem_used / COLOR_PANIC_WHT // >_<
+    vga's print 45 / 15 / {{bytes}} / COLOR_PANIC_GRY // >_<
+
+    ~//~ ── Reboot prompt ────────────────────────────────────────
+    vga's print 20 / 18 / {{Press any key to reboot...}} / COLOR_PANIC_YLW // >_<
+
+    ~//~ ── HR-OS footer ─────────────────────────────────────────
+    vga's print 25 / 20 / {{HR-OS  —  we tried our best}} / COLOR_PANIC_GRY // >_<
+
+    ~//~ ── Wait for any keypress ────────────────────────────────
+    jk d-_-b key ~> (0 -_- 1) >_<
+    doomscroll key <3 0 {uwu}
+        key ~> kb's poll // >_<
+    {owo}
+
+    ~//~ ── Trigger a reboot via triple fault ────────────────────
+    ~//~ In a real bare-metal system this would reset the CPU.
+    ~//~ For now we just halt in a tight loop after the keypress.
+    doomscroll love =_= love {uwu}
+        ~//~ halt
+    {owo}
+{owo}

@@ -1,0 +1,221 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/ffi.hr — Core FFI declarations (runtime_nostd)
+~//~  The jailbreaks that bridge HR-Lang to bare metal.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Memory and I/O port access ─────────────────────────────────
+~//~ These functions are provided by runtime_nostd in Rust.
+~//~ The HR-themed builtins (67, 1337, iz_mem8, can_haz_mem8)
+~//~ map to these under the hood.
+jailbreak {{rust}} {uwu}
+    cook hr_memory_write_u16 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u16 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u32 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u32 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u8 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u8 |d-_-b addr| ~> d-_-b >_<
+    cook hr_io_write_u8 |d-_-b port, d-_-b val| >_<
+    cook hr_io_read_u8 |d-_-b port| ~> d-_-b >_<
+    cook hr_io_write_u32 |d-_-b port, d-_-b val| >_<
+    cook hr_io_read_u32 |d-_-b port| ~> d-_-b >_<
+    cook hr_memcpy |d-_-b dst, d-_-b src, d-_-b len| >_<
+    cook hr_avx2_stream_copy |d-_-b dst, d-_-b src, d-_-b len| >_<
+    cook hr_arch_id || ~> d-_-b >_<
+    cook hr_read_gs_offset_u64 |d-_-b offset| ~> d-_-b >_<
+    cook hr_write_gs_offset_u64 |d-_-b offset, d-_-b val| >_<
+    cook hr_host_net_init |d-_-b port| ~> d-_-b >_<
+    cook hr_host_net_send |d-_-b pkt_addr, d-_-b pkt_len| ~> d-_-b >_<
+    cook hr_host_net_recv |d-_-b out_buf_addr| ~> d-_-b >_<
+    cook hr_host_net_poll || ~> d-_-b >_<
+    cook hr_host_net_get_port || ~> d-_-b >_<
+    cook hr_host_net_set_peer |d-_-b port| ~> d-_-b >_<
+    cook hr_host_net_get_stats |d-_-b tx_out_addr, d-_-b rx_out_addr| >_<
+    cook hr_host_net_reset || ~> d-_-b >_<
+    cook hr_gui_mem_base || ~> d-_-b >_<
+{owo}
+
+~//~ ── JIT/Cranelift Compiler FFI ─────────────────────────────────
+~//~ These functions are provided by hr-codegen-cl (via runtime_nostd).
+~//~ They enable compiling and executing HR-Lang code at runtime.
+jailbreak {{rust}} {uwu}
+    ~//~ Compile source code to native machine code
+    ~//~ Args: src_addr, src_len, code_buf, code_buf_len
+    ~//~ Returns: code length (positive) or error (<0)
+    cook hr_jit_compile |d-_-b src_addr, d-_-b src_len, d-_-b code_buf, d-_-b code_buf_len| ~> d-_-b >_<
+    ~//~ Execute compiled machine code at address
+    ~//~ Args: code_addr
+    ~//~ Returns: result value from the compiled function
+    cook hr_jit_exec |d-_-b code_addr| ~> d-_-b >_<
+    ~//~ Register an external symbol for compiled code
+    ~//~ Args: name_addr, name_len, func_addr
+    ~//~ Returns: 0 on success, negative on error
+    cook hr_jit_register_symbol |d-_-b name_addr, d-_-b name_len, d-_-b func_addr| ~> d-_-b >_<
+    ~//~ Initialize all runtime symbols for the compiler (call once at boot)
+    cook hr_jit_init_symbols || >_<
+    ~//~ Register TCP function implementation
+    ~//~ Kind: 0=listen, 1=accept, 2=send, 3=recv
+    cook hr_tcp_register |d-_-b kind, d-_-b func_addr| >_<
+{owo}
+
+~//~ ── Runtime functions (available to compiled programs) ────────
+~//~ These are provided by runtime_nostd and need to be registered
+~//~ with the compiler via hr_jit_register_symbol.
+jailbreak {{rust}} {uwu}
+    cook hr_print_str |d-_-b ptr| >_<
+    cook hr_print_int |d-_-b val| >_<
+    cook hr_malloc |d-_-b size| ~> d-_-b >_<
+    cook hr_free |d-_-b ptr| >_<
+    cook hr_str_concat |d-_-b a, d-_-b b| ~> d-_-b >_<
+    cook hr_str_len |d-_-b s| ~> d-_-b >_<
+    cook hr_str_dup |d-_-b s| ~> d-_-b >_<
+    cook hr_str_free |d-_-b s| >_<
+    cook hr_str_eq |d-_-b a, d-_-b b| ~> d-_-b >_<
+    cook hr_tcp_listen |d-_-b port| ~> d-_-b >_<
+    cook hr_tcp_accept |d-_-b fd| ~> d-_-b >_<
+    cook hr_tcp_send |d-_-b fd, d-_-b buf, d-_-b len| ~> d-_-b >_<
+    cook hr_tcp_recv |d-_-b fd, d-_-b buf, d-_-b len| ~> d-_-b >_<
+{owo}
+
+~//~ ── Allocator info FFI ─────────────────────────────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_alloc_used || ~> d-_-b >_<
+    cook hr_alloc_total || ~> d-_-b >_<
+    cook hr_alloc_cleanup || >_<
+{owo}
+
+~//~ ── Ring 3 transition FFI ──────────────────────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_enter_ring3 |d-_-b entry_rip, d-_-b user_rsp| >_<
+    cook hr_switch_cr3 |d-_-b pml4_addr| >_<
+    cook hr_pml4_create |d-_-b pool_base, d-_-b slot| ~> d-_-b >_<
+    cook hr_pml4_destroy |d-_-b pml4, d-_-b buddy_meta| >_<
+    cook hr_page_map |d-_-b pml4, d-_-b virt, d-_-b phys, d-_-b flags, d-_-b buddy_meta| >_<
+    cook hr_page_get_pte |d-_-b pml4, d-_-b vaddr| ~> d-_-b >_<
+    cook hr_page_unmap |d-_-b pml4, d-_-b vaddr| >_<
+    cook hr_guard_page_set |d-_-b pml4, d-_-b vaddr| >_<
+    cook hr_tlb_flush_range |d-_-b vaddr, d-_-b len| >_<
+    cook hr_broadcast_tlb_flush || >_<
+    cook hr_buddy_alloc |d-_-b meta_base, d-_-b order| ~> d-_-b >_<
+    cook hr_buddy_free |d-_-b meta_base, d-_-b addr, d-_-b order| >_<
+    cook hr_buddy_init |d-_-b meta_base| >_<
+    cook hr_fxsave |d-_-b buffer| >_<
+    cook hr_fxrstor |d-_-b buffer| >_<
+{owo}
+
+~//~ ── 64-bit memory access and CR3 read ───────────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_memory_write_u64 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u64 |d-_-b addr| ~> d-_-b >_<
+    cook hr_read_cr3 || ~> d-_-b >_<
+{owo}
+
+~//~ ── SMP Atomic memory operations ─────────────────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_atomic_cas |d-_-b addr, d-_-b expected, d-_-b desired| ~> d-_-b >_<
+    cook hr_atomic_add |d-_-b addr, d-_-b val| ~> d-_-b >_<
+    cook hr_atomic_load |d-_-b addr| ~> d-_-b >_<
+    cook hr_atomic_store |d-_-b addr, d-_-b val| >_<
+{owo}
+
+~//~ ── SMP / ACPI / LAPIC FFI ──────────────────────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_acpi_find_rsdp || ~> d-_-b >_<
+    cook hr_acpi_parse_madt |d-_-b rsdp, d-_-b table_base, d-_-b count_addr, d-_-b entry_size| ~> d-_-b >_<
+    cook hr_lapic_enable || >_<
+    cook hr_lapic_read_id || ~> d-_-b >_<
+    cook hr_lapic_send_init |d-_-b target_apic_id| >_<
+    cook hr_lapic_send_sipi |d-_-b target_apic_id, d-_-b vector| >_<
+    cook hr_ap_trampoline_addr || ~> d-_-b >_<
+    cook hr_ap_trampoline_size || ~> d-_-b >_<
+    cook hr_ap_trampoline_data_offset || ~> d-_-b >_<
+    cook hr_ap_entry_addr || ~> d-_-b >_<
+    cook hr_cpu_pause || >_<
+    cook hr_system_poweroff || >_<
+    cook hr_reset_stack_and_jmp |d-_-b stack, d-_-b func| >_<
+    cook hr_set_gs_base |d-_-b base| >_<
+    cook hr_set_fs_base |d-_-b base| >_<
+    cook hr_get_fs_base || ~> d-_-b >_<
+    cook hr_get_gs_base || ~> d-_-b >_<
+    cook hr_set_tss_rsp0 |d-_-b rsp| >_<
+    cook hr_get_tss_rsp0 || ~> d-_-b >_<
+    cook hr_get_ticks || ~> d-_-b >_<
+    cook hr_platform_clock_monotonic || ~> d-_-b >_<
+    cook hr_pit_init |d-_-b freq_hz| >_<
+{owo}
+
+~//~ ── Servo browser engine FFI ─────────────────────────────────
+~//~ Full HTML rendering via the Servo engine.
+~//~ Args: html_ptr, html_len, fb_ptr, fb_width, fb_height, fb_pitch
+~//~ Returns: 0 on success, negative error code on failure
+jailbreak {{rust}} {uwu}
+    cook hr_servo_render_page |d-_-b html_ptr, d-_-b html_len, d-_-b fb_ptr, d-_-b fb_width, d-_-b fb_height, d-_-b fb_pitch| ~> d-_-b >_<
+    cook hr_servo_inject_event |d-_-b event_type, d-_-b arg1, d-_-b arg2, d-_-b arg3| ~> d-_-b >_<
+    cook hr_http_fetch |d-_-b url_ptr, d-_-b url_len, d-_-b out_buf, d-_-b out_buf_max| ~> d-_-b >_<
+    cook hr_fb_chromakey_blend_rect |d-_-b src_backbuffer, d-_-b src_pitch, d-_-b dst_x, d-_-b dst_y, d-_-b width, d-_-b height, d-_-b key_color, d-_-b bg_color, d-_-b alpha| >_<
+    cook hr_fb_alpha_blend_shadow_avx2 |d-_-b src_backbuffer, d-_-b src_pitch, d-_-b dst_x, d-_-b dst_y, d-_-b width, d-_-b height, d-_-b alpha| >_<
+    cook hr_fb_avx512_stream_copy |d-_-b dst, d-_-b src, d-_-b count| >_<
+    cook hr_fb_draw_aa_glyph_avx2 |d-_-b dst, d-_-b alpha_ptr, d-_-b width, d-_-b height, d-_-b pitch, d-_-b fg_color| >_<
+{owo}
+
+~//~ ── Hardware Security, Atomic Refcount & Ring-3 Isolation FFI ──
+jailbreak {{rust}} {uwu}
+    cook hr_hw_fence || ~> [REDACTED] >_<
+    cook hr_hw_entropy_u64 || ~> d-_-b >_<
+    cook hr_frame_ref_inc |d-_-b phys| ~> d-_-b >_<
+    cook hr_frame_ref_dec |d-_-b phys| ~> d-_-b >_<
+    cook hr_copy_from_user |d-_-b kdst, d-_-b usrc, d-_-b len| ~> d-_-b >_<
+    cook hr_copy_to_user |d-_-b udst, d-_-b ksrc, d-_-b len| ~> d-_-b >_<
+    cook hr_strnlen_user |d-_-b uaddr, d-_-b max_len| ~> d-_-b >_<
+    cook hr_cpu_security_flags || ~> d-_-b >_<
+    cook hr_get_current_pid || ~> d-_-b >_<
+    cook hr_set_current_pid |d-_-b pid| ~> [REDACTED] >_<
+    cook hr_get_user_fs_base || ~> d-_-b >_<
+    cook hr_set_user_fs_base |d-_-b addr| ~> d-_-b >_<
+    cook hr_ring3_run_blob |d-_-b pid, d-_-b code_ptr, d-_-b code_len, d-_-b user_data_ptr, d-_-b user_data_len, d-_-b arg_rdi| ~> d-_-b >_<
+    cook hr_ring3_run_elf |d-_-b pid, d-_-b elf_ptr, d-_-b elf_len| ~> d-_-b >_<
+    cook hr_grant_ring3_io_caps |d-_-b pid, d-_-b caps_mask| ~> d-_-b >_<
+    cook hr_revoke_ring3_io_caps |d-_-b pid| >_<
+{owo}
+
+~//~ ── Image Decoder FFI ─────────────────────────────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_image_decode_bmp |d-_-b src_ptr, d-_-b src_len, d-_-b out_w, d-_-b out_h, d-_-b out_rgba_ptr| ~> d-_-b >_<
+    cook hr_image_free |d-_-b buf, d-_-b w, d-_-b h| >_<
+    cook hr_image_draw |d-_-b fb_ptr, d-_-b fb_pitch, d-_-b fb_w, d-_-b fb_h, d-_-b dst_x, d-_-b dst_y, d-_-b img_ptr, d-_-b img_w, d-_-b img_h| >_<
+    cook hr_render_named_image |d-_-b fb_ptr, d-_-b fb_pitch, d-_-b fb_w, d-_-b fb_h, d-_-b dst_x, d-_-b dst_y, d-_-b name_ptr, d-_-b name_len, d-_-b out_w, d-_-b out_h| ~> d-_-b >_<
+{owo}
+
+~//~ ── Modern VirtIO-GPU 2D/3D/Venus Hardware Driver FFI ─────────
+jailbreak {{rust}} {uwu}
+    cook hr_gpu_init || ~> d-_-b >_<
+    cook hr_gpu_backend_kind || ~> d-_-b >_<
+    cook hr_gpu_width || ~> d-_-b >_<
+    cook hr_gpu_height || ~> d-_-b >_<
+    cook hr_gpu_features || ~> d-_-b >_<
+    cook hr_gpu_capset_mask || ~> d-_-b >_<
+    cook hr_gpu_num_capsets || ~> d-_-b >_<
+    cook hr_gpu_last_fence || ~> d-_-b >_<
+    cook hr_gpu_active_contexts || ~> d-_-b >_<
+    cook hr_gpu_active_resources || ~> d-_-b >_<
+    cook hr_gpu_back_buffer_addr || ~> d-_-b >_<
+    cook hr_gpu_flush_rect |d-_-b x, d-_-b y, d-_-b width, d-_-b height| ~> d-_-b >_<
+    cook hr_gpu_page_flip || ~> d-_-b >_<
+    cook hr_gpu_cleanup_pid |d-_-b pid| ~> d-_-b >_<
+    cook hr_gpu_selftest_virgl || ~> d-_-b >_<
+    cook hr_gpu_bench_report || ~> d-_-b >_<
+{owo}
+
+~//~ ── Android AVF / pKVM VirtIO-Vsock & PCI Block FFI ──────────
+jailbreak {{rust}} {uwu}
+    cook hr_avf_is_active || ~> d-_-b >_<
+    cook hr_avf_cid || ~> d-_-b >_<
+    cook hr_avf_present_desktop |d-_-b force| ~> d-_-b >_<
+    cook hr_avf_net_request |d-_-b op, d-_-b arg_ptr, d-_-b arg_len, d-_-b out_ptr, d-_-b out_cap| ~> d-_-b >_<
+    cook hr_pci_blk_init || ~> d-_-b >_<
+    cook hr_pci_blk_is_active || ~> d-_-b >_<
+    cook hr_pci_blk_read_sectors |d-_-b lba, d-_-b count, d-_-b dst_addr| ~> d-_-b >_<
+    cook hr_pci_blk_write_sectors |d-_-b lba, d-_-b count, d-_-b src_addr| ~> d-_-b >_<
+{owo}
+
+
+

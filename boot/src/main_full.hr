@@ -1,0 +1,1025 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  main_full.hr — Full HR-OS Microkernel & Desktop Entry Point
+~//~  Initializes hardware CSPRNG, IOMMU, paging, capabilities, IPC,
+~//~  scheduler, isolated Ring-3 service daemons, live Ring-3 hardware
+~//~  self-verification (hr_ring3_run_blob), and Servo desktop shell.
+~//~ ═══════════════════════════════════════════════════════════════
+
+jailbreak {{rust}} {uwu}
+    cook hr_print_str |$_$ msg| >_<
+    cook hr_print_int |d-_-b val| >_<
+    cook hr_io_write_u8 |d-_-b port, d-_-b val| >_<
+    cook hr_mouse_init || ~> d-_-b >_<
+    cook hr_mouse_x || ~> d-_-b >_<
+    cook hr_mouse_y || ~> d-_-b >_<
+    cook hr_kb_has_key || ~> d-_-b >_<
+    cook hr_kb_get_key || ~> d-_-b >_<
+    cook hr_gui_mem_base || ~> d-_-b >_<
+    cook hr_scancode_to_ascii |d-_-b sc| ~> d-_-b >_<
+    cook hr_jit_compile |d-_-b src, d-_-b src_len, d-_-b dst, d-_-b max_len| ~> d-_-b >_<
+    cook hr_jit_exec |d-_-b code_addr| ~> d-_-b >_<
+    cook hr_wasm_run |d-_-b wasm_ptr, d-_-b wasm_len, d-_-b code_buf, d-_-b code_max, d-_-b mem_buf, d-_-b mem_max| ~> d-_-b >_<
+    cook hr_alloc_cleanup || >_<
+    cook hr_get_ticks || ~> d-_-b >_<
+    cook hr_alloc_used || ~> d-_-b >_<
+    cook hr_alloc_total || ~> d-_-b >_<
+    cook _servo_start |d-_-b fb_addr, d-_-b fb_w, d-_-b fb_h, d-_-b fb_pitch| ~> d-_-b >_<
+{owo}
+
+og d-_-b DEFAULT_SVC_BRK    ~> 939524096 >_< ~//~ 0x3800_0000 (safe user VA, never 32 MiB!)
+og d-_-b MK_VERIFY_BADGE    ~> 4242 >_<
+og d-_-b MK_VERIFY_MSG_TYPE ~> 77 >_<
+og d-_-b MK_VERIFY_PAYLOAD  ~> 1337 >_<
+og d-_-b MK_FAULT_GP        ~> (0 -_- 1013) >_<
+og d-_-b MK_FAULT_PF        ~> (0 -_- 1014) >_<
+og d-_-b MK_RING3_DATA_VA   ~> 274878955520 >_< ~//~ RING3_BLOB_DATA_BASE (0x40_0010_0000)
+og d-_-b MK_AA64_FAULT_SYS  ~> (0 -_- 1000) >_< ~//~ EC = 0x00 (0): ARMv8-A EL0 UNDEF trap on EL1-only MRS SCTLR_EL1
+og d-_-b MK_AA64_FAULT_DABT ~> (0 -_- 1036) >_< ~//~ EC = 0x24 (36): EL0 Data Abort on EL1 supervisor page
+og d-_-b MK_AA64_RAM_OFFSET ~> 1073741824 >_<   ~//~ 0x4000_0000 QEMU virt Normal RAM base
+og d-_-b MK_AA64_AVF_RAM_OFFSET ~> 2147483648 >_< ~//~ 0x8000_0000 Android AVF crosvm RAM base
+og d-_-b BROWSER_DEFAULT_PID      ~> 10 >_<
+og d-_-b RING3_IO_CAP_DESKTOP_ALL ~> 31 >_<
+
+~//~ Load `/servo` (`boot/servo_user*.elf`) from ExFAT and execute at hardware CPL=3 / EL0t via `hr_ring3_run_elf`
+cook launch_ring3_servo_elf |d-_-b browser_pid| ~> d-_-b {uwu}
+    vibe browser_pid <=3 1 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vfs_mount_exfat // >_<
+    fr d-_-b name_ptr ~> ({{servo}} ~~~> d-_-b) >_<
+    vibe (exfat_find_file name_ptr //) !_= 0 {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+    fr d-_-b elf_size ~> exfat_get_found_size // >_<
+    vibe (elf_size <3 64) ||> (elf_size </3 268435456) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    serial_debug {{[HROS-MK] Loading EL0t/Ring-3 /servo desktop ELF (}} // >_<
+    serial_debug_num elf_size // >_<
+    serial_debug {{ bytes)...}} // >_<
+    serial_debug_nl // >_<
+    fr d-_-b elf_buf ~> hr_malloc elf_size // >_<
+    vibe elf_buf =_= 0 {uwu}
+        cooked (0 -_- 12) >_<
+    {owo}
+    fr d-_-b got ~> exfat_read_file name_ptr / elf_buf / elf_size // >_<
+    vibe got <3 64 {uwu}
+        hr_free elf_buf // >_<
+        cooked (0 -_- 5) >_<
+    {owo}
+    hr_grant_ring3_io_caps browser_pid / RING3_IO_CAP_DESKTOP_ALL // >_<
+    fr d-_-b rc ~> hr_ring3_run_elf browser_pid / elf_buf / got // >_<
+    hr_revoke_ring3_io_caps browser_pid // >_<
+    hr_free elf_buf // >_<
+    cooked rc >_<
+{owo}
+
+~//~ Verified AArch64 EL0t 32-bit machine instruction words (checked via aarch64-linux-gnu-objdump)
+og d-_-b AA64_OP_MOV_X19_X0     ~> 0xaa0003f3 >_<
+og d-_-b AA64_OP_MOV_X20_X0     ~> 0xaa0003f4 >_<
+og d-_-b AA64_OP_MOV_X0_X20     ~> 0xaa1403e0 >_<
+og d-_-b AA64_OP_MOV_X1_X19     ~> 0xaa1303e1 >_<
+og d-_-b AA64_OP_LDR_X0_X19     ~> 0xf9400260 >_<
+og d-_-b AA64_OP_MOV_X2_56      ~> 0xd2800702 >_<
+og d-_-b AA64_OP_MOV_X8_GETPID  ~> 0xd2800108 >_<
+og d-_-b AA64_OP_MOV_X8_PSEND   ~> 0xd2800688 >_<
+og d-_-b AA64_OP_MOV_X8_EXIT    ~> 0xd28000c8 >_<
+og d-_-b AA64_OP_MOV_X0_99      ~> 0xd2800c60 >_<
+og d-_-b AA64_OP_CBNZ_X0_16     ~> 0xb5000080 >_<
+og d-_-b AA64_OP_SVC_0          ~> 0xd4000001 >_<
+og d-_-b AA64_OP_MRS_SCTLR_EL1  ~> 0xd5381000 >_<
+og d-_-b AA64_OP_BRK_0          ~> 0xd4200000 >_<
+og d-_-b AA64_OP_MOVZ_X0_BASE   ~> 0xd2800000 >_<
+og d-_-b AA64_OP_MOVK_X0_LSL16  ~> 0xf2a00000 >_<
+og d-_-b AA64_OP_LDR_X1_X0      ~> 0xf9400001 >_<
+og d-_-b AA64_OP_MOV_X19_1000   ~> 0xd2807d13 >_<
+og d-_-b AA64_OP_SUBS_X19_1     ~> 0xf1000673 >_<
+og d-_-b AA64_OP_BNE_MINUS_12   ~> 0x54ffffa1 >_<
+
+cook serial_debug |$_$ msg| {uwu}
+    hr_print_str msg // >_<
+{owo}
+
+cook serial_debug_num |d-_-b n| {uwu}
+    hr_print_int n // >_<
+{owo}
+
+cook serial_debug_nl || {uwu}
+    hr_print_str {{
+}} // >_<
+{owo}
+
+cook gui_delay |d-_-b ms| {uwu}
+    jk d-_-b count ~> ms *_* 10000 >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 count {uwu}
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ Configure a Ring-3 service process with a safe user brk base (0x3800_0000, NEVER 32 MiB!)
+~//~ and honest zero initial runtime counter (never fake hardcoded telemetry!).
+cook proc_configure_service |d-_-b pid, d-_-b mem_kb, d-_-b prio, d-_-b parent_pid| {uwu}
+    fr d-_-b base ~> proc_find_base pid // >_<
+    vibe base !_= 0 {uwu}
+        hr_memory_write_u32 (base +_+ PROC_OFF_BRK_BASE) / USER_BRK_DEFAULT_BASE // >_<
+        hr_memory_write_u32 (base +_+ PROC_OFF_BRK_CUR) / USER_BRK_DEFAULT_BASE // >_<
+        hr_memory_write_u32 (base +_+ PROC_OFF_PARENT_PID) / parent_pid // >_<
+    {owo}
+    vibe (pid </3 0) &&> (pid <3 MAX_PROCS) {uwu}
+        fr d-_-b tf ~> MEM_TRAPFRAME_TABLE +_+ (pid *_* TRAPFRAME_SIZE) >_<
+        hr_memory_write_u32 (tf +_+ TF_OFF_PRIO_CLASS) / prio // >_<
+        hr_memory_write_u32 (tf +_+ TF_OFF_PRIO_DYNAMIC) / prio // >_<
+        hr_memory_write_u32 (tf +_+ TF_OFF_VALID) / 1 // >_<
+        hr_memory_write_u64 (tf +_+ TF_OFF_TOTAL_RUN) / 0 // >_<
+    {owo}
+{owo}
+
+cook microkernel_service_tick || ~> d-_-b {uwu}
+    jk d-_-b handled ~> 0 >_<
+    vibe (fs_server_poll //) =_= 0 {uwu} handled ~> handled +_+ 1 >_< {owo}
+    vibe (usb_msd_poll //) =_= 0 {uwu} handled ~> handled +_+ 1 >_< {owo}
+    vibe (supervisor_poll //) =_= 0 {uwu} handled ~> handled +_+ 1 >_< {owo}
+    vibe (xhci_poll_hid_event MEM_XHCI_STATE / MEM_XHCI_HID_REPORT //) =_= 1 {uwu}
+        handled ~> handled +_+ 1 >_<
+    {owo}
+    cooked handled >_<
+{owo}
+
+~//~ Emit x86_64 CPL=3 capability-IPC probe at code_buf (returns exact byte count = 48):
+~//~   rbx = rdi (user_data_va); r12 = syscall(SYS_GETPID=8);
+~//~   rax = syscall(SYS_PORT_SEND=52, [rbx], rbx, 56);
+~//~   if rax == 0: syscall(SYS_EXIT=6, r12) else syscall(SYS_EXIT=6, 99).
+cook mk_emit_x86_ipc_blob |d-_-b code_buf| ~> d-_-b {uwu}
+    ~//~ mov rbx, rdi; mov eax, 8; syscall; mov r12, rax
+    hr_memory_write_u8 (code_buf +_+ 0) / 72 // >_<
+    hr_memory_write_u8 (code_buf +_+ 1) / 137 // >_<
+    hr_memory_write_u8 (code_buf +_+ 2) / 251 // >_<
+    hr_memory_write_u8 (code_buf +_+ 3) / 184 // >_<
+    hr_memory_write_u32 (code_buf +_+ 4) / 8 // >_<
+    hr_memory_write_u8 (code_buf +_+ 8) / 15 // >_<
+    hr_memory_write_u8 (code_buf +_+ 9) / 5 // >_<
+    hr_memory_write_u8 (code_buf +_+ 10) / 73 // >_<
+    hr_memory_write_u8 (code_buf +_+ 11) / 137 // >_<
+    hr_memory_write_u8 (code_buf +_+ 12) / 196 // >_<
+    ~//~ mov eax, 52; mov rdi, [rbx]; mov rsi, rbx; mov edx, 56; syscall
+    hr_memory_write_u8 (code_buf +_+ 13) / 184 // >_<
+    hr_memory_write_u32 (code_buf +_+ 14) / 52 // >_<
+    hr_memory_write_u8 (code_buf +_+ 18) / 72 // >_<
+    hr_memory_write_u8 (code_buf +_+ 19) / 139 // >_<
+    hr_memory_write_u8 (code_buf +_+ 20) / 59 // >_<
+    hr_memory_write_u8 (code_buf +_+ 21) / 72 // >_<
+    hr_memory_write_u8 (code_buf +_+ 22) / 137 // >_<
+    hr_memory_write_u8 (code_buf +_+ 23) / 222 // >_<
+    hr_memory_write_u8 (code_buf +_+ 24) / 186 // >_<
+    hr_memory_write_u32 (code_buf +_+ 25) / 56 // >_<
+    hr_memory_write_u8 (code_buf +_+ 29) / 15 // >_<
+    hr_memory_write_u8 (code_buf +_+ 30) / 5 // >_<
+    ~//~ test rax, rax; jnz +10; mov eax, 6; mov rdi, r12; syscall; mov eax, 6; mov edi, 99; syscall
+    hr_memory_write_u8 (code_buf +_+ 31) / 72 // >_<
+    hr_memory_write_u8 (code_buf +_+ 32) / 133 // >_<
+    hr_memory_write_u8 (code_buf +_+ 33) / 192 // >_<
+    hr_memory_write_u8 (code_buf +_+ 34) / 117 // >_<
+    hr_memory_write_u8 (code_buf +_+ 35) / 10 // >_<
+    hr_memory_write_u8 (code_buf +_+ 36) / 184 // >_<
+    hr_memory_write_u32 (code_buf +_+ 37) / 6 // >_<
+    hr_memory_write_u8 (code_buf +_+ 41) / 76 // >_<
+    hr_memory_write_u8 (code_buf +_+ 42) / 137 // >_<
+    hr_memory_write_u8 (code_buf +_+ 43) / 231 // >_<
+    hr_memory_write_u8 (code_buf +_+ 44) / 15 // >_<
+    hr_memory_write_u8 (code_buf +_+ 45) / 5 // >_<
+    hr_memory_write_u8 (code_buf +_+ 46) / 184 // >_<
+    hr_memory_write_u32 (code_buf +_+ 47) / 6 // >_<
+    hr_memory_write_u8 (code_buf +_+ 51) / 191 // >_<
+    hr_memory_write_u32 (code_buf +_+ 52) / 99 // >_<
+    hr_memory_write_u8 (code_buf +_+ 56) / 15 // >_<
+    hr_memory_write_u8 (code_buf +_+ 57) / 5 // >_<
+    cooked 58 >_<
+{owo}
+
+~//~ Emit AArch64 EL0t capability-IPC probe at code_buf (returns exact byte count = 64):
+~//~   x19 = x0 (user_data_va); x20 = svc(SYS_GETPID=8);
+~//~   x0 = svc(SYS_PORT_SEND=52, [x19], x19, 56);
+~//~   if x0 == 0: svc(SYS_EXIT=6, x20) else svc(SYS_EXIT=6, 99).
+cook mk_emit_aarch64_ipc_blob |d-_-b code_buf| ~> d-_-b {uwu}
+    hr_memory_write_u32 (code_buf +_+ 0) / AA64_OP_MOV_X19_X0 // >_<
+    hr_memory_write_u32 (code_buf +_+ 4) / AA64_OP_MOV_X8_GETPID // >_<
+    hr_memory_write_u32 (code_buf +_+ 8) / AA64_OP_SVC_0 // >_<
+    hr_memory_write_u32 (code_buf +_+ 12) / AA64_OP_MOV_X20_X0 // >_<
+    hr_memory_write_u32 (code_buf +_+ 16) / AA64_OP_LDR_X0_X19 // >_<
+    hr_memory_write_u32 (code_buf +_+ 20) / AA64_OP_MOV_X1_X19 // >_<
+    hr_memory_write_u32 (code_buf +_+ 24) / AA64_OP_MOV_X2_56 // >_<
+    hr_memory_write_u32 (code_buf +_+ 28) / AA64_OP_MOV_X8_PSEND // >_<
+    hr_memory_write_u32 (code_buf +_+ 32) / AA64_OP_SVC_0 // >_<
+    hr_memory_write_u32 (code_buf +_+ 36) / AA64_OP_CBNZ_X0_16 // >_<
+    hr_memory_write_u32 (code_buf +_+ 40) / AA64_OP_MOV_X0_X20 // >_<
+    hr_memory_write_u32 (code_buf +_+ 44) / AA64_OP_MOV_X8_EXIT // >_<
+    hr_memory_write_u32 (code_buf +_+ 48) / AA64_OP_SVC_0 // >_<
+    hr_memory_write_u32 (code_buf +_+ 52) / AA64_OP_MOV_X0_99 // >_<
+    hr_memory_write_u32 (code_buf +_+ 56) / AA64_OP_MOV_X8_EXIT // >_<
+    hr_memory_write_u32 (code_buf +_+ 60) / AA64_OP_SVC_0 // >_<
+    cooked 64 >_<
+{owo}
+
+~//~ Execute live AArch64 EL0t IPC, privilege/supervisor-page isolation, and 1000-SVC benchmark
+cook microkernel_run_aarch64_el0_selfcheck |SerialPort serial| {uwu}
+    ~//~ (a) Live EL0t capability-badged SYS_GETPID(8) + SYS_PORT_SEND(52) + SYS_EXIT(6)
+    fr d-_-b r3_pid ~> proc_create {{mk_el0_svc}} // >_<
+    fr d-_-b r3_port ~> port_create 1 // >_<
+    vibe (r3_pid </3 1) &&> (r3_port </3 0) {uwu}
+        fr d-_-b r3_cap ~> port_grant_badged r3_port / 1 / r3_pid / (RIGHT_READ |> RIGHT_WRITE) / MK_VERIFY_BADGE // >_<
+        fr d-_-b code_buf ~> MEM_JIT_CODE >_<
+        fr d-_-b data_buf ~> MEM_JIT_CODE +_+ 256 >_<
+        fr d-_-b rx_buf ~> MEM_JIT_CODE +_+ 384 >_<
+        fr d-_-b code_len ~> mk_emit_aarch64_ipc_blob code_buf // >_<
+        hr_memory_write_u64 data_buf / r3_port // >_<
+        hr_memory_write_u64 (data_buf +_+ 8) / r3_cap // >_<
+        hr_memory_write_u64 (data_buf +_+ 16) / MK_VERIFY_MSG_TYPE // >_<
+        hr_memory_write_u64 (data_buf +_+ 24) / MK_VERIFY_PAYLOAD // >_<
+        hr_memory_write_u64 (data_buf +_+ 32) / 0 // >_<
+        hr_memory_write_u64 (data_buf +_+ 40) / 0 // >_<
+        hr_memory_write_u64 (data_buf +_+ 48) / 0 // >_<
+
+        vma_create r3_pid / MK_RING3_DATA_VA / (MK_RING3_DATA_VA +_+ PAGE_SIZE_4K) / VMA_TYPE_DATA / (VMA_READ |> VMA_WRITE) / 0 // >_<
+        fr d-_-b ipc_exit ~> hr_ring3_run_blob r3_pid / code_buf / code_len / data_buf / 64 / MK_RING3_DATA_VA // >_<
+        hr_set_current_pid 1 // >_<
+        fr d-_-b rx_sender ~> port_recv64 r3_port / 1 / (port_get_cap r3_port //) / rx_buf // >_<
+        fr d-_-b rx_type ~> hr_memory_read_u64 rx_buf // >_<
+        fr d-_-b rx_p0 ~> hr_memory_read_u64 (rx_buf +_+ 8) // >_<
+        fr d-_-b rx_badge ~> port_last_recv_badge r3_port // >_<
+
+        serial_debug {{[HROS-MK] ring3_ipc exit=}} // >_<
+        serial_debug_num ipc_exit // >_<
+        serial_debug {{ sender=}} // >_<
+        serial_debug_num rx_sender // >_<
+        serial_debug {{ type=}} // >_<
+        serial_debug_num rx_type // >_<
+        serial_debug {{ p0=}} // >_<
+        serial_debug_num rx_p0 // >_<
+        serial_debug {{ badge=}} // >_<
+        serial_debug_num rx_badge // >_<
+        serial_debug_nl // >_<
+
+        port_destroy r3_port / 1 // >_<
+        force_sigkill_cleanup r3_pid // >_<
+        proc_reap_zombies // >_<
+    {owo}
+
+    ~//~ (b1) Live EL0t privileged instruction trap (mrs x0, sctlr_el1 -> EC=0x00 => -1000)
+    fr d-_-b priv_pid ~> proc_create {{mk_el0_priv}} // >_<
+    jk d-_-b priv_rc ~> 0 >_<
+    vibe priv_pid </3 1 {uwu}
+        fr d-_-b priv_code ~> MEM_JIT_CODE +_+ 512 >_<
+        hr_memory_write_u32 (priv_code +_+ 0) / AA64_OP_MRS_SCTLR_EL1 // >_<
+        hr_memory_write_u32 (priv_code +_+ 4) / AA64_OP_BRK_0 // >_<
+        priv_rc ~> hr_ring3_run_blob priv_pid / priv_code / 8 / 0 / 0 / 0 // >_<
+        hr_set_current_pid 1 // >_<
+        force_sigkill_cleanup priv_pid // >_<
+        proc_reap_zombies // >_<
+    {owo}
+
+    ~//~ (b2) Live EL0t supervisor-page read fault (ldr x1, [MEM_PROC_TABLE + 0x40000000] -> EC=0x24 => -1036)
+    fr d-_-b pf_pid ~> proc_create {{mk_el0_pf}} // >_<
+    jk d-_-b pf_rc ~> 0 >_<
+    vibe pf_pid </3 1 {uwu}
+        fr d-_-b pf_code ~> MEM_JIT_CODE +_+ 544 >_<
+        jk d-_-b ram_off ~> MK_AA64_RAM_OFFSET >_<
+        vibe (hr_avf_is_active //) =_= 1 {uwu}
+            ram_off ~> MK_AA64_AVF_RAM_OFFSET >_<
+        {owo}
+        fr d-_-b sup_va ~> MEM_PROC_TABLE +_+ ram_off >_<
+        fr d-_-b imm_lo ~> sup_va &> 65535 >_<
+        fr d-_-b imm_hi ~> (sup_va <>> 16) &> 65535 >_<
+        hr_memory_write_u32 (pf_code +_+ 0) / (AA64_OP_MOVZ_X0_BASE |> (imm_lo <<> 5)) // >_<
+        hr_memory_write_u32 (pf_code +_+ 4) / (AA64_OP_MOVK_X0_LSL16 |> (imm_hi <<> 5)) // >_<
+        hr_memory_write_u32 (pf_code +_+ 8) / AA64_OP_LDR_X1_X0 // >_<
+        hr_memory_write_u32 (pf_code +_+ 12) / AA64_OP_BRK_0 // >_<
+        pf_rc ~> hr_ring3_run_blob pf_pid / pf_code / 16 / 0 / 0 / 0 // >_<
+        hr_set_current_pid 1 // >_<
+        force_sigkill_cleanup pf_pid // >_<
+        proc_reap_zombies // >_<
+    {owo}
+
+    serial_debug {{[HROS-MK] aarch64_el0_isolation priv=}} // >_<
+    serial_debug_num priv_rc // >_<
+    serial_debug {{ pf=}} // >_<
+    serial_debug_num pf_rc // >_<
+    vibe (priv_rc =_= MK_AA64_FAULT_SYS) &&> (pf_rc =_= MK_AA64_FAULT_DABT) {uwu}
+        serial_debug {{ isolation=VERIFIED}} // >_<
+    {owo}
+    serial_debug_nl // >_<
+
+    ~//~ (c) Live EL0t 1000-syscall benchmark (1000 real EL0t->EL1->EL0t SYS_GETPID round-trips)
+    fr d-_-b bm_pid ~> proc_create {{mk_el0_bench}} // >_<
+    jk d-_-b bm_exit ~> 0 >_<
+    jk d-_-b bm_ns ~> 0 >_<
+    vibe bm_pid </3 1 {uwu}
+        fr d-_-b b_code ~> MEM_JIT_CODE +_+ 672 >_<
+        hr_memory_write_u32 (b_code +_+ 0) / AA64_OP_MOV_X19_1000 // >_<
+        hr_memory_write_u32 (b_code +_+ 4) / AA64_OP_MOV_X8_GETPID // >_<
+        hr_memory_write_u32 (b_code +_+ 8) / AA64_OP_SVC_0 // >_<
+        hr_memory_write_u32 (b_code +_+ 12) / AA64_OP_SUBS_X19_1 // >_<
+        hr_memory_write_u32 (b_code +_+ 16) / AA64_OP_BNE_MINUS_12 // >_<
+        hr_memory_write_u32 (b_code +_+ 20) / AA64_OP_MOV_X8_EXIT // >_<
+        hr_memory_write_u32 (b_code +_+ 24) / AA64_OP_SVC_0 // >_<
+        fr d-_-b t0_ns ~> hr_platform_clock_monotonic // >_<
+        bm_exit ~> hr_ring3_run_blob bm_pid / b_code / 28 / 0 / 0 / 0 // >_<
+        fr d-_-b t1_ns ~> hr_platform_clock_monotonic // >_<
+        bm_ns ~> t1_ns -_- t0_ns >_<
+        hr_set_current_pid 1 // >_<
+        force_sigkill_cleanup bm_pid // >_<
+        proc_reap_zombies // >_<
+    {owo}
+
+    ~//~ (d) Live EL0t daemon crash (Data Abort) -> Supervisor transitive revocation + respawn
+    fr d-_-b sup_p ~> supervisor_get_port // >_<
+    fr d-_-b crash_pid ~> proc_create {{blk_drv}} // >_<
+    jk d-_-b sup_recovered ~> 0 >_<
+    jk d-_-b sup_old_cap_alive ~> 1 >_<
+    jk d-_-b sup_new_confined ~> 0 >_<
+    vibe (sup_p </3 0) &&> (crash_pid </3 1) {uwu}
+        fr d-_-b c_port ~> port_create crash_pid // >_<
+        fr d-_-b c_cap ~> port_grant_badged c_port / crash_pid / 1 / RIGHT_READ / 7777 // >_<
+        fr d-_-b c_pol ~> supervisor_add_policy crash_pid / 2 / ({{blk_drv}} ~~~> d-_-b) // >_<
+        fr d-_-b crash_rc ~> hr_ring3_run_blob crash_pid / (MEM_JIT_CODE +_+ 544) / 16 / 0 / 0 / 0 // >_<
+        hr_set_current_pid 1 // >_<
+        vibe (crash_rc =_= MK_AA64_FAULT_DABT) &&> (c_pol <=/3 0) {uwu}
+            force_sigkill_cleanup crash_pid // >_<
+            supervisor_poll // >_<
+            sup_old_cap_alive ~> cap_token_validate_for_pid c_cap / RIGHT_READ / 1 // >_<
+            fr d-_-b restarts_now ~> supervisor_total_restarts // >_<
+            vibe restarts_now </3 0 {uwu}
+                sup_recovered ~> 1 >_<
+                fr d-_-b resp_pid ~> hr_memory_read_u32 (MEM_SUPERVISOR_POLICY +_+ (c_pol *_* SUPERVISOR_POLICY_SIZE)) // >_<
+                vibe (sandbox_find_slot resp_pid //) <=/3 0 {uwu}
+                    sup_new_confined ~> 1 >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+
+    serial_debug {{[HROS-MK] supervisor_recovery ok=}} // >_<
+    serial_debug_num sup_recovered // >_<
+    serial_debug {{ old_cap_alive=}} // >_<
+    serial_debug_num sup_old_cap_alive // >_<
+    serial_debug {{ respawn_sandboxed=}} // >_<
+    serial_debug_num sup_new_confined // >_<
+    serial_debug_nl // >_<
+
+    serial_debug {{[HROS-MK-BENCH] ring3_1000_syscalls exit_pid=}} // >_<
+    serial_debug_num bm_exit // >_<
+    serial_debug {{ elapsed_ns=}} // >_<
+    serial_debug_num bm_ns // >_<
+    serial_debug_nl // >_<
+
+    ~//~ If `/servo` (`boot/servo_user_aarch64.elf`) is staged on ExFAT, launch hardware-isolated EL0t desktop!
+    launch_ring3_servo_elf BROWSER_DEFAULT_PID // >_<
+
+    ~//~ Enter live interactive HR> serial shell after completing all AArch64 EL0t self-checks
+    serial_shell_main serial // >_<
+{owo}
+
+~//~ Execute live CPL=3 / EL0t microkernel capability IPC + hardware fault isolation checks
+cook microkernel_run_ring3_selfcheck |SerialPort serial| {uwu}
+    fr d-_-b sec_flags ~> hr_cpu_security_flags // >_<
+    serial_debug {{[HROS-MK] cpu_security_flags=}} // >_<
+    serial_debug_num sec_flags // >_<
+    serial_debug {{ active_procs=}} // >_<
+    serial_debug_num (hr_memory_read_u32 MEM_PROC_COUNT //) // >_<
+    serial_debug {{ open_ports=}} // >_<
+    serial_debug_num (hr_memory_read_u32 MEM_PORT_COUNT //) // >_<
+    serial_debug {{ active_caps=}} // >_<
+    serial_debug_num (hr_memory_read_u32 MEM_CAP_COUNT //) // >_<
+    serial_debug_nl // >_<
+
+    vibe (hr_arch_id //) =_= 2 {uwu}
+        microkernel_run_aarch64_el0_selfcheck serial // >_<
+        cooked >_<
+    {owo}
+
+    ~//~ 1. Live CPL=3 capability-badged SYS_GETPID + SYS_PORT_SEND + SYS_EXIT test
+    fr d-_-b r3_pid ~> proc_create {{mk_r3_svc}} // >_<
+    fr d-_-b r3_port ~> port_create 1 // >_<
+    vibe (r3_pid </3 1) &&> (r3_port </3 0) {uwu}
+        fr d-_-b r3_cap ~> port_grant_badged r3_port / 1 / r3_pid / (RIGHT_READ |> RIGHT_WRITE) / MK_VERIFY_BADGE // >_<
+        fr d-_-b code_buf ~> MEM_JIT_CODE >_<
+        fr d-_-b data_buf ~> MEM_JIT_CODE +_+ 256 >_<
+        fr d-_-b rx_buf ~> MEM_JIT_CODE +_+ 384 >_<
+        fr d-_-b code_len ~> mk_emit_x86_ipc_blob code_buf // >_<
+        hr_memory_write_u64 data_buf / r3_port // >_<
+        hr_memory_write_u64 (data_buf +_+ 8) / r3_cap // >_<
+        hr_memory_write_u64 (data_buf +_+ 16) / MK_VERIFY_MSG_TYPE // >_<
+        hr_memory_write_u64 (data_buf +_+ 24) / MK_VERIFY_PAYLOAD // >_<
+        hr_memory_write_u64 (data_buf +_+ 32) / 0 // >_<
+        hr_memory_write_u64 (data_buf +_+ 40) / 0 // >_<
+        hr_memory_write_u64 (data_buf +_+ 48) / 0 // >_<
+
+        vma_create r3_pid / MK_RING3_DATA_VA / (MK_RING3_DATA_VA +_+ 4096) / VMA_TYPE_DATA / (VMA_READ |> VMA_WRITE) / 0 // >_<
+        fr d-_-b ipc_exit ~> hr_ring3_run_blob r3_pid / code_buf / code_len / data_buf / 64 / MK_RING3_DATA_VA // >_<
+        hr_set_current_pid 1 // >_<
+        fr d-_-b rx_sender ~> port_recv64 r3_port / 1 / (port_get_cap r3_port //) / rx_buf // >_<
+        fr d-_-b rx_type ~> hr_memory_read_u64 rx_buf // >_<
+        fr d-_-b rx_p0 ~> hr_memory_read_u64 (rx_buf +_+ 8) // >_<
+        fr d-_-b rx_badge ~> port_last_recv_badge r3_port // >_<
+
+        serial_debug {{[HROS-MK] ring3_ipc exit=}} // >_<
+        serial_debug_num ipc_exit // >_<
+        serial_debug {{ sender=}} // >_<
+        serial_debug_num rx_sender // >_<
+        serial_debug {{ type=}} // >_<
+        serial_debug_num rx_type // >_<
+        serial_debug {{ p0=}} // >_<
+        serial_debug_num rx_p0 // >_<
+        serial_debug {{ badge=}} // >_<
+        serial_debug_num rx_badge // >_<
+        serial_debug_nl // >_<
+
+        port_destroy r3_port / 1 // >_<
+        force_sigkill_cleanup r3_pid // >_<
+        proc_reap_zombies // >_<
+    {owo}
+
+    ~//~ 2. Live CPL=3 privileged instruction trap (cli -> #GP = -1013)
+    fr d-_-b gp_pid ~> proc_create {{mk_r3_gp}} // >_<
+    jk d-_-b gp_rc ~> 0 >_<
+    vibe gp_pid </3 1 {uwu}
+        fr d-_-b gp_code ~> MEM_JIT_CODE +_+ 512 >_<
+        hr_memory_write_u8 gp_code / 250 // >_<       ~//~ 0xFA = cli (CPL=0 only -> #GP)
+        hr_memory_write_u8 (gp_code +_+ 1) / 15 // >_<
+        hr_memory_write_u8 (gp_code +_+ 2) / 11 // >_< ~//~ ud2
+        gp_rc ~> hr_ring3_run_blob gp_pid / gp_code / 3 / 0 / 0 / 0 // >_<
+        hr_set_current_pid 1 // >_<
+        force_sigkill_cleanup gp_pid // >_<
+        proc_reap_zombies // >_<
+    {owo}
+
+    ~//~ 3. Live CPL=3 supervisor-page read isolation (mov rax, [MEM_PROC_TABLE] -> #PF = -1014)
+    fr d-_-b pf_pid ~> proc_create {{mk_r3_pf}} // >_<
+    jk d-_-b pf_rc ~> 0 >_<
+    vibe pf_pid </3 1 {uwu}
+        fr d-_-b pf_code ~> MEM_JIT_CODE +_+ 544 >_<
+        hr_memory_write_u8 (pf_code +_+ 0) / 72 // >_<
+        hr_memory_write_u8 (pf_code +_+ 1) / 199 // >_<
+        hr_memory_write_u8 (pf_code +_+ 2) / 192 // >_<
+        hr_memory_write_u32 (pf_code +_+ 3) / MEM_PROC_TABLE // >_<
+        hr_memory_write_u8 (pf_code +_+ 7) / 72 // >_<
+        hr_memory_write_u8 (pf_code +_+ 8) / 139 // >_<
+        hr_memory_write_u8 (pf_code +_+ 9) / 0 // >_<
+        hr_memory_write_u8 (pf_code +_+ 10) / 15 // >_<
+        hr_memory_write_u8 (pf_code +_+ 11) / 11 // >_<
+        pf_rc ~> hr_ring3_run_blob pf_pid / pf_code / 12 / 0 / 0 / 0 // >_<
+        hr_set_current_pid 1 // >_<
+        force_sigkill_cleanup pf_pid // >_<
+        proc_reap_zombies // >_<
+    {owo}
+
+    ~//~ 4. Live CPL=3 raw port I/O trap (in al, 0x60 -> #GP = -1013 proving TSS.iomap_base=104)
+    fr d-_-b io_pid ~> proc_create {{mk_r3_io}} // >_<
+    jk d-_-b io_rc ~> 0 >_<
+    vibe io_pid </3 1 {uwu}
+        fr d-_-b io_code ~> MEM_JIT_CODE +_+ 576 >_<
+        hr_memory_write_u8 (io_code +_+ 0) / 228 // >_< ~//~ 0xE4 = in al, imm8
+        hr_memory_write_u8 (io_code +_+ 1) / 96 // >_<  ~//~ port 0x60 (PS/2)
+        hr_memory_write_u8 (io_code +_+ 2) / 15 // >_<
+        hr_memory_write_u8 (io_code +_+ 3) / 11 // >_<
+        io_rc ~> hr_ring3_run_blob io_pid / io_code / 4 / 0 / 0 / 0 // >_<
+        hr_set_current_pid 1 // >_<
+        force_sigkill_cleanup io_pid // >_<
+        proc_reap_zombies // >_<
+    {owo}
+
+    ~//~ 5. Live CPL=3 UMIP trap (sgdt [rsp] -> #GP = -1013 proving CR4.UMIP=1)
+    fr d-_-b umip_pid ~> proc_create {{mk_r3_umip}} // >_<
+    jk d-_-b umip_rc ~> 0 >_<
+    vibe umip_pid </3 1 {uwu}
+        fr d-_-b u_code ~> MEM_JIT_CODE +_+ 608 >_<
+        hr_memory_write_u8 (u_code +_+ 0) / 15 // >_<
+        hr_memory_write_u8 (u_code +_+ 1) / 1 // >_<
+        hr_memory_write_u8 (u_code +_+ 2) / 4 // >_<
+        hr_memory_write_u8 (u_code +_+ 3) / 36 // >_<  ~//~ 0F 01 04 24 = sgdt [rsp]
+        hr_memory_write_u8 (u_code +_+ 4) / 15 // >_<
+        hr_memory_write_u8 (u_code +_+ 5) / 11 // >_<
+        umip_rc ~> hr_ring3_run_blob umip_pid / u_code / 6 / 0 / 0 / 0 // >_<
+        hr_set_current_pid 1 // >_<
+        force_sigkill_cleanup umip_pid // >_<
+        proc_reap_zombies // >_<
+    {owo}
+
+    ~//~ 6. Live CPL=3 WRGSBASE trap (wrgsbase rax -> #UD = -1006 proving CR4.FSGSBASE=0)
+    fr d-_-b gs_pid ~> proc_create {{mk_r3_gs}} // >_<
+    jk d-_-b gs_rc ~> 0 >_<
+    vibe gs_pid </3 1 {uwu}
+        fr d-_-b g_code ~> MEM_JIT_CODE +_+ 640 >_<
+        hr_memory_write_u8 (g_code +_+ 0) / 243 // >_< ~//~ F3
+        hr_memory_write_u8 (g_code +_+ 1) / 72 // >_<  ~//~ 48
+        hr_memory_write_u8 (g_code +_+ 2) / 15 // >_<  ~//~ 0F
+        hr_memory_write_u8 (g_code +_+ 3) / 174 // >_< ~//~ AE
+        hr_memory_write_u8 (g_code +_+ 4) / 216 // >_< ~//~ D8 (wrgsbase rax)
+        hr_memory_write_u8 (g_code +_+ 5) / 15 // >_<
+        hr_memory_write_u8 (g_code +_+ 6) / 11 // >_<
+        gs_rc ~> hr_ring3_run_blob gs_pid / g_code / 7 / 0 / 0 / 0 // >_<
+        hr_set_current_pid 1 // >_<
+        force_sigkill_cleanup gs_pid // >_<
+        proc_reap_zombies // >_<
+    {owo}
+
+    ~//~ 7. Live CPL=3 syscall loop benchmark (1000 real CPL=3->CPL=0->CPL=3 SYS_GETPID round-trips)
+    fr d-_-b bm_pid ~> proc_create {{mk_r3_bench}} // >_<
+    jk d-_-b bm_exit ~> 0 >_<
+    jk d-_-b bm_ns ~> 0 >_<
+    vibe bm_pid </3 1 {uwu}
+        fr d-_-b b_code ~> MEM_JIT_CODE +_+ 672 >_<
+        ~//~ mov rbx, 1000; loop: mov eax, 8 (SYS_GETPID); syscall; dec rbx; jnz loop; mov rdi, rax; mov eax, 6 (SYS_EXIT); syscall
+        hr_memory_write_u8 (b_code +_+ 0) / 187 // >_<  ~//~ mov ebx, 1000
+        hr_memory_write_u32 (b_code +_+ 1) / 1000 // >_<
+        hr_memory_write_u8 (b_code +_+ 5) / 184 // >_<  ~//~ mov eax, 8
+        hr_memory_write_u32 (b_code +_+ 6) / 8 // >_<
+        hr_memory_write_u8 (b_code +_+ 10) / 15 // >_<  ~//~ syscall
+        hr_memory_write_u8 (b_code +_+ 11) / 5 // >_<
+        hr_memory_write_u8 (b_code +_+ 12) / 255 // >_< ~//~ dec ebx
+        hr_memory_write_u8 (b_code +_+ 13) / 203 // >_<
+        hr_memory_write_u8 (b_code +_+ 14) / 117 // >_< ~//~ jnz -11 (0xF5 = 245)
+        hr_memory_write_u8 (b_code +_+ 15) / 245 // >_<
+        hr_memory_write_u8 (b_code +_+ 16) / 72 // >_<  ~//~ mov rdi, rax
+        hr_memory_write_u8 (b_code +_+ 17) / 137 // >_<
+        hr_memory_write_u8 (b_code +_+ 18) / 199 // >_<
+        hr_memory_write_u8 (b_code +_+ 19) / 184 // >_< ~//~ mov eax, 6 (SYS_EXIT)
+        hr_memory_write_u32 (b_code +_+ 20) / 6 // >_<
+        hr_memory_write_u8 (b_code +_+ 24) / 15 // >_<  ~//~ syscall
+        hr_memory_write_u8 (b_code +_+ 25) / 5 // >_<
+        fr d-_-b t0_ns ~> hr_platform_clock_monotonic // >_<
+        bm_exit ~> hr_ring3_run_blob bm_pid / b_code / 26 / 0 / 0 / 0 // >_<
+        fr d-_-b t1_ns ~> hr_platform_clock_monotonic // >_<
+        bm_ns ~> t1_ns -_- t0_ns >_<
+        hr_set_current_pid 1 // >_<
+        force_sigkill_cleanup bm_pid // >_<
+        proc_reap_zombies // >_<
+    {owo}
+
+    ~//~ 8. Live Ring-3 daemon crash (#PF) -> Supervisor transitive revocation + sandboxed respawn
+    fr d-_-b sup_p ~> supervisor_get_port // >_<
+    fr d-_-b crash_pid ~> proc_create {{blk_drv}} // >_<
+    jk d-_-b sup_recovered ~> 0 >_<
+    jk d-_-b sup_old_cap_alive ~> 1 >_<
+    jk d-_-b sup_new_confined ~> 0 >_<
+    vibe (sup_p </3 0) &&> (crash_pid </3 1) {uwu}
+        fr d-_-b c_port ~> port_create crash_pid // >_<
+        fr d-_-b c_cap ~> port_grant_badged c_port / crash_pid / 1 / RIGHT_READ / 7777 // >_<
+        fr d-_-b c_pol ~> supervisor_add_policy crash_pid / 2 / ({{blk_drv}} ~~~> d-_-b) // >_<
+        fr d-_-b crash_rc ~> hr_ring3_run_blob crash_pid / (MEM_JIT_CODE +_+ 544) / 12 / 0 / 0 / 0 // >_<
+        hr_set_current_pid 1 // >_<
+        vibe (crash_rc =_= MK_FAULT_PF) &&> (c_pol <=/3 0) {uwu}
+            force_sigkill_cleanup crash_pid // >_<
+            supervisor_poll // >_<
+            sup_old_cap_alive ~> cap_token_validate_for_pid c_cap / RIGHT_READ / 1 // >_<
+            fr d-_-b restarts_now ~> supervisor_total_restarts // >_<
+            vibe restarts_now </3 0 {uwu}
+                sup_recovered ~> 1 >_<
+                fr d-_-b resp_pid ~> hr_memory_read_u32 (MEM_SUPERVISOR_POLICY +_+ (c_pol *_* SUPERVISOR_POLICY_SIZE)) // >_<
+                vibe (sandbox_find_slot resp_pid //) <=/3 0 {uwu}
+                    sup_new_confined ~> 1 >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+
+    serial_debug {{[HROS-MK] ring3_fault_isolation gp=}} // >_<
+    serial_debug_num gp_rc // >_<
+    serial_debug {{ pf=}} // >_<
+    serial_debug_num pf_rc // >_<
+    serial_debug {{ iopb=}} // >_<
+    serial_debug_num io_rc // >_<
+    serial_debug {{ umip=}} // >_<
+    serial_debug_num umip_rc // >_<
+    serial_debug {{ wrgsbase=}} // >_<
+    serial_debug_num gs_rc // >_<
+    vibe (gp_rc =_= MK_FAULT_GP) &&> (pf_rc =_= MK_FAULT_PF) &&> (io_rc =_= MK_FAULT_GP) &&> (umip_rc =_= MK_FAULT_GP) &&> (gs_rc =_= (0 -_- 1006)) {uwu}
+        serial_debug {{ isolation=VERIFIED}} // >_<
+    {owo}
+    serial_debug_nl // >_<
+
+    serial_debug {{[HROS-MK] supervisor_recovery ok=}} // >_<
+    serial_debug_num sup_recovered // >_<
+    serial_debug {{ old_cap_alive=}} // >_<
+    serial_debug_num sup_old_cap_alive // >_<
+    serial_debug {{ respawn_sandboxed=}} // >_<
+    serial_debug_num sup_new_confined // >_<
+    serial_debug_nl // >_<
+
+    serial_debug {{[HROS-MK-BENCH] ring3_1000_syscalls exit_pid=}} // >_<
+    serial_debug_num bm_exit // >_<
+    serial_debug {{ elapsed_ns=}} // >_<
+    serial_debug_num bm_ns // >_<
+    serial_debug_nl // >_<
+
+    ~//~ Live hardware CPL=3 ELF64 loader check (hr_ring3_run_elf: HROS_SYS_TICKS + SYS_EXIT(77) + W^X reject)
+    jk d-_-b elf_exit ~> 0 -_- 1 >_<
+    jk d-_-b elf_wx_rc ~> 0 >_<
+    fr d-_-b elf_pid ~> proc_create {{ring3_elf64_probe}} // >_<
+    vibe elf_pid </3 1 {uwu}
+        fr d-_-b elf_buf ~> MEM_JIT_CODE +_+ 1024 >_<
+        jk d-_-b zi ~> 0 >_<
+        doomscroll zi <3 144 {uwu}
+            hr_memory_write_u8 (elf_buf +_+ zi) / 0 // >_<
+            zi ~> zi +_+ 1 >_<
+        {owo}
+        ~//~ ELF64 header (64 bytes): ET_EXEC (2), EM_X86_64 (62), entry=0x60000000, phoff=64, phentsize=56, phnum=1
+        hr_memory_write_u8 (elf_buf +_+ 0) / 127 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 1) / 69 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 2) / 76 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 3) / 70 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 4) / 2 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 5) / 1 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 6) / 1 // >_<
+        hr_memory_write_u16 (elf_buf +_+ 16) / 2 // >_<
+        hr_memory_write_u16 (elf_buf +_+ 18) / 62 // >_<
+        hr_memory_write_u64 (elf_buf +_+ 24) / 1610612736 // >_<
+        hr_memory_write_u64 (elf_buf +_+ 32) / 64 // >_<
+        hr_memory_write_u16 (elf_buf +_+ 52) / 64 // >_<
+        hr_memory_write_u16 (elf_buf +_+ 54) / 56 // >_<
+        hr_memory_write_u16 (elf_buf +_+ 56) / 1 // >_<
+        ~//~ PT_LOAD (1), PF_R|PF_X (5), p_offset=120, p_vaddr=0x60000000, filesz=24, memsz=24
+        hr_memory_write_u32 (elf_buf +_+ 64) / 1 // >_<
+        hr_memory_write_u32 (elf_buf +_+ 68) / 5 // >_<
+        hr_memory_write_u64 (elf_buf +_+ 72) / 120 // >_<
+        hr_memory_write_u64 (elf_buf +_+ 80) / 1610612736 // >_<
+        hr_memory_write_u64 (elf_buf +_+ 88) / 1610612736 // >_<
+        hr_memory_write_u64 (elf_buf +_+ 96) / 24 // >_<
+        hr_memory_write_u64 (elf_buf +_+ 104) / 24 // >_<
+        hr_memory_write_u64 (elf_buf +_+ 112) / 4096 // >_<
+        ~//~ Payload: mov eax, 0x1003; syscall; mov edi, 77; mov eax, 60; syscall
+        hr_memory_write_u8 (elf_buf +_+ 120) / 184 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 121) / 3 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 122) / 16 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 123) / 0 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 124) / 0 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 125) / 15 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 126) / 5 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 127) / 191 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 128) / 77 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 129) / 0 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 130) / 0 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 131) / 0 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 132) / 184 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 133) / 60 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 134) / 0 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 135) / 0 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 136) / 0 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 137) / 15 // >_<
+        hr_memory_write_u8 (elf_buf +_+ 138) / 5 // >_<
+        elf_exit ~> hr_ring3_run_elf elf_pid / elf_buf / 144 // >_<
+        ~//~ Mutate p_flags to PF_R|PF_W|PF_X (7) and verify W^X rejection (-22 = -EINVAL)
+        hr_memory_write_u32 (elf_buf +_+ 68) / 7 // >_<
+        elf_wx_rc ~> hr_ring3_run_elf elf_pid / elf_buf / 144 // >_<
+    {owo}
+    serial_debug {{[HROS-MK] ring3_elf64 exit=}} // >_<
+    serial_debug_num elf_exit // >_<
+    serial_debug {{ wx_reject=}} // >_<
+    serial_debug_num elf_wx_rc // >_<
+    serial_debug_nl // >_<
+
+    ~//~ Spawn, supervise, badge & sandbox isolated userspace `gpu_drv` daemon (after r3_pid=11 check)
+    fr d-_-b pid_gpu ~> proc_create {{gpu_drv}} // >_<
+    vibe pid_gpu </3 1 {uwu}
+        proc_configure_service pid_gpu / 4096 / PRIO_INTERACTIVE / 1 // >_<
+        proc_grant_irq_priv pid_gpu // >_<
+        fr d-_-b gpu_port ~> gpu_drv_init pid_gpu // >_<
+        vibe (hr_gpu_backend_kind //) <=/3 3 {uwu}
+            hr_memory_write_u32 (MEM_GPU_DRV_STATE +_+ 36) / 1 // >_<
+        {owo}
+        supervisor_add_policy pid_gpu / 0 / ({{gpu_drv}} ~~~> d-_-b) // >_<
+        vibe gpu_port </3 0 {uwu}
+            port_grant_badged gpu_port / pid_gpu / 1 / (RIGHT_READ |> RIGHT_WRITE) / 10005 // >_<
+        {owo}
+        sandbox_enter_ext pid_gpu / 5443 / 2251292800 / (67617023 |> 14080) / 0 / SANDBOX_DENY_EPERM // >_<
+        jk d-_-b gpu_sb_ok ~> 0 >_<
+        vibe (sandbox_find_slot pid_gpu //) <=/3 0 {uwu}
+            gpu_sb_ok ~> 1 >_<
+        {owo}
+        serial_debug {{[HROS-GPU] daemon pid=}} // >_<
+        serial_debug_num pid_gpu // >_<
+        serial_debug {{ port=}} // >_<
+        serial_debug_num gpu_port // >_<
+        serial_debug {{ sandboxed=}} // >_<
+        serial_debug_num gpu_sb_ok // >_<
+        serial_debug_nl // >_<
+    {owo}
+
+    ~//~ Live hardware CPL=3 ELF64 GPU syscall & SMAP-rejection probe (HROS_SYS_GPU_INFO = 0x1007)
+    jk d-_-b gpu_elf_rc ~> 0 -_- 1 >_<
+    fr d-_-b gpu_elf_pid ~> proc_create {{ring3_gpu_probe}} // >_<
+    vibe gpu_elf_pid </3 1 {uwu}
+        fr d-_-b gbuf ~> MEM_JIT_CODE +_+ 1536 >_<
+        jk d-_-b gzi ~> 0 >_<
+        doomscroll gzi <3 304 {uwu}
+            hr_memory_write_u8 (gbuf +_+ gzi) / 0 // >_<
+            gzi ~> gzi +_+ 1 >_<
+        {owo}
+        ~//~ ELF64 hdr (64B): ET_EXEC=2, EM_X86_64=62, entry=0x60000000, phoff=64, phentsize=56, phnum=2
+        hr_memory_write_u8 (gbuf +_+ 0) / 127 // >_<
+        hr_memory_write_u8 (gbuf +_+ 1) / 69 // >_<
+        hr_memory_write_u8 (gbuf +_+ 2) / 76 // >_<
+        hr_memory_write_u8 (gbuf +_+ 3) / 70 // >_<
+        hr_memory_write_u8 (gbuf +_+ 4) / 2 // >_<
+        hr_memory_write_u8 (gbuf +_+ 5) / 1 // >_<
+        hr_memory_write_u8 (gbuf +_+ 6) / 1 // >_<
+        hr_memory_write_u16 (gbuf +_+ 16) / 2 // >_<
+        hr_memory_write_u16 (gbuf +_+ 18) / 62 // >_<
+        hr_memory_write_u64 (gbuf +_+ 24) / 1610612736 // >_<
+        hr_memory_write_u64 (gbuf +_+ 32) / 64 // >_<
+        hr_memory_write_u16 (gbuf +_+ 52) / 64 // >_<
+        hr_memory_write_u16 (gbuf +_+ 54) / 56 // >_<
+        hr_memory_write_u16 (gbuf +_+ 56) / 2 // >_<
+        ~//~ PHDR 0: PT_LOAD(1), PF_R|PF_X(5), p_offset=176, p_vaddr=0x60000000, filesz=58, memsz=58
+        hr_memory_write_u32 (gbuf +_+ 64) / 1 // >_<
+        hr_memory_write_u32 (gbuf +_+ 68) / 5 // >_<
+        hr_memory_write_u64 (gbuf +_+ 72) / 176 // >_<
+        hr_memory_write_u64 (gbuf +_+ 80) / 1610612736 // >_<
+        hr_memory_write_u64 (gbuf +_+ 88) / 1610612736 // >_<
+        hr_memory_write_u64 (gbuf +_+ 96) / 58 // >_<
+        hr_memory_write_u64 (gbuf +_+ 104) / 58 // >_<
+        hr_memory_write_u64 (gbuf +_+ 112) / 4096 // >_<
+        ~//~ PHDR 1: PT_LOAD(1), PF_R|PF_W(6), p_offset=240, p_vaddr=0x60001000, filesz=64, memsz=4096
+        hr_memory_write_u32 (gbuf +_+ 120) / 1 // >_<
+        hr_memory_write_u32 (gbuf +_+ 124) / 6 // >_<
+        hr_memory_write_u64 (gbuf +_+ 128) / 240 // >_<
+        hr_memory_write_u64 (gbuf +_+ 136) / 1610616832 // >_<
+        hr_memory_write_u64 (gbuf +_+ 144) / 1610616832 // >_<
+        hr_memory_write_u64 (gbuf +_+ 152) / 64 // >_<
+        hr_memory_write_u64 (gbuf +_+ 160) / 4096 // >_<
+        hr_memory_write_u64 (gbuf +_+ 168) / 4096 // >_<
+        ~//~ Code @ 176: HROS_SYS_GPU_INFO(0x60001000); HROS_SYS_GPU_INFO(NULL)==-EFAULT; SYS_EXIT(info.backend)
+        hr_memory_write_u8 (gbuf +_+ 176) / 191 // >_<
+        hr_memory_write_u8 (gbuf +_+ 177) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 178) / 16 // >_<
+        hr_memory_write_u8 (gbuf +_+ 179) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 180) / 96 // >_<
+        hr_memory_write_u8 (gbuf +_+ 181) / 184 // >_<
+        hr_memory_write_u8 (gbuf +_+ 182) / 7 // >_<
+        hr_memory_write_u8 (gbuf +_+ 183) / 16 // >_<
+        hr_memory_write_u8 (gbuf +_+ 184) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 185) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 186) / 15 // >_<
+        hr_memory_write_u8 (gbuf +_+ 187) / 5 // >_<
+        hr_memory_write_u8 (gbuf +_+ 188) / 65 // >_<
+        hr_memory_write_u8 (gbuf +_+ 189) / 137 // >_<
+        hr_memory_write_u8 (gbuf +_+ 190) / 196 // >_<
+        hr_memory_write_u8 (gbuf +_+ 191) / 191 // >_<
+        hr_memory_write_u8 (gbuf +_+ 192) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 193) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 194) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 195) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 196) / 184 // >_<
+        hr_memory_write_u8 (gbuf +_+ 197) / 7 // >_<
+        hr_memory_write_u8 (gbuf +_+ 198) / 16 // >_<
+        hr_memory_write_u8 (gbuf +_+ 199) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 200) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 201) / 15 // >_<
+        hr_memory_write_u8 (gbuf +_+ 202) / 5 // >_<
+        hr_memory_write_u8 (gbuf +_+ 203) / 131 // >_<
+        hr_memory_write_u8 (gbuf +_+ 204) / 248 // >_<
+        hr_memory_write_u8 (gbuf +_+ 205) / 242 // >_<
+        hr_memory_write_u8 (gbuf +_+ 206) / 117 // >_<
+        hr_memory_write_u8 (gbuf +_+ 207) / 14 // >_<
+        hr_memory_write_u8 (gbuf +_+ 208) / 139 // >_<
+        hr_memory_write_u8 (gbuf +_+ 209) / 60 // >_<
+        hr_memory_write_u8 (gbuf +_+ 210) / 37 // >_<
+        hr_memory_write_u8 (gbuf +_+ 211) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 212) / 16 // >_<
+        hr_memory_write_u8 (gbuf +_+ 213) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 214) / 96 // >_<
+        hr_memory_write_u8 (gbuf +_+ 215) / 184 // >_<
+        hr_memory_write_u8 (gbuf +_+ 216) / 60 // >_<
+        hr_memory_write_u8 (gbuf +_+ 217) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 218) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 219) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 220) / 15 // >_<
+        hr_memory_write_u8 (gbuf +_+ 221) / 5 // >_<
+        hr_memory_write_u8 (gbuf +_+ 222) / 191 // >_<
+        hr_memory_write_u8 (gbuf +_+ 223) / 99 // >_<
+        hr_memory_write_u8 (gbuf +_+ 224) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 225) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 226) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 227) / 184 // >_<
+        hr_memory_write_u8 (gbuf +_+ 228) / 60 // >_<
+        hr_memory_write_u8 (gbuf +_+ 229) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 230) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 231) / 0 // >_<
+        hr_memory_write_u8 (gbuf +_+ 232) / 15 // >_<
+        hr_memory_write_u8 (gbuf +_+ 233) / 5 // >_<
+        gpu_elf_rc ~> hr_ring3_run_elf gpu_elf_pid / gbuf / 304 // >_<
+        force_sigkill_cleanup gpu_elf_pid // >_<
+        proc_reap_zombies // >_<
+    {owo}
+    jk d-_-b gpu_smap_ok ~> 0 >_<
+    vibe (gpu_elf_rc <=/3 0) &&> (gpu_elf_rc !_= 99) {uwu}
+        gpu_smap_ok ~> 1 >_<
+    {owo}
+    serial_debug {{[HROS-GPU] ring3_gpu_info backend=}} // >_<
+    serial_debug_num gpu_elf_rc // >_<
+    serial_debug {{ smap_null_efault=}} // >_<
+    serial_debug_num gpu_smap_ok // >_<
+    serial_debug_nl // >_<
+
+    ~//~ If `/servo` (`boot/servo_user.elf`) is staged on ExFAT, launch hardware-isolated CPL=3 desktop!
+    launch_ring3_servo_elf BROWSER_DEFAULT_PID // >_<
+
+    ~//~ Enter live interactive HR> serial shell on standalone x86_64 & UEFI microkernel boot
+    serial_shell_main serial // >_<
+{owo}
+
+cook main || {uwu}
+    hr_fb_init // >_<
+    serial_debug {{[HR-OS] Booting Full Kernel...}} // >_<
+    serial_debug_nl // >_<
+    serial_debug {{[HR-OS] HR-OS Window Manager GUI ready}} // >_<
+    serial_debug_nl // >_<
+
+    jk SerialPort serial ~> serial_create // >_<
+    serial_debug {{[HR-OS] Serial ready}} // >_<
+    serial_debug_nl // >_<
+
+    ~//~ Phase 1: Per-CPU state, 256-bit hardware CSPRNG, IOMMU, and ALL microkernel subsystems
+    hr_memory_write_u32 MEM_CPU_COUNT / 1 // >_<
+    hr_memory_write_u32 MEM_CPU_LOCAL_TABLE / 0 // >_<
+    hr_memory_write_u32 (MEM_CPU_LOCAL_TABLE +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (MEM_CPU_LOCAL_TABLE +_+ 8) / 1 // >_<
+    hr_memory_write_u32 (MEM_CPU_LOCAL_TABLE +_+ 12) / 1 // >_<
+    hr_memory_write_u64 (MEM_CPU_LOCAL_TABLE +_+ 16) / 1 // >_<
+    hr_memory_write_u64 (MEM_CPU_LOCAL_TABLE +_+ 24) / 0 // >_<
+    hr_memory_write_u64 (MEM_CPU_LOCAL_TABLE +_+ 32) / 0 // >_<
+    hr_set_gs_base MEM_CPU_LOCAL_TABLE // >_<
+    hr_set_current_pid 1 // >_<
+
+    csprng_init // >_<
+    spinlock_init // >_<
+    ipc_init // >_<
+    port_init // >_<
+    shm_init // >_<
+    pipe_init // >_<
+    ramfs_init // >_<
+    irq_route_init // >_<
+    proc_init // >_<
+    pfndb_init // >_<
+    usermode_init serial // >_<
+    rendezvous_init // >_<
+    epoll_init // >_<
+    ioring_init // >_<
+    job_init // >_<
+    job_container_init // >_<
+    pager_init // >_<
+    scheduler_init // >_<
+    smp_init serial // >_<
+    hr_set_current_pid 1 // >_<
+    iommu_enable_software_bounds // >_<
+    arm_nv_init // >_<
+    x86_nv_init // >_<
+
+    net_init serial // >_<
+    serial_debug {{[HR-OS] E1000 NIC network initialized}} // >_<
+    serial_debug_nl // >_<
+
+    fr d-_-b boot_rsdp ~> acpi_find_rsdp 917504 / 65536 // >_<
+    vibe boot_rsdp !_= 0 {uwu}
+        acpi_parse_rsdt_xsdt boot_rsdp / MEM_ACPI_STATE // >_<
+    {owo}
+    fr d-_-b nvme_bar0 ~> pci_find_nvme serial // >_<
+    vibe nvme_bar0 !_= 0 {uwu}
+        nvme_init nvme_bar0 / MEM_NVME_ASQ / MEM_NVME_ACQ / MEM_NVME_IOSQ / MEM_NVME_IOCQ / MEM_NVME_STATE // >_<
+    {owo}
+    fr d-_-b xhci_bar0 ~> pci_find_xhci serial // >_<
+    vibe xhci_bar0 !_= 0 {uwu}
+        xhci_init xhci_bar0 / MEM_XHCI_DCBAA / MEM_XHCI_CMD_RING / MEM_XHCI_EVT_RING / MEM_XHCI_STATE // >_<
+    {owo}
+    fr d-_-b snd_bar0 ~> pci_find_virtio_snd // >_<
+    virtio_snd_init snd_bar0 / 2 // >_<
+    serial_debug {{[HR-OS] IPC/Process/Scheduler/NestedVirt ready}} // >_<
+    serial_debug_nl // >_<
+
+    proc_configure_service 1 / 16384 / PRIO_REALTIME / 0 // >_<
+    proc_configure_service 2 / 8192 / PRIO_INTERACTIVE / 1 // >_<
+
+    ~//~ Spawn isolated Microkernel Service Daemons
+    fr d-_-b pid_sup     ~> proc_create {{supervisor}} // >_<
+    fr d-_-b pid_exfat   ~> proc_create {{exfat_service}} // >_<
+    fr d-_-b pid_usb     ~> proc_create {{usb_storage_srv}} // >_<
+    fr d-_-b pid_net     ~> proc_create {{net_drv}} // >_<
+    fr d-_-b pid_blk     ~> proc_create {{blk_drv}} // >_<
+    fr d-_-b pid_hid     ~> proc_create {{hid_drv}} // >_<
+    fr d-_-b pid_dbg     ~> proc_create {{hrcode_dbg_srv}} // >_<
+    fr d-_-b pid_browser ~> proc_create {{cosmobrowse.elf}} // >_<
+
+    proc_configure_service pid_sup / 4096 / PRIO_REALTIME / 1 // >_<
+    proc_configure_service pid_exfat / 4096 / PRIO_INTERACTIVE / 1 // >_<
+    proc_configure_service pid_usb / 4096 / PRIO_INTERACTIVE / 1 // >_<
+    proc_configure_service pid_net / 4096 / PRIO_INTERACTIVE / 1 // >_<
+    proc_configure_service pid_blk / 4096 / PRIO_INTERACTIVE / 1 // >_<
+    proc_configure_service pid_hid / 4096 / PRIO_INTERACTIVE / 1 // >_<
+    proc_configure_service pid_dbg / 4096 / PRIO_INTERACTIVE / 1 // >_<
+    proc_configure_service pid_browser / 18432 / PRIO_INTERACTIVE / 2 // >_<
+
+    supervisor_init pid_sup // >_<
+    proc_grant_irq_priv pid_usb // >_<
+    proc_grant_irq_priv pid_net // >_<
+    proc_grant_irq_priv pid_blk // >_<
+    proc_grant_irq_priv pid_hid // >_<
+    hr_memory_write_u32 MEM_BLK_DRV_STATE / 0 // >_<
+    hr_memory_write_u32 (MEM_BLK_DRV_STATE +_+ 4) / 0 // >_<
+    fs_server_init pid_exfat // >_<
+    fr d-_-b fs_port  ~> fs_server_get_port // >_<
+    fr d-_-b usb_port ~> usb_msd_init pid_usb // >_<
+    fr d-_-b net_port ~> net_drv_init pid_net // >_<
+    fr d-_-b blk_port ~> blk_drv_init pid_blk // >_<
+    fr d-_-b hid_port ~> hid_drv_init pid_hid // >_<
+    vs6_backend_init pid_dbg // >_<
+
+    fr d-_-b dbg_port ~> port_create pid_dbg // >_<
+    proc_add_port pid_dbg / dbg_port // >_<
+    fr d-_-b browser_port ~> port_create pid_browser // >_<
+    proc_add_port pid_browser / browser_port // >_<
+
+    supervisor_add_policy pid_exfat / 0 / ({{exfat_service}} ~~~> d-_-b) // >_<
+    supervisor_add_policy pid_usb / 0 / ({{usb_storage_srv}} ~~~> d-_-b) // >_<
+    supervisor_add_policy pid_net / 0 / ({{net_drv}} ~~~> d-_-b) // >_<
+    supervisor_add_policy pid_blk / 0 / ({{blk_drv}} ~~~> d-_-b) // >_<
+    supervisor_add_policy pid_hid / 0 / ({{hid_drv}} ~~~> d-_-b) // >_<
+    supervisor_add_policy pid_dbg / 0 / ({{hrcode_dbg_srv}} ~~~> d-_-b) // >_<
+    supervisor_add_policy pid_browser / 0 / ({{cosmobrowse.elf}} ~~~> d-_-b) // >_<
+
+    ~//~ Mint attenuated badged IPC capabilities (explicit FS_BADGE_* bitmasks for fs_port)
+    og d-_-b ATTEN_RW_RIGHTS ~> (1 |> 2) >_<
+    port_grant_badged blk_port / pid_blk / pid_exfat / ATTEN_RW_RIGHTS / 4001 // >_<
+    port_grant_badged fs_port / pid_exfat / pid_usb / ATTEN_RW_RIGHTS / (FS_BADGE_READ |> FS_BADGE_WRITE) // >_<
+    port_grant_badged fs_port / pid_exfat / pid_browser / ATTEN_RW_RIGHTS / (FS_BADGE_READ |> FS_BADGE_WRITE) // >_<
+    port_grant_badged net_port / pid_net / pid_browser / ATTEN_RW_RIGHTS / 10002 // >_<
+    port_grant_badged hid_port / pid_hid / pid_browser / ATTEN_RW_RIGHTS / 10003 // >_<
+    port_grant_badged dbg_port / pid_dbg / pid_browser / ATTEN_RW_RIGHTS / 10004 // >_<
+
+    ~//~ Confine daemons & browser with least-privilege 128-bit syscall masks (ARCH_PRCTL decoupled in w3!)
+    og d-_-b SB_W0_BASE     ~> 5443 >_<
+    og d-_-b SB_W0_SUP      ~> 656 >_<
+    og d-_-b SB_W0_PIPE     ~> 10240 >_<
+    og d-_-b SB_W0_SOCK     ~> 133169152 >_<
+    og d-_-b SB_W0_FS       ~> 3221225472 >_<
+    og d-_-b SB_W1_DAEMON   ~> 2251292800 >_<
+    og d-_-b SB_W1_BROWSER  ~> 2184183936 >_<
+    og d-_-b SB_W2_VMO_SYNC ~> 67617023 >_<
+    og d-_-b SB_W2_DRV_IRQ  ~> 14080 >_<
+    sandbox_enter_ext pid_sup / (SB_W0_BASE |> SB_W0_SUP) / SB_W1_DAEMON / SB_W2_VMO_SYNC / 0 / SANDBOX_DENY_EPERM // >_<
+    sandbox_enter_ext pid_exfat / (SB_W0_BASE |> SB_W0_FS) / SB_W1_DAEMON / SB_W2_VMO_SYNC / 0 / SANDBOX_DENY_EPERM // >_<
+    sandbox_enter_ext pid_usb / SB_W0_BASE / SB_W1_DAEMON / (SB_W2_VMO_SYNC |> SB_W2_DRV_IRQ) / 0 / SANDBOX_DENY_EPERM // >_<
+    sandbox_enter_ext pid_net / (SB_W0_BASE |> SB_W0_SOCK) / SB_W1_DAEMON / (SB_W2_VMO_SYNC |> SB_W2_DRV_IRQ) / 0 / SANDBOX_DENY_EPERM // >_<
+    sandbox_enter_ext pid_blk / SB_W0_BASE / SB_W1_DAEMON / (SB_W2_VMO_SYNC |> SB_W2_DRV_IRQ) / 0 / SANDBOX_DENY_EPERM // >_<
+    sandbox_enter_ext pid_hid / SB_W0_BASE / SB_W1_DAEMON / (SB_W2_VMO_SYNC |> SB_W2_DRV_IRQ) / 0 / SANDBOX_DENY_EPERM // >_<
+    sandbox_enter_ext pid_dbg / (SB_W0_BASE |> SB_W0_PIPE) / SB_W1_DAEMON / SB_W2_VMO_SYNC / 0 / SANDBOX_DENY_EPERM // >_<
+    sandbox_enter_ext pid_browser / (SB_W0_BASE |> SB_W0_FS |> SB_W0_SOCK |> SB_W0_PIPE) / SB_W1_BROWSER / SB_W2_VMO_SYNC / SANDBOX_W3_ARCH_PRCTL / SANDBOX_DENY_SIGSYS // >_<
+    hr_set_current_pid 1 // >_<
+
+    serial_debug {{[HR-OS] Microkernel ExFAT Service active}} // >_<
+    serial_debug_nl // >_<
+    serial_debug {{[HR-OS] Microkernel Ring 3 Daemons & Capability IPC Ports active}} // >_<
+    serial_debug_nl // >_<
+
+    hr_jit_init_symbols // >_<
+    serial_debug {{[HR-OS] WASM JIT Cranelift compiler ready}} // >_<
+    serial_debug_nl // >_<
+
+    ~//~ Phase 2: Hardware Framebuffer & Input
+    font_init // >_<
+    fr d-_-b fb_ok ~> hr_fb_init // >_<
+    serial_debug {{[HR-OS] FB init: }} // >_<
+    serial_debug_num fb_ok // >_<
+    serial_debug_nl // >_<
+    vibe (hr_gpu_backend_kind //) <=/3 3 {uwu}
+        hr_gpu_selftest_virgl // >_<
+    {owo}
+
+    jk Framebuffer fb ~> Framebuffer {|
+        base: hr_fb_addr //,
+        width: hr_fb_width //,
+        height: hr_fb_height //,
+        pitch: hr_fb_pitch //,
+        front_res_id: 1,
+        back_res_id: 2,
+        active_buffer: 0,
+        scanout_id: 0,
+        scanout_count: 1
+    |} >_<
+
+    fr d-_-b mouse_ok ~> hr_mouse_init // >_<
+    serial_debug {{[HR-OS] Mouse initialized: }} // >_<
+    serial_debug_num mouse_ok // >_<
+    serial_debug_nl // >_<
+    serial_debug {{[HR-OS] Full kernel boot complete}} // >_<
+    serial_debug_nl // >_<
+    serial_debug {{[HR-OS] Network stack: HTTP, TCP, e1000 NIC}} // >_<
+    serial_debug_nl // >_<
+    serial_debug {{[HR-OS] Launching Fullscreen HTML5/CSS3/TypeScript Servo Desktop Shell (about:desktop)...}} // >_<
+    serial_debug_nl // >_<
+
+    ~//~ Phase 3: Servo Desktop Shell — or live Ring-3/EL0t Microkernel boot when standalone (_servo_start == 1 or 2)
+    fr d-_-b servo_rc ~> _servo_start fb's base / fb's width / fb's height / fb's pitch // >_<
+    vibe (servo_rc =_= 1) ||> (servo_rc =_= 2) {uwu}
+        microkernel_run_ring3_selfcheck serial // >_<
+    {owo}
+{owo}

@@ -1,0 +1,246 @@
+~//~ ═══════════════════════════════════════════════════════════════════════════
+~//~ sync.hr — HR-OS kernel synchronization primitives
+~//~
+~//~ Provides spinlocks backed by interrupt disable/enable for uniprocessor
+~//~ protection, and atomic operations via hr_atomic_cas / hr_atomic_add FFI.
+~//~
+~//~ Usage:
+~//~   spinlock_init //             ~//~ initialize the spinlock subsystem
+~//~   spinlock_acquire idx //      ~//~ acquire spinlock #idx (blocks, ints off)
+~//~   spinlock_release idx //      ~//~ release spinlock #idx (ints on)
+~//~   spinlock_try idx //          ~//~ try-acquire, returns 1 if acquired, 0 if busy
+~//~
+~//~ Memory layout (per spinlock entry, 8 bytes):
+~//~   offset 0: state     (4 bytes) — 0=unlocked, 1=locked
+~//~   offset 4: owner_pid (4 bytes) — PID of lock holder (0=none)
+~//~ ═══════════════════════════════════════════════════════════════════════════
+
+~//~ ── Constants ──────────────────────────────────────────────────────────────
+og d-_-b SPINLOCK_ENTRY_SIZE  ~> 8 >_<
+og d-_-b MAX_SPINLOCKS        ~> 16 >_<
+og d-_-b SPINLOCK_UNLOCKED    ~> 0 >_<
+og d-_-b SPINLOCK_LOCKED      ~> 1 >_<
+
+~//~ Memory region: placed AFTER the capability table
+~//~ MEM_CAP_TABLE = 2250000 (512 bytes), MEM_CAP_COUNT = 2251000 (4 bytes)
+~//~ So spinlocks start at 2252032 (0x225800) with safe margin
+og d-_-b MEM_SPINLOCK_TABLE   ~> 8478720 >_<
+og d-_-b MEM_SPINLOCK_COUNT   ~> 8478848 >_<
+
+~//~ ── Helpers ────────────────────────────────────────────────────────────────
+
+~//~ Compute the base address for spinlock entry #idx
+cook spinlock_addr |d-_-b idx| ~> d-_-b {uwu}
+    cooked MEM_SPINLOCK_TABLE +_+ idx *_* SPINLOCK_ENTRY_SIZE >_<
+{owo}
+
+~//~ ── Initialization ────────────────────────────────────────────────────────
+
+~//~ Initialize the spinlock subsystem — zero all entries.
+cook spinlock_init || {uwu}
+    hr_memory_write_u32 MEM_SPINLOCK_COUNT / 0 // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_SPINLOCKS {uwu}
+        fr d-_-b base ~> spinlock_addr i // >_<
+        hr_memory_write_u32 base / SPINLOCK_UNLOCKED // >_<
+        hr_memory_write_u32 base +_+ 4 / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Allocate a new spinlock ───────────────────────────────────────────────
+
+~//~ Allocate a new spinlock, returning its index. Returns -1 if no more slots.
+cook spinlock_alloc || ~> d-_-b {uwu}
+    fr d-_-b irq_fl ~> hr_save_cli // >_<
+    fr d-_-b count ~> hr_memory_read_u32 MEM_SPINLOCK_COUNT // >_<
+    vibe count <=/3 MAX_SPINLOCKS {uwu}
+        hr_restore_flags irq_fl // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b base ~> spinlock_addr count // >_<
+    hr_memory_write_u32 base / SPINLOCK_UNLOCKED // >_<
+    hr_memory_write_u32 base +_+ 4 / 0 // >_<
+    hr_memory_write_u32 MEM_SPINLOCK_COUNT / count +_+ 1 // >_<
+    hr_restore_flags irq_fl // >_<
+    cooked count >_<
+{owo}
+
+~//~ ── Acquire (blocking) ────────────────────────────────────────────────────
+
+~//~ Acquire spinlock #idx. Saves flags, disables interrupts, and spins atomically until acquired.
+~//~ Returns saved flags value which MUST be passed to spinlock_release.
+cook spinlock_acquire |d-_-b idx| ~> d-_-b {uwu}
+    vibe idx <3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe idx <=/3 MAX_SPINLOCKS {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b base ~> spinlock_addr idx // >_<
+    jk d-_-b acquired ~> 0 >_<
+    jk d-_-b flags ~> 0 >_<
+    doomscroll acquired =_= 0 {uwu}
+        ~//~ Spin with atomic weak read before disabling local CPU interrupts (SMP-02)
+        doomscroll (hr_atomic_load base //) !_= SPINLOCK_UNLOCKED {uwu}
+            hr_cpu_pause // >_<
+        {owo}
+        ~//~ Disable local CPU interrupts only when lock appears free
+        flags ~> hr_save_cli // >_<
+        fr d-_-b prev ~> hr_atomic_cas base / SPINLOCK_UNLOCKED / SPINLOCK_LOCKED // >_<
+        vibe prev =_= SPINLOCK_UNLOCKED {uwu}
+            acquired ~> 1 >_<
+            fr d-_-b cur_pid ~> smp_get_current_pid // >_<
+            hr_atomic_store base +_+ 4 / cur_pid // >_<
+        {owo} mid {uwu}
+            ~//~ CAS failed: restore local CPU interrupts before spinning again (SMP-02)
+            hr_restore_flags flags // >_<
+            hr_cpu_pause // >_<
+        {owo}
+    {owo}
+    cooked flags >_<
+{owo}
+
+~//~ ── Release ───────────────────────────────────────────────────────────────
+
+~//~ Release spinlock #idx and restore interrupt flags saved during acquire.
+cook spinlock_release |d-_-b idx, d-_-b flags| {uwu}
+    vibe idx <3 0 {uwu}
+        cooked >_<
+    {owo}
+    vibe idx <=/3 MAX_SPINLOCKS {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b base ~> spinlock_addr idx // >_<
+    hr_atomic_store base +_+ 4 / 0 // >_<
+    hr_atomic_store base / SPINLOCK_UNLOCKED // >_<
+    hr_restore_flags flags // >_<
+{owo}
+
+~//~ ── Try-acquire (non-blocking) ────────────────────────────────────────────
+
+~//~ Try to acquire spinlock #idx without clobbering caller IF state on failure.
+cook spinlock_try |d-_-b idx| ~> d-_-b {uwu}
+    vibe (idx <3 0) ||> (idx <=/3 MAX_SPINLOCKS) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b base ~> spinlock_addr idx // >_<
+    vibe (hr_atomic_load base //) !_= SPINLOCK_UNLOCKED {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b saved_flags ~> hr_save_cli // >_<
+    fr d-_-b prev ~> hr_atomic_cas base / SPINLOCK_UNLOCKED / SPINLOCK_LOCKED // >_<
+    vibe prev =_= SPINLOCK_UNLOCKED {uwu}
+        fr d-_-b cur_pid ~> smp_get_current_pid // >_<
+        hr_atomic_store base +_+ 4 / cur_pid // >_<
+        cooked 1 >_<
+    {owo}
+    hr_restore_flags saved_flags // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Query ─────────────────────────────────────────────────────────────────
+
+~//~ Check if spinlock #idx is currently held. Returns 1 if locked, 0 if free.
+cook spinlock_is_locked |d-_-b idx| ~> d-_-b {uwu}
+    vibe idx <3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe idx <=/3 MAX_SPINLOCKS {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b base ~> spinlock_addr idx // >_<
+    cooked hr_atomic_load base // >_<
+{owo}
+
+~//~ ── Futex Wait Queues & Priority Inheritance (SYS_FUTEX = 64) ─────────────
+cook futex_entry_addr |d-_-b slot| ~> d-_-b {uwu}
+    cooked MEM_FUTEX_TABLE +_+ (slot *_* FUTEX_ENTRY_SIZE) >_<
+{owo}
+
+cook futex_wake_on_addr |d-_-b uaddr, d-_-b max_wake| ~> d-_-b {uwu}
+    fr d-_-b u_lo ~> uaddr &> 4294967295 >_<
+    fr d-_-b u_hi ~> (uaddr <>> 32) &> 4294967295 >_<
+    jk d-_-b woken ~> 0 >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_FUTEX_WAITERS &&> woken <3 max_wake {uwu}
+        fr d-_-b base ~> futex_entry_addr i // >_<
+        fr d-_-b st ~> hr_memory_read_u32 base // >_<
+        vibe st !_= 0 {uwu}
+            fr d-_-b e_lo ~> hr_memory_read_u32 (base +_+ 8) // >_<
+            fr d-_-b e_hi ~> hr_memory_read_u32 (base +_+ 12) // >_<
+            vibe e_lo =_= u_lo &&> e_hi =_= u_hi {uwu}
+                hr_memory_write_u32 base / 0 // >_<
+                woken ~> woken +_+ 1 >_<
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked woken >_<
+{owo}
+
+cook futex_enqueue_waiter |d-_-b pid, d-_-b uaddr| ~> d-_-b {uwu}
+    fr d-_-b u_lo ~> uaddr &> 4294967295 >_<
+    fr d-_-b u_hi ~> (uaddr <>> 32) &> 4294967295 >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_FUTEX_WAITERS {uwu}
+        fr d-_-b base ~> futex_entry_addr i // >_<
+        vibe (hr_memory_read_u32 base //) =_= 0 {uwu}
+            hr_memory_write_u32 base / 1 // >_<
+            hr_memory_write_u32 (base +_+ 4) / pid // >_<
+            hr_memory_write_u32 (base +_+ 8) / u_lo // >_<
+            hr_memory_write_u32 (base +_+ 12) / u_hi // >_<
+            cooked 0 >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked ERR_ENOMEM >_<
+{owo}
+
+cook sys_futex |d-_-b pid, d-_-b uaddr, d-_-b op, d-_-b val| ~> d-_-b {uwu}
+    vibe (uaddr &> 3) !_= 0 {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b cmd ~> op &> 127 >_<
+
+    vibe cmd =_= FUTEX_WAIT {uwu}
+        fr d-_-b cur ~> hr_memory_read_u32 uaddr // >_<
+        vibe cur !_= (val &> 4294967295) {uwu}
+            cooked ERR_EAGAIN >_<
+        {owo}
+        cooked futex_enqueue_waiter pid / uaddr // >_<
+    {owo}
+
+    vibe cmd =_= FUTEX_WAKE {uwu}
+        jk d-_-b limit ~> val >_<
+        vibe limit <=3 0 {uwu} cooked 0 >_< {owo}
+        cooked futex_wake_on_addr uaddr / limit // >_<
+    {owo}
+
+    vibe cmd =_= FUTEX_REQUEUE {uwu}
+        cooked futex_wake_on_addr uaddr / 1 // >_<
+    {owo}
+
+    vibe cmd =_= FUTEX_LOCK_PI {uwu}
+        fr d-_-b prev ~> hr_atomic_cas uaddr / 0 / pid // >_<
+        vibe prev =_= 0 {uwu}
+            cooked 0 >_<
+        {owo}
+        cooked ERR_EAGAIN >_<
+    {owo}
+
+    vibe cmd =_= FUTEX_UNLOCK_PI {uwu}
+        fr d-_-b cur_word ~> hr_atomic_load uaddr // >_<
+        fr d-_-b owner_tid ~> cur_word &> 1073741823 >_<
+        vibe (pid <=3 0) ||> (owner_tid !_= pid) {uwu}
+            cooked ERR_EPERM >_<
+        {owo}
+        vibe (hr_atomic_cas uaddr / cur_word / 0 //) !_= cur_word {uwu}
+            cooked ERR_EPERM >_<
+        {owo}
+        futex_wake_on_addr uaddr / 1 // >_<
+        cooked 0 >_<
+    {owo}
+
+    cooked (0 -_- 22) >_<
+{owo}

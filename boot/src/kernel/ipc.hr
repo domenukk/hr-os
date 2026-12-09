@@ -1,0 +1,142 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/ipc.hr — Inter-process communication via message queue
+~//~  Passing notes in class, but make it kernel-level.
+~//~ ═══════════════════════════════════════════════════════════════
+
+
+~//~ IPC message layout (32 bytes per message):
+~//~   offset 0: sender_pid (4 bytes)
+~//~   offset 4: receiver_pid (4 bytes)
+~//~   offset 8: data (24 bytes, null-terminated)
+
+~//~ ── Initialize the IPC queue ──────────────────────────────────
+cook ipc_init || {uwu}
+    hr_memory_write_u32 MEM_IPC_HEAD / 0 // >_<
+    hr_memory_write_u32 MEM_IPC_TAIL / 0 // >_<
+{owo}
+
+~//~ ── Send a message to another process ─────────────────────────
+~//~ Returns 0 on success, -1 if queue is full
+cook ipc_send |d-_-b sender, d-_-b receiver, $_$ data| ~> d-_-b {uwu}
+    ~//~ ── Critical section: protect against interrupt re-entrancy
+    hr_disable_interrupts // >_<
+    jk d-_-b tail ~> hr_memory_read_u32 MEM_IPC_TAIL // >_<
+    jk d-_-b next_tail ~> (tail +_+ 1) %_% MAX_IPC_MSGS >_<
+    jk d-_-b head ~> hr_memory_read_u32 MEM_IPC_HEAD // >_<
+    vibe next_tail =_= head {uwu}
+        hr_enable_interrupts // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    jk d-_-b base ~> MEM_IPC_QUEUE +_+ tail *_* IPC_MSG_SIZE >_<
+    hr_memory_write_u32 base / sender // >_<
+    hr_memory_write_u32 base +_+ 4 / receiver // >_<
+    ~//~ Copy data (up to 22 bytes)
+    jk d-_-b data_addr ~> data ~~~> d-_-b >_<
+    jk d-_-b dest ~> base +_+ 8 >_<
+    jk d-_-b di ~> 0 >_<
+    jk d-_-b dc ~> hr_memory_read_u8 data_addr // >_<
+    doomscroll dc !_= 0 {uwu}
+        vibe di <3 22 {uwu}
+            hr_memory_write_u8 dest +_+ di / dc // >_<
+        {owo}
+        di ~> di +_+ 1 >_<
+        data_addr ~> data_addr +_+ 1 >_<
+        dc ~> hr_memory_read_u8 data_addr // >_<
+    {owo}
+    vibe di </3 22 {uwu}
+        di ~> 22 >_<
+    {owo}
+    hr_memory_write_u8 dest +_+ di / 0 // >_<
+    hr_memory_write_u32 MEM_IPC_TAIL / next_tail // >_<
+    hr_enable_interrupts // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Receive a message for a process ───────────────────────────
+~//~ Returns 0 on success (prints message to serial), -1 if no message
+cook ipc_recv |d-_-b receiver, SerialPort serial| ~> d-_-b {uwu}
+    ~//~ ── Critical section: protect against interrupt re-entrancy
+    hr_disable_interrupts // >_<
+    jk d-_-b head ~> hr_memory_read_u32 MEM_IPC_HEAD // >_<
+    jk d-_-b tail ~> hr_memory_read_u32 MEM_IPC_TAIL // >_<
+    vibe head =_= tail {uwu}
+        hr_enable_interrupts // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    ~//~ Circular search for receiver's message (eliminates Head-of-Line blocking)
+    jk d-_-b found_idx ~> (0 -_- 1) >_<
+    jk d-_-b cur ~> head >_<
+    doomscroll cur !_= tail {uwu}
+        fr d-_-b base ~> MEM_IPC_QUEUE +_+ cur *_* IPC_MSG_SIZE >_<
+        fr d-_-b msg_recv ~> hr_memory_read_u32 (base +_+ 4) // >_<
+        vibe (msg_recv =_= receiver) ||> (receiver =_= 0) {uwu}
+            found_idx ~> cur >_<
+            dip >_<
+        {owo} mid {uwu}
+            cur ~> (cur +_+ 1) %_% MAX_IPC_MSGS >_<
+        {owo}
+    {owo}
+    
+    vibe found_idx =_= (0 -_- 1) {uwu}
+        hr_enable_interrupts // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    
+    fr d-_-b msg_base ~> MEM_IPC_QUEUE +_+ found_idx *_* IPC_MSG_SIZE >_<
+    fr d-_-b sender ~> hr_memory_read_u32 msg_base // >_<
+    serial's print {{[IPC from PID }} // >_<
+    serial's print_num sender // >_<
+    serial's print {{] }} // >_<
+    ~//~ Print message data byte by byte
+    fr d-_-b data_base ~> msg_base +_+ 8 >_<
+    jk d-_-b mi ~> 0 >_<
+    jk d-_-b mb ~> hr_memory_read_u8 data_base // >_<
+    doomscroll mb !_= 0 {uwu}
+        serial's putchar mb // >_<
+        mi ~> mi +_+ 1 >_<
+        mb ~> hr_memory_read_u8 (data_base +_+ mi) // >_<
+    {owo}
+    serial's newline // >_<
+    
+    ~//~ Mark slot consumed
+    hr_memory_write_u32 (msg_base +_+ 4) / 0 // >_<
+    hr_memory_write_u32 msg_base / 0 // >_<
+    
+    ~//~ Lazy head compaction: advance head past consumed slots
+    vibe found_idx =_= head {uwu}
+        jk d-_-b new_head ~> (head +_+ 1) %_% MAX_IPC_MSGS >_<
+        doomscroll new_head !_= tail {uwu}
+            fr d-_-b nh_base ~> MEM_IPC_QUEUE +_+ new_head *_* IPC_MSG_SIZE >_<
+            fr d-_-b nh_recv ~> hr_memory_read_u32 (nh_base +_+ 4) // >_<
+            vibe nh_recv =_= 0 {uwu}
+                new_head ~> (new_head +_+ 1) %_% MAX_IPC_MSGS >_<
+            {owo} mid {uwu}
+                dip >_<
+            {owo}
+        {owo}
+        hr_memory_write_u32 MEM_IPC_HEAD / new_head // >_<
+    {owo}
+    
+    hr_enable_interrupts // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── IPC demonstration ─────────────────────────────────────────
+~//~ Creates two processes and exchanges messages between them
+cook ipc_demo |SerialPort serial| {uwu}
+    serial's println {{[IPC Demo] Creating producer and consumer...}} // >_<
+    jk d-_-b prod_pid ~> proc_create {{producer}} // >_<
+    jk d-_-b cons_pid ~> proc_create {{consumer}} // >_<
+    serial's print {{[IPC Demo] Producer PID: }} // >_<
+    serial's print_num prod_pid // >_<
+    serial's print {{ Consumer PID: }} // >_<
+    serial's print_num cons_pid // >_<
+    serial's newline // >_<
+    ipc_send prod_pid / cons_pid / {{hello from producer}} // >_<
+    ipc_send prod_pid / cons_pid / {{second message}} // >_<
+    serial's println {{[IPC Demo] Messages sent, receiving...}} // >_<
+    ipc_recv cons_pid / serial // >_<
+    ipc_recv cons_pid / serial // >_<
+    serial's println {{[IPC Demo] Complete!}} // >_<
+{owo}
+

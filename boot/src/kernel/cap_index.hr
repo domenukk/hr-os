@@ -1,0 +1,583 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/cap_index.hr — Keyed-Feistel CapToken, O(1) Hash & RCU
+~//~  Companion module included by kernel/ipc_port.hr.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── 64-Bit 6-Round Keyed-Feistel Capability Token PRP ─────────────
+cook cap_arx_mix32 |d-_-b v0_in, d-_-b v1_in| ~> d-_-b {uwu}
+    jk d-_-b a ~> v0_in &> 4294967295 >_<
+    jk d-_-b b ~> v1_in &> 4294967295 >_<
+    a ~> (a +_+ b) &> 4294967295 >_<
+    b ~> (((b <<> 13) |> (b <>> 19)) ^> a) &> 4294967295 >_<
+    a ~> (((a <<> 16) |> (a <>> 16)) +_+ b) &> 4294967295 >_<
+    b ~> (((b <<> 17) |> (b <>> 15)) ^> a) &> 4294967295 >_<
+    fr d-_-b m1 ~> ((a ^> b) &> CAP_FEISTEL_MASK) *_* 73244475 >_<
+    fr d-_-b m2 ~> ((m1 ^> (m1 <>> 16) ^> b) &> CAP_FEISTEL_MASK) *_* 295560691 >_<
+    cooked (m2 ^> (m2 <>> 15) ^> (a <>> 2)) &> CAP_FEISTEL_MASK >_<
+{owo}
+
+cook cap_mix_boot_entropy || ~> d-_-b {uwu}
+    fr d-_-b hw0 ~> hr_hw_entropy_u64 // >_<
+    fr d-_-b ticks ~> hr_get_ticks // >_<
+    jk d-_-b s0 ~> (CAP_SECRET_SEED ^> (hw0 &> 4294967295) ^> (ticks &> 4294967295)) &> 4294967295 >_<
+    jk d-_-b s1 ~> (612542337 ^> ((hw0 <>> 32) &> 4294967295) ^> ((ticks <>> 17) &> 4294967295)) &> 4294967295 >_<
+    jk d-_-b wi ~> 0 >_<
+    doomscroll wi <3 8 {uwu}
+        fr d-_-b kw ~> hr_memory_read_u32 (10740256 +_+ (wi *_* 4)) // >_<
+        fr d-_-b cw ~> hr_memory_read_u32 (10740384 +_+ (wi *_* 4)) // >_<
+        s0 ~> cap_arx_mix32 (s0 ^> kw) / (s1 +_+ cw +_+ (wi *_* 2654435761)) // >_<
+        s1 ~> cap_arx_mix32 (s1 ^> cw) / (s0 +_+ kw +_+ 356817429) // >_<
+        wi ~> wi +_+ 1 >_<
+    {owo}
+    fr d-_-b lo ~> (s0 &> CAP_FEISTEL_MASK) |> 1 >_<
+    fr d-_-b hi ~> (s1 &> CAP_FEISTEL_MASK) |> 1 >_<
+    cooked CAP_TAG_BIT |> (hi <<> 30) |> lo >_<
+{owo}
+
+cook cap_secret_full || ~> d-_-b {uwu}
+    fr d-_-b cur ~> hr_memory_read_u64 MEM_CAP_SECRET // >_<
+    vibe cur </3 0 {uwu}
+        vibe (cur <>> 30) !_= 0 {uwu} cooked cur >_< {owo}
+        fr d-_-b d0 ~> (cap_arx_mix32 cur / 795046431 //) |> 1 >_<
+        fr d-_-b d1 ~> (cap_arx_mix32 (cur ^> 612542337) / d0 //) |> 1 >_<
+        cooked CAP_TAG_BIT |> (d1 <<> 30) |> d0 >_<
+    {owo}
+    fr d-_-b seeded ~> cap_mix_boot_entropy // >_<
+    hr_memory_write_u64 MEM_CAP_SECRET / seeded // >_<
+    cooked seeded >_<
+{owo}
+
+cook cap_feistel_prf |d-_-b half, d-_-b k0, d-_-b k1, d-_-b rc| ~> d-_-b {uwu}
+    fr d-_-b p1 ~> cap_arx_mix32 ((half ^> k0) +_+ rc) / (k1 ^> rc) // >_<
+    cooked cap_arx_mix32 (p1 ^> k1) / ((half +_+ k0) ^> (rc <>> 3)) // >_<
+{owo}
+
+cook cap_generate_64 |d-_-b port_id, d-_-b gen| ~> d-_-b {uwu}
+    fr d-_-b sf ~> cap_secret_full // >_<
+    fr d-_-b k0 ~> sf &> CAP_FEISTEL_MASK >_<
+    fr d-_-b k1 ~> (sf <>> 30) &> CAP_FEISTEL_MASK >_<
+    fr d-_-b r0 ~> port_id &> CAP_FEISTEL_MASK >_<
+    fr d-_-b r1 ~> (gen &> CAP_FEISTEL_MASK) ^> (cap_feistel_prf r0 / k0 / k1 / 181783497 //) >_<
+    fr d-_-b r2 ~> r0 ^> (cap_feistel_prf r1 / k1 / k0 / 356817429 //) >_<
+    fr d-_-b r3 ~> r1 ^> (cap_feistel_prf r2 / k0 / k1 / 534711613 //) >_<
+    fr d-_-b r4 ~> r2 ^> (cap_feistel_prf r3 / k1 / k0 / 715827883 //) >_<
+    fr d-_-b r5 ~> r3 ^> (cap_feistel_prf r4 / k0 / k1 / 894784853 //) >_<
+    fr d-_-b r6 ~> r4 ^> (cap_feistel_prf r5 / k1 / k0 / 1041204193 //) >_<
+    cooked CAP_TAG_BIT |> (r5 <<> 30) |> r6 >_<
+{owo}
+
+cook cap_token_unpack |d-_-b token, d-_-b want_gen| ~> d-_-b {uwu}
+    vibe ((token &> CAP_TAG_BIT) =_= 0) ||> ((token <>> 61) !_= 0) ||> (token <=3 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b sf ~> cap_secret_full // >_<
+    fr d-_-b k0 ~> sf &> CAP_FEISTEL_MASK >_<
+    fr d-_-b k1 ~> (sf <>> 30) &> CAP_FEISTEL_MASK >_<
+    fr d-_-b r5 ~> (token <>> 30) &> CAP_FEISTEL_MASK >_<
+    fr d-_-b r6 ~> token &> CAP_FEISTEL_MASK >_<
+    fr d-_-b r4 ~> r6 ^> (cap_feistel_prf r5 / k1 / k0 / 1041204193 //) >_<
+    fr d-_-b r3 ~> r5 ^> (cap_feistel_prf r4 / k0 / k1 / 894784853 //) >_<
+    fr d-_-b r2 ~> r4 ^> (cap_feistel_prf r3 / k1 / k0 / 715827883 //) >_<
+    fr d-_-b r1 ~> r3 ^> (cap_feistel_prf r2 / k0 / k1 / 534711613 //) >_<
+    fr d-_-b r0 ~> r2 ^> (cap_feistel_prf r1 / k1 / k0 / 356817429 //) >_<
+    vibe want_gen !_= 0 {uwu}
+        cooked r1 ^> (cap_feistel_prf r0 / k0 / k1 / 181783497 //) >_<
+    {owo}
+    cooked r0 >_<
+{owo}
+
+cook cap_token_gen |d-_-b token| ~> d-_-b {uwu}
+    cooked cap_token_unpack token / 1 // >_<
+{owo}
+
+cook cap_token_port_id |d-_-b token| ~> d-_-b {uwu}
+    cooked cap_token_unpack token / 0 // >_<
+{owo}
+
+~//~ ── O(1) Capability Token Hash Table (1-based slot index; 0 = empty) ──
+cook cap_hash_bucket_addr |d-_-b token| ~> d-_-b {uwu}
+    fr d-_-b fold ~> (token ^> (token <>> 17) ^> (token <>> 34)) &> CAP_FEISTEL_MASK >_<
+    fr d-_-b h ~> ((fold *_* 2654435761) <>> 12) &> CAP_HASH_MASK >_<
+    cooked MEM_CAP_HASH_TABLE +_+ (h *_* 4) >_<
+{owo}
+
+cook cap_hash_clear || {uwu}
+    vibe CAP_ENTRY_SIZE <3 64 {uwu} cooked >_< {owo}
+    jk d-_-b bi ~> 0 >_<
+    doomscroll bi <3 CAP_HASH_BUCKETS {uwu}
+        hr_memory_write_u32 (MEM_CAP_HASH_TABLE +_+ (bi *_* 4)) / 0 // >_<
+        bi ~> bi +_+ 1 >_<
+    {owo}
+{owo}
+
+cook cap_hash_insert |d-_-b slot_idx, d-_-b token| {uwu}
+    vibe (CAP_ENTRY_SIZE <3 64) ||> (slot_idx <3 0) ||> (slot_idx <=/3 MAX_CAPS) ||> (token =_= 0) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b b_addr ~> cap_hash_bucket_addr token // >_<
+    fr d-_-b old_head ~> hr_memory_read_u32 b_addr // >_<
+    fr d-_-b c_base ~> MEM_CAP_TABLE +_+ (slot_idx *_* CAP_ENTRY_SIZE) >_<
+    hr_memory_write_u32 (c_base +_+ CAP_OFF_HASH_NEXT) / old_head // >_<
+    hr_memory_write_u32 b_addr / (slot_idx +_+ 1) // >_<
+{owo}
+
+cook cap_hash_remove |d-_-b slot_idx, d-_-b token| {uwu}
+    vibe (CAP_ENTRY_SIZE <3 64) ||> (slot_idx <3 0) ||> (slot_idx <=/3 MAX_CAPS) ||> (token =_= 0) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b want ~> slot_idx +_+ 1 >_<
+    fr d-_-b b_addr ~> cap_hash_bucket_addr token // >_<
+    jk d-_-b prev_link_addr ~> b_addr >_<
+    jk d-_-b cur ~> hr_memory_read_u32 b_addr // >_<
+    jk d-_-b steps ~> 0 >_<
+    doomscroll (cur </3 0) &&> (cur <=3 MAX_CAPS) &&> (steps <3 MAX_CAPS) {uwu}
+        fr d-_-b c_base ~> MEM_CAP_TABLE +_+ ((cur -_- 1) *_* CAP_ENTRY_SIZE) >_<
+        fr d-_-b nxt ~> hr_memory_read_u32 (c_base +_+ CAP_OFF_HASH_NEXT) // >_<
+        vibe cur =_= want {uwu}
+            hr_memory_write_u32 prev_link_addr / nxt // >_<
+            hr_memory_write_u32 (c_base +_+ CAP_OFF_HASH_NEXT) / 0 // >_<
+            cooked >_<
+        {owo}
+        prev_link_addr ~> c_base +_+ CAP_OFF_HASH_NEXT >_<
+        cur ~> nxt >_<
+        steps ~> steps +_+ 1 >_<
+    {owo}
+{owo}
+
+cook cap_hash_lookup_locked |d-_-b port_id, d-_-b token| ~> d-_-b {uwu}
+    fr d-_-b cap_count ~> hr_memory_read_u32 MEM_CAP_COUNT // >_<
+    vibe CAP_ENTRY_SIZE <=/3 64 {uwu}
+        fr d-_-b b_addr ~> cap_hash_bucket_addr token // >_<
+        jk d-_-b cur ~> hr_memory_read_u32 b_addr // >_<
+        jk d-_-b steps ~> 0 >_<
+        doomscroll (cur </3 0) &&> (cur <=3 cap_count) &&> (steps <3 MAX_CAPS) {uwu}
+            fr d-_-b c_base ~> MEM_CAP_TABLE +_+ ((cur -_- 1) *_* CAP_ENTRY_SIZE) >_<
+            vibe ((hr_memory_read_u32 (c_base +_+ CAP_OFF_FLAGS) //) =_= 1) &&> ((hr_memory_read_u32 (c_base +_+ CAP_OFF_PORT_ID) //) =_= port_id) {uwu}
+                vibe (hr_memory_read_u64 (c_base +_+ CAP_OFF_TOKEN) //) =_= token {uwu}
+                    cooked c_base >_<
+                {owo}
+            {owo}
+            cur ~> hr_memory_read_u32 (c_base +_+ CAP_OFF_HASH_NEXT) // >_<
+            steps ~> steps +_+ 1 >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b ci ~> 0 >_<
+    doomscroll ci <3 cap_count {uwu}
+        fr d-_-b cap_base ~> MEM_CAP_TABLE +_+ (ci *_* CAP_ENTRY_SIZE) >_<
+        vibe ((hr_memory_read_u32 (cap_base +_+ CAP_OFF_FLAGS) //) =_= 1) &&> ((hr_memory_read_u32 (cap_base +_+ CAP_OFF_PORT_ID) //) =_= port_id) {uwu}
+            vibe (hr_memory_read_u64 (cap_base +_+ CAP_OFF_TOKEN) //) =_= token {uwu}
+                cooked cap_base >_<
+            {owo}
+        {owo}
+        ci ~> ci +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Linear Capability Token ──────────────────────────────────────
+drip CapToken {uwu}
+    d-_-b port_id >_<
+    d-_-b generation >_<
+    d-_-b rights >_<
+{owo}
+
+cook cap_token_create |d-_-b port_id, d-_-b generation, d-_-b rights| ~> CapToken {uwu}
+    cooked CapToken {| port_id: port_id, generation: generation, rights: rights |} >_<
+{owo}
+
+cook cap_token_to_u64 |&CapToken token| ~> d-_-b {uwu}
+    cooked cap_generate_64 token's port_id / token's generation // >_<
+{owo}
+
+cook cap_token_from_u64 |d-_-b badge, d-_-b rights| ~> CapToken {uwu}
+    cooked CapToken {| port_id: (cap_token_port_id badge //), generation: (cap_token_gen badge //), rights: rights |} >_<
+{owo}
+
+cook cap_token_verify |&CapToken token, d-_-b required_port, d-_-b required_rights| ~> d-_-b {uwu}
+    vibe (token's port_id !_= required_port) ||> (required_rights =_= 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (token's rights &> required_rights) !_= required_rights {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b p_base ~> port_entry_addr required_port // >_<
+    vibe p_base !_= 0 {uwu}
+        vibe (hr_memory_read_u32 (p_base +_+ PORT_OFF_STATE) //) =_= PORT_STATE_OPEN {uwu}
+            fr d-_-b root_gen ~> hr_memory_read_u32 (p_base +_+ PORT_OFF_GEN) // >_<
+            fr d-_-b p_owner ~> hr_memory_read_u32 (p_base +_+ PORT_OFF_OWNER) // >_<
+            vibe token's generation =_= root_gen {uwu}
+                vibe (p_owner =_= 1) ||> ((required_rights &> RIGHT_ALL) =_= required_rights) {uwu}
+                    cooked 1 >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+    fr d-_-b badge ~> cap_token_to_u64 token // >_<
+    fr d-_-b cap_base ~> cap_node_base_by_token required_port / badge // >_<
+    vibe cap_base !_= 0 {uwu}
+        vibe (hr_memory_read_u32 (cap_base +_+ CAP_OFF_FLAGS) //) =_= 1 {uwu}
+            fr d-_-b granted_rights ~> hr_memory_read_u32 (cap_base +_+ CAP_OFF_RIGHTS) // >_<
+            vibe (granted_rights &> required_rights) =_= required_rights {uwu}
+                cooked 1 >_<
+            {owo}
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Validate CapToken rights, generation, and holder PID; unprivileged root tokens only carry RIGHT_ALL!
+cook cap_token_validate_for_pid |d-_-b badge, d-_-b required_rights, d-_-b caller_pid| ~> d-_-b {uwu}
+    vibe (badge =_= 0) ||> (caller_pid <=3 0) ||> (required_rights =_= 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b port_id ~> cap_token_port_id badge // >_<
+    fr d-_-b gen ~> cap_token_gen badge // >_<
+    fr d-_-b p_base ~> port_entry_addr port_id // >_<
+    vibe p_base =_= 0 {uwu} cooked 0 >_< {owo}
+    vibe (hr_memory_read_u32 (p_base +_+ PORT_OFF_STATE) //) !_= PORT_STATE_OPEN {uwu} cooked 0 >_< {owo}
+    fr d-_-b owner ~> hr_memory_read_u32 (p_base +_+ PORT_OFF_OWNER) // >_<
+    fr d-_-b root_gen ~> hr_memory_read_u32 (p_base +_+ PORT_OFF_GEN) // >_<
+    fr d-_-b root_cap ~> hr_memory_read_u64 (p_base +_+ PORT_OFF_CAP) // >_<
+    vibe (gen =_= root_gen) &&> (badge =_= root_cap) {uwu}
+        vibe caller_pid =_= 1 {uwu} cooked 1 >_< {owo}
+        vibe (caller_pid =_= owner) &&> ((required_rights &> RIGHT_ALL) =_= required_rights) {uwu}
+            cooked 1 >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b cap_base ~> cap_node_base_by_token port_id / badge // >_<
+    vibe cap_base !_= 0 {uwu}
+        vibe (hr_memory_read_u32 (cap_base +_+ CAP_OFF_FLAGS) //) =_= 1 {uwu}
+            vibe (hr_memory_read_u32 (cap_base +_+ CAP_OFF_PID) //) !_= caller_pid {uwu} cooked 0 >_< {owo}
+            fr d-_-b granted_rights ~> hr_memory_read_u32 (cap_base +_+ CAP_OFF_RIGHTS) // >_<
+            vibe (granted_rights &> required_rights) =_= required_rights {uwu}
+                cooked 1 >_<
+            {owo}
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook cap_token_validate_rights_and_gen |d-_-b badge, d-_-b required_rights| ~> d-_-b {uwu}
+    fr d-_-b caller_pid ~> hr_get_current_pid // >_<
+    vibe caller_pid <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked cap_token_validate_for_pid badge / required_rights / caller_pid // >_<
+{owo}
+
+cook cap_delegate |&CapToken parent_token, d-_-b target_pid, d-_-b requested_rights| ~> CapToken {uwu}
+    vibe ((parent_token's rights &> RIGHT_GRANT) =_= 0) ||> (target_pid <=3 0) {uwu}
+        cooked CapToken {| port_id: 0, generation: 0, rights: 0 |} >_<
+    {owo}
+    fr d-_-b p_base ~> port_entry_addr parent_token's port_id // >_<
+    vibe p_base =_= 0 {uwu}
+        cooked CapToken {| port_id: 0, generation: 0, rights: 0 |} >_<
+    {owo}
+    fr d-_-b granter_pid ~> hr_memory_read_u32 (p_base +_+ PORT_OFF_OWNER) // >_<
+    jk d-_-b effective_rights ~> parent_token's rights &> requested_rights >_<
+    vibe (granter_pid !_= 0) &&> (granter_pid !_= 1) {uwu}
+        effective_rights ~> effective_rights &> RIGHT_ALL >_<
+    {owo}
+    fr d-_-b new_badge ~> port_grant_rights parent_token's port_id / granter_pid / 0 / target_pid / effective_rights // >_<
+    vibe new_badge <3 0 {uwu}
+        cooked CapToken {| port_id: 0, generation: 0, rights: 0 |} >_<
+    {owo}
+    cooked CapToken {| port_id: parent_token's port_id, generation: (cap_token_gen new_badge //), rights: effective_rights |} >_<
+{owo}
+
+cook port_send_cap |&CapToken token, d-_-b sender, d-_-b msg_type, d-_-b p0, d-_-b p1, d-_-b p2, d-_-b p3| ~> d-_-b {uwu}
+    vibe (cap_token_verify token / token's port_id / RIGHT_WRITE //) =_= 0 {uwu}
+        cooked (0 -_- 3) >_<
+    {owo}
+    cooked port_send token's port_id / sender / (cap_token_to_u64 token //) / msg_type / p0 / p1 / p2 / p3 // >_<
+{owo}
+
+cook port_recv_cap |&CapToken token, d-_-b caller_pid, d-_-b out_type, d-_-b out_p0, d-_-b out_p1, d-_-b out_p2, d-_-b out_p3| ~> d-_-b {uwu}
+    vibe (cap_token_verify token / token's port_id / RIGHT_READ //) =_= 0 {uwu}
+        cooked (0 -_- 3) >_<
+    {owo}
+    cooked port_recv token's port_id / caller_pid / (cap_token_to_u64 token //) / out_type / out_p0 / out_p1 / out_p2 / out_p3 // >_<
+{owo}
+
+~//~ ── RCU Generation Counter Synchronization (MK-08) ─────────────
+cook rcu_read_lock || ~> d-_-b {uwu}
+    fr d-_-b readers ~> hr_memory_read_u32 MEM_RCU_READER_COUNT // >_<
+    hr_memory_write_u32 MEM_RCU_READER_COUNT / (readers +_+ 1) // >_<
+    cooked hr_memory_read_u32 MEM_RCU_GEN_COUNTER // >_<
+{owo}
+
+cook rcu_read_unlock || ~> d-_-b {uwu}
+    fr d-_-b readers ~> hr_memory_read_u32 MEM_RCU_READER_COUNT // >_<
+    vibe readers </3 0 {uwu}
+        hr_memory_write_u32 MEM_RCU_READER_COUNT / (readers -_- 1) // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook rcu_write_lock || ~> d-_-b {uwu}
+    fr d-_-b gen ~> hr_memory_read_u32 MEM_RCU_GEN_COUNTER // >_<
+    hr_memory_write_u32 MEM_RCU_GEN_COUNTER / (gen +_+ 1) // >_<
+    cooked gen +_+ 1 >_<
+{owo}
+
+cook rcu_write_unlock || ~> d-_-b {uwu}
+    fr d-_-b gen ~> hr_memory_read_u32 MEM_RCU_GEN_COUNTER // >_<
+    hr_memory_write_u32 MEM_RCU_GEN_COUNTER / (gen +_+ 1) // >_<
+    cooked gen +_+ 1 >_<
+{owo}
+
+cook cap_lookup_locked |d-_-b target_cap_id| ~> d-_-b {uwu}
+    vibe target_cap_id <=3 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b cap_count ~> hr_memory_read_u32 MEM_CAP_COUNT // >_<
+    vibe target_cap_id <=/3 1000 {uwu}
+        fr d-_-b direct_idx ~> target_cap_id -_- 1000 >_<
+        vibe direct_idx <3 cap_count {uwu}
+            fr d-_-b d_base ~> MEM_CAP_TABLE +_+ (direct_idx *_* CAP_ENTRY_SIZE) >_<
+            vibe ((hr_memory_read_u32 (d_base +_+ CAP_OFF_FLAGS) //) =_= 1) &&> ((hr_memory_read_u32 (d_base +_+ CAP_OFF_ID) //) =_= target_cap_id) {uwu}
+                cooked d_base >_<
+            {owo}
+        {owo}
+    {owo}
+    jk d-_-b ci ~> 0 >_<
+    doomscroll ci <3 cap_count {uwu}
+        fr d-_-b cap_base ~> MEM_CAP_TABLE +_+ (ci *_* CAP_ENTRY_SIZE) >_<
+        vibe ((hr_memory_read_u32 (cap_base +_+ CAP_OFF_FLAGS) //) =_= 1) &&> ((hr_memory_read_u32 (cap_base +_+ CAP_OFF_ID) //) =_= target_cap_id) {uwu}
+            cooked cap_base >_<
+        {owo}
+        ci ~> ci +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook cap_tree_lookup |d-_-b target_cap_id| ~> d-_-b {uwu}
+    vibe target_cap_id <=3 0 {uwu} cooked 0 >_< {owo}
+    jk d-_-b attempt ~> 0 >_<
+    doomscroll attempt <3 8 {uwu}
+        fr d-_-b start_gen ~> rcu_read_lock // >_<
+        vibe (start_gen &> 1) =_= 0 {uwu}
+            fr d-_-b result ~> cap_lookup_locked target_cap_id // >_<
+            fr d-_-b end_gen ~> hr_memory_read_u32 MEM_RCU_GEN_COUNTER // >_<
+            rcu_read_unlock // >_<
+            vibe start_gen =_= end_gen {uwu} cooked result >_< {owo}
+        {owo} mid {uwu}
+            rcu_read_unlock // >_<
+        {owo}
+        attempt ~> attempt +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook cap_node_base_by_id |d-_-b target_cap_id| ~> d-_-b {uwu}
+    cooked cap_tree_lookup target_cap_id // >_<
+{owo}
+
+~//~ O(1) RCU-protected capability lookup by (port_id, token)
+cook cap_node_base_by_token |d-_-b port_id, d-_-b token| ~> d-_-b {uwu}
+    vibe token =_= CAP_TOKEN_NONE {uwu} cooked 0 >_< {owo}
+    jk d-_-b attempt ~> 0 >_<
+    doomscroll attempt <3 8 {uwu}
+        fr d-_-b start_gen ~> rcu_read_lock // >_<
+        vibe (start_gen &> 1) =_= 0 {uwu}
+            fr d-_-b result ~> cap_hash_lookup_locked port_id / token // >_<
+            fr d-_-b end_gen ~> hr_memory_read_u32 MEM_RCU_GEN_COUNTER // >_<
+            rcu_read_unlock // >_<
+            vibe start_gen =_= end_gen {uwu} cooked result >_< {owo}
+        {owo} mid {uwu}
+            rcu_read_unlock // >_<
+        {owo}
+        attempt ~> attempt +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook cap_generate || ~> d-_-b {uwu}
+    jk d-_-b cid ~> hr_memory_read_u32 MEM_NEXT_CAP // >_<
+    vibe cid <3 1000 {uwu} cid ~> 1000 >_< {owo}
+    hr_memory_write_u32 MEM_NEXT_CAP / (cid +_+ 1) // >_<
+    cooked cid >_<
+{owo}
+
+cook cap_next_grant_gen |d-_-b cur_gen, d-_-b cap_id| ~> d-_-b {uwu}
+    fr d-_-b seq ~> ((hr_memory_read_u64 MEM_CAP_NONCE_SEQ //) +_+ 2654435761) &> CAP_FEISTEL_MASK >_<
+    hr_memory_write_u64 MEM_CAP_NONCE_SEQ / (seq |> 1) // >_<
+    jk d-_-b g ~> (cur_gen +_+ cap_id +_+ ((seq <>> 4) &> 65535)) &> CAP_FEISTEL_MASK >_<
+    vibe (g =_= 0) ||> (g =_= cur_gen) {uwu}
+        g ~> ((cur_gen +_+ cap_id +_+ 7) &> CAP_FEISTEL_MASK) |> 1 >_<
+    {owo}
+    cooked g >_<
+{owo}
+
+
+~//~ Revoke kernel side-effects attached to a port (pagers, IRQ routes, rendezvous slots)
+cook cap_detach_port_resources |d-_-b port_id| {uwu}
+    vibe (CAP_ENTRY_SIZE <3 64) ||> (port_id <=3 0) {uwu} cooked >_< {owo}
+    ~//~ 1. Detach user-space pagers bound to port_id (MEM_PAGER_TABLE = 14209024)
+    jk d-_-b pgi ~> 0 >_<
+    doomscroll pgi <3 64 {uwu}
+        fr d-_-b pg_base ~> 14209024 +_+ (pgi *_* 64) >_<
+        vibe ((hr_memory_read_u32 (pg_base +_+ 40) //) !_= 0) &&> ((hr_memory_read_u32 (pg_base +_+ 8) //) =_= port_id) {uwu}
+            hr_memory_write_u32 (pg_base +_+ 40) / 0 // >_<
+            hr_memory_write_u32 (pg_base +_+ 8) / 0 // >_<
+            hr_memory_write_u32 (pg_base +_+ 12) / 0 // >_<
+        {owo}
+        pgi ~> pgi +_+ 1 >_<
+    {owo}
+    ~//~ 2. Detach IRQ routes bound to port_id (MEM_IRQ_ROUTE_TABLE = 11862016)
+    fr d-_-b icnt ~> hr_memory_read_u32 11862400 // >_<
+    jk d-_-b ii ~> 0 >_<
+    doomscroll (ii <3 icnt) &&> (ii <3 16) {uwu}
+        fr d-_-b ibase ~> 11862016 +_+ (ii *_* 24) >_<
+        vibe ((hr_memory_read_u32 (ibase +_+ 20) //) !_= 0) &&> ((hr_memory_read_u32 (ibase +_+ 4) //) =_= port_id) {uwu}
+            hr_memory_write_u32 (ibase +_+ 4) / 0 // >_<
+            hr_memory_write_u32 (ibase +_+ 16) / 0 // >_<
+            hr_memory_write_u32 (ibase +_+ 20) / 0 // >_<
+        {owo}
+        ii ~> ii +_+ 1 >_<
+    {owo}
+    ~//~ 3. Reset rendezvous slots bound to port_id (MEM_RENDEZVOUS_TABLE = 14213120)
+    jk d-_-b ri ~> 0 >_<
+    doomscroll ri <3 64 {uwu}
+        fr d-_-b rbase ~> 14213120 +_+ (ri *_* 64) >_<
+        vibe ((hr_memory_read_u32 (rbase +_+ 4) //) !_= 0) &&> ((hr_memory_read_u32 rbase //) =_= port_id) {uwu}
+            hr_memory_write_u32 rbase / 0 // >_<
+            hr_memory_write_u32 (rbase +_+ 4) / 0 // >_<
+            hr_memory_write_u32 (rbase +_+ 8) / 0 // >_<
+            hr_memory_write_u32 (rbase +_+ 12) / 0 // >_<
+        {owo}
+        ri ~> ri +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ Revoke derived VMO grants, SHM mappings, FDs, and IRQ routes on capability revocation
+cook cap_revoke_node_resources |d-_-b node_pid, d-_-b port_id, d-_-b node_rights, d-_-b node_tok| {uwu}
+    vibe (CAP_ENTRY_SIZE <3 64) ||> (node_pid <=3 0) ||> (node_pid <=/3 64) {uwu}
+        cooked >_<
+    {owo}
+    ~//~ 1. Invalidate FDs bound to revoked token (MEM_FD_TABLE = 12650000)
+    vibe node_tok !_= 0 {uwu}
+        fr d-_-b fbase ~> 12650000 +_+ (node_pid *_* 512) >_<
+        jk d-_-b fi ~> 3 >_<
+        doomscroll fi <3 16 {uwu}
+            fr d-_-b fa ~> fbase +_+ (fi *_* 32) >_<
+            vibe ((hr_memory_read_u32 fa //) !_= 0) &&> ((hr_memory_read_u64 (fa +_+ 16) //) =_= node_tok) {uwu}
+                hr_memory_write_u32 fa / 0 // >_<
+                hr_memory_write_u64 (fa +_+ 16) / 0 // >_<
+            {owo}
+            fi ~> fi +_+ 1 >_<
+        {owo}
+    {owo}
+    ~//~ 2. Unmap granted VMO slots (slots 1..3 in MEM_VMO_MAP_TABLE = 10760000) & SHM VMAs on SHMAT/TRANSFER revoke
+    fr d-_-b pbase ~> 10506240 +_+ ((node_pid -_- 1) *_* 64) >_<
+    jk d-_-b pml4 ~> 0 >_<
+    vibe (hr_memory_read_u32 pbase //) =_= node_pid {uwu}
+        fr d-_-b pslot ~> hr_memory_read_u32 (pbase +_+ 52) // >_<
+        vibe (pslot <=/3 0) &&> (pslot <3 16) {uwu}
+            pml4 ~> 12582912 +_+ (pslot *_* 4096) >_<
+        {owo}
+    {owo}
+    jk d-_-b vi ~> 0 >_<
+    doomscroll vi <3 256 {uwu}
+        fr d-_-b vmo_b ~> 10750000 +_+ (vi *_* 32) >_<
+        fr d-_-b vid ~> hr_memory_read_u32 vmo_b // >_<
+        vibe vid !_= 0 {uwu}
+            fr d-_-b vsz ~> hr_memory_read_u64 (vmo_b +_+ 8) // >_<
+            fr d-_-b mgrp ~> 10760000 +_+ (vi *_* VMO_GRANT_STRIDE) >_<
+            jk d-_-b gs ~> 1 >_<
+            doomscroll gs <3 4 {uwu}
+                fr d-_-b ge ~> mgrp +_+ (gs *_* 16) >_<
+                fr d-_-b gpid ~> hr_memory_read_u32 (ge +_+ 12) // >_<
+                fr d-_-b gfl ~> hr_memory_read_u32 (ge +_+ 8) // >_<
+                vibe (gpid =_= node_pid) &&> (((gfl <>> 16) =_= port_id) ||> ((gfl <>> 16) =_= 0)) {uwu}
+                    fr d-_-b gva ~> hr_memory_read_u64 ge // >_<
+                    vibe (gva !_= 0) &&> (pml4 !_= 0) &&> (vsz </3 0) {uwu}
+                        fr d-_-b gpages ~> (vsz +_+ 4095) /_/ 4096 >_<
+                        jk d-_-b gpi ~> 0 >_<
+                        doomscroll gpi <3 gpages {uwu}
+                            fr d-_-b u_va ~> gva +_+ (gpi *_* 4096) >_<
+                            fr d-_-b u_pte ~> hr_page_get_pte pml4 / u_va // >_<
+                            vibe (u_pte &> 1) !_= 0 {uwu}
+                                hr_frame_ref_dec (u_pte &> 4503599627366400) // >_<
+                            {owo}
+                            hr_page_unmap pml4 / u_va // >_<
+                            gpi ~> gpi +_+ 1 >_<
+                        {owo}
+                        hr_tlb_flush_range gva / vsz // >_<
+                    {owo}
+                    hr_memory_write_u64 ge / 0 // >_<
+                    hr_memory_write_u32 (ge +_+ 8) / 0 // >_<
+                    hr_memory_write_u32 (ge +_+ 12) / 0 // >_<
+                {owo}
+                gs ~> gs +_+ 1 >_<
+            {owo}
+        {owo}
+        vi ~> vi +_+ 1 >_<
+    {owo}
+    ~//~ 3. Unmap SHM VMAs if CAP_RIGHT_SHMAT (2048) revoked (MEM_VMA_TABLE = 14200832)
+    vibe (node_rights &> 2048) !_= 0 {uwu}
+        jk d-_-b mi ~> 0 >_<
+        doomscroll mi <3 128 {uwu}
+            fr d-_-b vb ~> 14200832 +_+ (mi *_* 32) >_<
+            vibe ((hr_memory_read_u32 vb //) !_= 0) &&> ((hr_memory_read_u32 (vb +_+ 4) //) =_= node_pid) {uwu}
+                fr d-_-b vtag ~> hr_memory_read_u32 (vb +_+ 28) // >_<
+                vibe vtag <=/3 4294901760 {uwu}
+                    fr d-_-b vs ~> hr_memory_read_u64 (vb +_+ 8) // >_<
+                    fr d-_-b ve ~> hr_memory_read_u64 (vb +_+ 16) // >_<
+                    vibe pml4 !_= 0 {uwu}
+                        jk d-_-b sva ~> vs >_<
+                        doomscroll sva <3 ve {uwu}
+                            hr_page_unmap pml4 / sva // >_<
+                            sva ~> sva +_+ 4096 >_<
+                        {owo}
+                    {owo}
+                    hr_memory_write_u32 vb / 0 // >_<
+                    hr_memory_write_u32 (vb +_+ 4) / 0 // >_<
+                {owo}
+            {owo}
+            mi ~> mi +_+ 1 >_<
+        {owo}
+    {owo}
+    ~//~ 4. Detach IRQ routes owned by node_pid if CAP_RIGHT_IRQ (8192) revoked
+    vibe (node_rights &> 8192) !_= 0 {uwu}
+        fr d-_-b ic ~> hr_memory_read_u32 11862400 // >_<
+        jk d-_-b iri ~> 0 >_<
+        doomscroll (iri <3 ic) &&> (iri <3 16) {uwu}
+            fr d-_-b irb ~> 11862016 +_+ (iri *_* 24) >_<
+            vibe ((hr_memory_read_u32 (irb +_+ 20) //) !_= 0) &&> ((hr_memory_read_u32 (irb +_+ 16) //) =_= node_pid) {uwu}
+                hr_memory_write_u32 (irb +_+ 4) / 0 // >_<
+                hr_memory_write_u32 (irb +_+ 16) / 0 // >_<
+                hr_memory_write_u32 (irb +_+ 20) / 0 // >_<
+            {owo}
+            iri ~> iri +_+ 1 >_<
+        {owo}
+    {owo}
+    ~//~ 5. Detach pagers & IRQ routes targeting port_id when port server loses read/grant cap
+    vibe (node_pid =_= (port_get_owner port_id //)) {uwu}
+        cap_detach_port_resources port_id // >_<
+    {owo}
+{owo}
+
+cook cap_revoke_by_port |d-_-b port_id| {uwu}
+    jk d-_-b guard ~> 0 >_<
+    jk d-_-b ci ~> 0 >_<
+    jk d-_-b total ~> hr_memory_read_u32 MEM_CAP_COUNT // >_<
+    doomscroll (ci <3 total) &&> (guard <3 MAX_CAPS) {uwu}
+        guard ~> guard +_+ 1 >_<
+        fr d-_-b cbase ~> MEM_CAP_TABLE +_+ (ci *_* CAP_ENTRY_SIZE) >_<
+        vibe ((hr_memory_read_u32 (cbase +_+ CAP_OFF_FLAGS) //) =_= 1) &&> ((hr_memory_read_u32 (cbase +_+ CAP_OFF_PORT_ID) //) =_= port_id) {uwu}
+            fr d-_-b cid ~> hr_memory_read_u32 (cbase +_+ CAP_OFF_ID) // >_<
+            fr d-_-b rev ~> cap_tree_revoke_internal cid / 1 / 1 // >_<
+            fr d-_-b ntot ~> hr_memory_read_u32 MEM_CAP_COUNT // >_<
+            vibe (rev </3 0) &&> (ntot <3 total) {uwu}
+                total ~> ntot >_<
+                ci ~> 0 >_<
+            {owo} mid {uwu}
+                ci ~> ci +_+ 1 >_<
+            {owo}
+        {owo} mid {uwu}
+            ci ~> ci +_+ 1 >_<
+        {owo}
+    {owo}
+{owo}
+

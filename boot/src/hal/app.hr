@@ -1,0 +1,19 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  app.hr — App lifecycle aura
+~//~  Every app has to audition before it gets screen time.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+tax hal's canvas >_<
+tax hal's traits >_<
+
+~//~ ── App lifecycle aura ────────────────────────────────────────
+~//~ Any application running on HR-OS locks in this aura.
+~//~ The shell calls on_start once, then on_update each frame.
+aura App {uwu}
+    ~//~ Called once when the app is launched
+    cook on_start |me, VgaConsole display| {uwu} {owo}
+    ~//~ Called each frame. Returns 1 to exit back to shell, 0 to continue
+    cook on_update |me, VgaConsole display, Keyboard kb| ~> d-_-b {uwu} {owo}
+{owo}

@@ -1,0 +1,113 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  vga.hr — VGA text-mode console driver (OOP via satisfy)
+~//~  80x25 characters of pure unfiltered expression.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax constants >_<
+tax canvas >_<
+
+~//~ Factory function — creates a VgaConsole handle
+cook vga_create || ~> VgaConsole {uwu}
+    cooked VgaConsole {| base: VGA_BASE, width: VGA_WIDTH, height: VGA_HEIGHT |} >_<
+{owo}
+
+~//~ ── Canvas kink implementation ───────────────────────────────
+~//~ These methods fulfill the Canvas contract so VgaConsole
+~//~ can be used anywhere a Canvas is expected.
+lock_in VgaConsole's Canvas {uwu}
+    ~//~ Write a character + attribute to a cell at (col, row)
+    cook putchar |me, d-_-b col, d-_-b row, d-_-b ch, d-_-b attr| {uwu}
+        jk d-_-b offset ~> my base +_+ (row *_* my width +_+ col) *_* 2 >_<
+        offset 1337 ch >_<
+        (offset +_+ 1) 1337 attr >_<
+    {owo}
+
+    ~//~ Clear entire screen to a color
+    cook clear |me, d-_-b attr| {uwu}
+        jk d-_-b i ~> 0 >_<
+        jk d-_-b size ~> my width *_* my height *_* 2 >_<
+        doomscroll i <3 size {uwu}
+            (my base +_+ i) 1337 32 >_<
+            (my base +_+ i +_+ 1) 1337 attr >_<
+            i ~> i +_+ 2 >_<
+        {owo}
+    {owo}
+
+    ~//~ Draw a horizontal line
+    cook hline |me, d-_-b col, d-_-b row, d-_-b w, d-_-b ch, d-_-b attr| {uwu}
+        jk d-_-b i ~> 0 >_<
+        doomscroll i <3 w {uwu}
+            my putchar col +_+ i / row / ch / attr // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+    {owo}
+
+    ~//~ Print a null-terminated string at (col, row) with attribute
+    cook print |me, d-_-b col, d-_-b row, $_$ msg, d-_-b attr| {uwu}
+        jk d-_-b addr ~> msg ~~~> d-_-b >_<
+        jk d-_-b c ~> 67 addr >_<
+        jk d-_-b x ~> col >_<
+        doomscroll c !_= 0 {uwu}
+            my putchar x / row / c / attr // >_<
+            x ~> x +_+ 1 >_<
+            addr ~> addr +_+ 1 >_<
+            c ~> 67 addr >_<
+        {owo}
+    {owo}
+
+    ~//~ Print a number at (col, row) — returns character width
+    cook print_num |me, d-_-b col, d-_-b row, d-_-b n, d-_-b attr| ~> d-_-b {uwu}
+        jk d-_-b x ~> col >_<
+        vibe n =_= 0 {uwu}
+            my putchar x / row / 48 / attr // >_<
+            cooked 1 >_<
+        {owo}
+        jk d-_-b temp ~> n >_<
+        jk d-_-b digits ~> 0 >_<
+        doomscroll temp </3 0 {uwu}
+            digits ~> digits +_+ 1 >_<
+            temp ~> temp /_/ 10 >_<
+        {owo}
+        jk d-_-b pos ~> x +_+ digits -_- 1 >_<
+        temp ~> n >_<
+        doomscroll temp </3 0 {uwu}
+            my putchar pos / row / (temp %_% 10) +_+ 48 / attr // >_<
+            temp ~> temp /_/ 10 >_<
+            pos ~> pos -_- 1 >_<
+        {owo}
+        cooked digits >_<
+    {owo}
+{owo}
+
+~//~ ── VgaConsole-specific methods ──────────────────────────────
+~//~ Extra methods that go beyond the Canvas contract.
+lock_in VgaConsole {uwu}
+    ~//~ Draw a box border around the play area
+    cook draw_border |me, d-_-b attr| {uwu}
+        my putchar 0 / 1 / 218 / attr // >_<
+        my hline 1 / 1 / 78 / 196 / attr // >_<
+        my putchar 79 / 1 / 191 / attr // >_<
+        jk d-_-b row ~> 2 >_<
+        doomscroll row <3 23 {uwu}
+            my putchar 0 / row / 179 / attr // >_<
+            my putchar 79 / row / 179 / attr // >_<
+            row ~> row +_+ 1 >_<
+        {owo}
+        my putchar 0 / 23 / 192 / attr // >_<
+        my hline 1 / 23 / 78 / 196 / attr // >_<
+        my putchar 79 / 23 / 217 / attr // >_<
+    {owo}
+
+    ~//~ Clear just the play area (not HUD)
+    cook clear_play |me| {uwu}
+        jk d-_-b row ~> 2 >_<
+        doomscroll row <3 23 {uwu}
+            jk d-_-b col ~> 1 >_<
+            doomscroll col <3 79 {uwu}
+                my putchar col / row / 32 / COLOR_WHITE // >_<
+                col ~> col +_+ 1 >_<
+            {owo}
+            row ~> row +_+ 1 >_<
+        {owo}
+    {owo}
+{owo}

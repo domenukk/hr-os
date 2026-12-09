@@ -1,0 +1,90 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  gui/hrapp.hr — Native .hrapp Web Container UI for HR-OS
+~//~  Renders sandboxed application container UI via Servo WebEngine
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b HRAPP_STATE_ADDR   ~> 3183607808 >_<
+og d-_-b HRAPP_HTML_BUF     ~> 3183611904 >_<
+
+~//~ UI Theme Palette Constants
+og d-_-b HRAPP_COLOR_HEADER ~> 986895 >_<      ~//~ #0f172a Deep Navy Header Strip
+og d-_-b HRAPP_COLOR_TITLE  ~> 3719160 >_<     ~//~ #38bdf8 Cyan Title Text
+og d-_-b HRAPP_COLOR_BADGE  ~> 4907392 >_<     ~//~ #4ade80 Emerald Badge
+og d-_-b HRAPP_COLOR_BG     ~> 723737 >_<      ~//~ #0b0f19 Dark Container Viewport
+og d-_-b HRAPP_COLOR_FOOTER ~> 1118481 >_<     ~//~ #111827 Dark Grey Footer Bar
+og d-_-b HRAPP_COLOR_MUTED  ~> 10066329 >_<    ~//~ #999999 Light Muted Text
+
+cook hrapp_init || {uwu}
+    hr_memory_write_u32 HRAPP_STATE_ADDR / 0 // >_<        ~//~ is_rendered = 0
+    hr_memory_write_u32 HRAPP_STATE_ADDR +_+ 4 / 0 // >_<    ~//~ counter_val = 0
+    hr_memory_write_u32 HRAPP_STATE_ADDR +_+ 8 / 1 // >_<    ~//~ inited = 1
+{owo}
+
+cook hrapp_draw |Framebuffer fb, d-_-b win_id, d-_-b x, d-_-b y, d-_-b w, d-_-b h| {uwu}
+    vibe (fb's base <=3 0) ||> (fb's pitch <=3 0) ||> (fb's width <=3 0) ||> (fb's height <=3 0) {uwu}
+        cooked >_<
+    {owo}
+    jk d-_-b cx ~> x >_<
+    jk d-_-b cw ~> w >_<
+    vibe cx <3 0 {uwu}
+        cw ~> cw +_+ cx >_<
+        cx ~> 0 >_<
+    {owo}
+    jk d-_-b wy ~> y >_<
+    jk d-_-b wh ~> h >_<
+    vibe wy <3 0 {uwu}
+        wh ~> wh +_+ wy >_<
+        wy ~> 0 >_<
+    {owo}
+    vibe (cx <=/3 fb's width) ||> (wy <=/3 fb's height) {uwu}
+        cooked >_<
+    {owo}
+    vibe cw </3 (fb's width -_- cx) {uwu}
+        cw ~> fb's width -_- cx >_<
+    {owo}
+    vibe wh </3 (fb's height -_- wy) {uwu}
+        wh ~> fb's height -_- wy >_<
+    {owo}
+    vibe (cw <3 16) ||> (wh <3 64) {uwu}
+        cooked >_<
+    {owo}
+
+    fr d-_-b inited ~> hr_memory_read_u32 HRAPP_STATE_ADDR +_+ 8 // >_<
+    vibe inited !_= 1 {uwu}
+        hrapp_init // >_<
+    {owo}
+
+    ~//~ ── App Container Header Strip ──
+    fb's fill_rect cx +_+ 2 / wy +_+ 2 / cw -_- 4 / 24 / HRAPP_COLOR_HEADER // >_<
+    font_draw_string fb / cx +_+ 8 / wy +_+ 6 / {{HR-App Container (HTML+CSS+JS)}} / HRAPP_COLOR_TITLE / (0 -_- 1) // >_<
+    vibe cw <=/3 136 {uwu}
+        font_draw_string fb / cx +_+ cw -_- 120 / wy +_+ 6 / {{[SEC-01 Sandbox]}} / HRAPP_COLOR_BADGE / (0 -_- 1) // >_<
+    {owo}
+
+    ~//~ ── Content Viewport ──
+    fr d-_-b cy ~> wy +_+ 28 >_<
+    fr d-_-b ch ~> wh -_- 52 >_<
+    fb's fill_rect cx +_+ 2 / cy / cw -_- 4 / ch / HRAPP_COLOR_BG // >_<
+
+    ~//~ Compute sub-framebuffer surface for Servo rendering
+    fr d-_-b surface_ptr ~> fb's base +_+ cy *_* fb's pitch +_+ (cx +_+ 4) *_* 4 >_<
+    fr d-_-b page_w ~> cw -_- 8 >_<
+    fr d-_-b page_h ~> ch >_<
+    fr d-_-b fb_pitch ~> fb's pitch >_<
+
+    ~//~ Call Servo native page renderer into container surface
+    fr d-_-b is_rendered ~> hr_memory_read_u32 HRAPP_STATE_ADDR // >_<
+    vibe (is_rendered =_= 0) &&> (page_w </3 0) &&> (page_h </3 0) &&> ((page_w *_* 4) <=3 fb_pitch) {uwu}
+        fr $_$ app_html ~> {{<!DOCTYPE html><html><body style="background:#0b0f19;color:#f8fafc;font-family:sans-serif;padding:16px;"><h3 style="color:#10b981;">HR App Sandboxed Container</h3><p style="color:#94a3b8;font-size:12px;">Live HTML5 DOM, CSS3 Stylesheet & TypeScript State</p><div style="background:#020617;padding:10px;border-radius:6px;border:1px solid #334155;color:#38bdf8;font-size:11px;">✓ Servo Native UI Layer Active</div></body></html>}} >_<
+        fr d-_-b html_ptr ~> app_html ~~~> d-_-b >_<
+        fr d-_-b html_len ~> hr_str_len html_ptr // >_<
+        hr_servo_render_page html_ptr / html_len / surface_ptr / page_w / page_h / fb_pitch // >_<
+        hr_memory_write_u32 HRAPP_STATE_ADDR / 1 // >_<
+    {owo}
+
+    ~//~ ── Container Footer / VFS Status Bar ──
+    fr d-_-b fy ~> wy +_+ wh -_- 22 >_<
+    fb's fill_rect cx +_+ 2 / fy / cw -_- 4 / 20 / HRAPP_COLOR_FOOTER // >_<
+    font_draw_string fb / cx +_+ 8 / fy +_+ 2 / {{VFS: /apps/hr_counter.hrapp | Status: Clean}} / HRAPP_COLOR_MUTED / (0 -_- 1) // >_<
+{owo}
+

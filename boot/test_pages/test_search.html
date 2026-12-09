@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>HR-OS Search Portal</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #0f172a;
+      color: #f8fafc;
+      font-family: sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .search-box {
+      background: #1e293b;
+      border: 2px solid #3b82f6;
+      border-radius: 12px;
+      padding: 40px;
+      max-width: 600px;
+      width: 100%;
+      text-align: center;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+    }
+    h1 {
+      color: #60a5fa;
+      font-size: 28px;
+      margin-bottom: 8px;
+    }
+    .subtitle {
+      color: #94a3b8;
+      font-size: 14px;
+      margin-bottom: 24px;
+    }
+    .input-wrapper {
+      margin-bottom: 20px;
+    }
+    input[type="text"] {
+      width: 100%;
+      padding: 14px 18px;
+      font-size: 16px;
+      border-radius: 8px;
+      border: 2px solid #475569;
+      background: #0f172a;
+      color: #ffffff;
+      outline: none;
+    }
+    input[type="text"]:focus {
+      border-color: #38bdf8;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.4);
+    }
+    .search-actions {
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+    }
+    .btn {
+      background: #2563eb;
+      color: white;
+      border: none;
+      padding: 12px 24px;
+      font-size: 15px;
+      font-weight: bold;
+      border-radius: 6px;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn:hover {
+      background: #1d4ed8;
+    }
+    .token {
+      margin-top: 24px;
+      font-family: monospace;
+      font-size: 12px;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <div class="search-box">
+    <h1>HR-OS Engine Search</h1>
+    <div class="subtitle">Scenario 1: Interactive Search &amp; Navigation Form</div>
+
+    <form action="test_search_results.html" method="GET" id="search-form">
+      <div class="input-wrapper">
+        <input type="text" name="q" id="search-input" placeholder="Type search query (e.g. hros-kernel)...">
+      </div>
+      <div class="search-actions">
+        <button type="submit" class="btn" id="btn-search">Search Web</button>
+        <a href="test_search_results.html?q=direct-nav" class="btn" style="background:#475569;" id="btn-quick-nav">Quick Link</a>
+      </div>
+    </form>
+
+    <div class="token">TOKEN: SEARCH_PORTAL_TOKEN_1092</div>
+  </div>
+</body>
+</html>

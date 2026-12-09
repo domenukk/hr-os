@@ -1,0 +1,110 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/host_net.hr — Host OS Native Network Driver (HOST-02)
+~//~  Direct Linux POSIX UDP / Loopback Network Bridge for HR-OS
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── HostNet Driver State Memory Layout ─────────────────────────
+og d-_-b MEM_HOST_NET_STATE     ~> 11680800 >_<
+og d-_-b HOST_NET_OFF_ENABLED   ~> 0 >_<
+og d-_-b HOST_NET_OFF_PORT      ~> 4 >_<
+og d-_-b HOST_NET_OFF_PEER_PORT ~> 8 >_<
+og d-_-b HOST_NET_OFF_TX_PKTS   ~> 12 >_<
+og d-_-b HOST_NET_OFF_RX_PKTS   ~> 16 >_<
+og d-_-b HOST_NET_OFF_TX_BYTES  ~> 20 >_<
+og d-_-b HOST_NET_OFF_RX_BYTES  ~> 24 >_<
+og d-_-b HOST_NET_OFF_MAC_BASE  ~> 28 >_<
+
+og d-_-b HOST_NET_BUF_SIZE      ~> 2048 >_<
+og d-_-b HOST_NET_MTU           ~> 1500 >_<
+
+~//~ ── Initialize Host Network Driver ──────────────────────────────
+cook host_net_init |d-_-b port| ~> d-_-b {uwu}
+    jk d-_-b bound_port ~> hr_host_net_init port // >_<
+    vibe bound_port <3 1 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    hr_memory_write_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_ENABLED) / 1 // >_<
+    hr_memory_write_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_PORT) / bound_port // >_<
+    hr_memory_write_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_PEER_PORT) / 0 // >_<
+    hr_memory_write_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_TX_PKTS) / 0 // >_<
+    hr_memory_write_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_RX_PKTS) / 0 // >_<
+    hr_memory_write_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_TX_BYTES) / 0 // >_<
+    hr_memory_write_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_RX_BYTES) / 0 // >_<
+
+    ~//~ Set MAC address: 52:54:00:12:34:78
+    hr_memory_write_u8 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_MAC_BASE) / 82 // >_<
+    hr_memory_write_u8 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_MAC_BASE +_+ 1) / 84 // >_<
+    hr_memory_write_u8 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_MAC_BASE +_+ 2) / 0 // >_<
+    hr_memory_write_u8 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_MAC_BASE +_+ 3) / 18 // >_<
+    hr_memory_write_u8 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_MAC_BASE +_+ 4) / 52 // >_<
+    hr_memory_write_u8 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_MAC_BASE +_+ 5) / 120 // >_<
+
+    cooked 1 >_<
+{owo}
+
+~//~ ── Transmit Packet over Host POSIX Sockets ─────────────────────
+cook host_net_send_packet |d-_-b pkt_addr, d-_-b pkt_len| ~> d-_-b {uwu}
+    vibe pkt_len <3 1 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    jk d-_-b sent_len ~> hr_host_net_send pkt_addr / pkt_len // >_<
+    vibe sent_len </3 0 {uwu}
+        fr d-_-b cur_tx_pkts ~> hr_memory_read_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_TX_PKTS) // >_<
+        hr_memory_write_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_TX_PKTS) / (cur_tx_pkts +_+ 1) // >_<
+
+        fr d-_-b cur_tx_bytes ~> hr_memory_read_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_TX_BYTES) // >_<
+        hr_memory_write_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_TX_BYTES) / (cur_tx_bytes +_+ sent_len) // >_<
+    {owo}
+
+    cooked sent_len >_<
+{owo}
+
+~//~ ── Receive Packet from Host POSIX Sockets ──────────────────────
+cook host_net_receive_packet |d-_-b out_buf_addr| ~> d-_-b {uwu}
+    jk d-_-b recv_len ~> hr_host_net_recv out_buf_addr // >_<
+    vibe recv_len </3 0 {uwu}
+        fr d-_-b cur_rx_pkts ~> hr_memory_read_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_RX_PKTS) // >_<
+        hr_memory_write_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_RX_PKTS) / (cur_rx_pkts +_+ 1) // >_<
+
+        fr d-_-b cur_rx_bytes ~> hr_memory_read_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_RX_BYTES) // >_<
+        hr_memory_write_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_RX_BYTES) / (cur_rx_bytes +_+ recv_len) // >_<
+    {owo}
+
+    cooked recv_len >_<
+{owo}
+
+~//~ ── Poll Host Socket for Available Packets ──────────────────────
+cook host_net_poll || ~> d-_-b {uwu}
+    cooked hr_host_net_poll // >_<
+{owo}
+
+~//~ ── Get Host Network Link Status ────────────────────────────────
+cook host_net_get_link_status || ~> d-_-b {uwu}
+    fr d-_-b enabled ~> hr_memory_read_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_ENABLED) // >_<
+    cooked enabled >_<
+{owo}
+
+~//~ ── Read Host Network Statistics ────────────────────────────────
+cook host_net_get_stats |d-_-b tx_out_addr, d-_-b rx_out_addr| {uwu}
+    fr d-_-b tx_pkts ~> hr_memory_read_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_TX_PKTS) // >_<
+    fr d-_-b rx_pkts ~> hr_memory_read_u32 (MEM_HOST_NET_STATE +_+ HOST_NET_OFF_RX_PKTS) // >_<
+    hr_memory_write_u32 tx_out_addr / tx_pkts // >_<
+    hr_memory_write_u32 rx_out_addr / rx_pkts // >_<
+{owo}
+
+~//~ ── Zero-Copy Transmit Wrapper ──────────────────────────────────
+cook host_net_send_packet_zerocopy |d-_-b pkt_addr, d-_-b pkt_len| ~> d-_-b {uwu}
+    cooked host_net_send_packet pkt_addr / pkt_len // >_<
+{owo}
+
+~//~ ── Zero-Copy Receive Wrapper ───────────────────────────────────
+cook host_net_receive_packet_zerocopy |d-_-b out_buf_ptr_addr| ~> d-_-b {uwu}
+    jk d-_-b scratch_buf ~> NET_PKT_SCRATCH >_<
+    jk d-_-b recv_len ~> host_net_receive_packet scratch_buf // >_<
+    vibe recv_len </3 0 {uwu}
+        hr_memory_write_u32 out_buf_ptr_addr / scratch_buf // >_<
+    {owo}
+    cooked recv_len >_<
+{owo}

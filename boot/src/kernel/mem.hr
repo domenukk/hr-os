@@ -1,0 +1,1088 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/mem.hr — SegmentStore drip & DRV-06 DMA Memory Layer
+~//~  Abstracts raw memory access, 64-bit IOMMU/DTT physical address
+~//~  translation, cache coherency, and DMA scatter-gather mapping.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+
+~//~ Factory function — creates a SegmentStore backed by memory regions
+cook segment_store_create |d-_-b base_x, d-_-b base_y| ~> SegmentStore {uwu}
+    cooked SegmentStore {| base_x: base_x, base_y: base_y |} >_<
+{owo}
+
+lock_in SegmentStore {uwu}
+    ~//~ Set position of segment at index i
+    cook set |me, d-_-b i, d-_-b x, d-_-b y| {uwu}
+        hr_memory_write_u32 (my base_x +_+ i *_* 8) / x // >_<
+        hr_memory_write_u32 (my base_y +_+ i *_* 8) / y // >_<
+    {owo}
+
+    ~//~ Get X coordinate of segment at index i
+    cook get_x |me, d-_-b i| ~> d-_-b {uwu}
+        cooked hr_memory_read_u32 (my base_x +_+ i *_* 8) // >_<
+    {owo}
+
+    ~//~ Get Y coordinate of segment at index i
+    cook get_y |me, d-_-b i| ~> d-_-b {uwu}
+        cooked hr_memory_read_u32 (my base_y +_+ i *_* 8) // >_<
+    {owo}
+
+
+    ~//~ Copy position from one segment to another
+    cook copy |me, d-_-b from, d-_-b to| {uwu}
+        jk d-_-b _x ~> my get_x from // >_<
+        jk d-_-b _y ~> my get_y from // >_<
+        my set to / _x / _y // >_<
+    {owo}
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~ DRV-06: ACPI/DTB IOMMU & 64-Bit DMA Translation Table (DTT)
+~//~ ═══════════════════════════════════════════════════════════════
+
+cook iommu_acpi_init |d-_-b dmar_ptr| ~> d-_-b {uwu}
+    vibe dmar_ptr !_= 0 {uwu}
+        fr d-_-b sig ~> hr_memory_read_u32 dmar_ptr // >_<
+        ~//~ 0x52414D44 ("DMAR")
+        vibe sig =_= 1380011332 {uwu}
+            fr d-_-b iommu_base ~> hr_memory_read_u32 (dmar_ptr +_+ 48) // >_<
+            hr_memory_write_u32 MEM_IOMMU_MODE / IOMMU_MODE_VTD // >_<
+            hr_memory_write_u32 MEM_IOMMU_ENABLED / 1 // >_<
+            hr_memory_write_u32 MEM_IOMMU_BASE_LO / iommu_base // >_<
+            hr_memory_write_u32 MEM_IOMMU_BASE_HI / 0 // >_<
+            hr_memory_write_u32 MEM_IOMMU_RAM_OFFSET_LO / 0 // >_<
+            hr_memory_write_u32 MEM_IOMMU_RAM_OFFSET_HI / 0 // >_<
+            hr_memory_write_u32 MEM_IOMMU_FLAGS / (DTT_FLAG_64BIT |> DTT_FLAG_COHERENT) // >_<
+            cooked 1 >_<
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook iommu_dtb_init |d-_-b smmu_ptr| ~> d-_-b {uwu}
+    vibe smmu_ptr !_= 0 {uwu}
+        fr d-_-b sig ~> hr_memory_read_u32 smmu_ptr // >_<
+        ~//~ 0x534D4D55 ("SMMU")
+        vibe sig =_= 1397576789 {uwu}
+            fr d-_-b smmu_base ~> hr_memory_read_u32 (smmu_ptr +_+ 8) // >_<
+            hr_memory_write_u32 MEM_IOMMU_MODE / IOMMU_MODE_SMMUV3 // >_<
+            hr_memory_write_u32 MEM_IOMMU_ENABLED / 1 // >_<
+            hr_memory_write_u32 MEM_IOMMU_BASE_LO / smmu_base // >_<
+            hr_memory_write_u32 MEM_IOMMU_BASE_HI / 0 // >_<
+            hr_memory_write_u32 MEM_IOMMU_RAM_OFFSET_LO / 1073741824 // >_<
+            hr_memory_write_u32 MEM_IOMMU_RAM_OFFSET_HI / 0 // >_<
+            hr_memory_write_u32 MEM_IOMMU_FLAGS / DTT_FLAG_64BIT // >_<
+            cooked 1 >_<
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook iommu_init |d-_-b dmar_ptr, d-_-b smmu_ptr| ~> d-_-b {uwu}
+    vibe hr_arch_id // !_= 2 {uwu}
+        fr d-_-b res_acpi ~> iommu_acpi_init dmar_ptr // >_<
+        vibe res_acpi =_= 1 {uwu}
+            cooked 1 >_<
+        {owo}
+    {owo}
+    vibe hr_arch_id // =_= 2 {uwu}
+        fr d-_-b res_dtb ~> iommu_dtb_init smmu_ptr // >_<
+        vibe res_dtb =_= 1 {uwu}
+            cooked 1 >_<
+        {owo}
+    {owo}
+
+    hr_memory_write_u32 MEM_IOMMU_MODE / IOMMU_MODE_BYPASS // >_<
+    hr_memory_write_u32 MEM_IOMMU_ENABLED / 0 // >_<
+    vibe hr_arch_id // =_= 2 {uwu}
+        hr_memory_write_u32 MEM_IOMMU_RAM_OFFSET_LO / 1073741824 // >_<
+    {owo}
+    vibe hr_arch_id // !_= 2 {uwu}
+        hr_memory_write_u32 MEM_IOMMU_RAM_OFFSET_LO / 0 // >_<
+    {owo}
+    hr_memory_write_u32 MEM_IOMMU_RAM_OFFSET_HI / 0 // >_<
+    cooked 0 >_<
+{owo}
+
+og d-_-b MAX_SG_TABLES   ~> 16 >_<
+og d-_-b MAX_SG_SEGMENTS ~> 15 >_<
+
+cook iommu_enable_software_bounds || ~> d-_-b {uwu}
+    hr_memory_write_u32 MEM_DTT_COUNT / 0 // >_<
+    jk d-_-b ti ~> 0 >_<
+    doomscroll ti <3 16 {uwu}
+        hr_memory_write_u32 (MEM_DMA_BOUNCE_META +_+ 128 +_+ (ti *_* 8)) / 0 // >_<
+        hr_memory_write_u32 (MEM_DMA_BOUNCE_META +_+ 132 +_+ (ti *_* 8)) / 0 // >_<
+        ti ~> ti +_+ 1 >_<
+    {owo}
+    fr d-_-b rw_fl ~> DTT_FLAG_VALID |> DTT_FLAG_READ |> DTT_FLAG_WRITE |> DTT_FLAG_COHERENT >_<
+    ~//~ Authorize only dedicated device DMA apertures (never kernel text, caps, procs, or CSPRNG)
+    dtt_map_iova NET_RX_DESC_BASE / 0 / NET_RX_DESC_BASE / 0 / 528384 / 0 / rw_fl / 0 // >_<
+    dtt_map_iova NET_TX_DESC_BASE / 0 / NET_TX_DESC_BASE / 0 / 69632 / 0 / rw_fl / 0 // >_<
+    dtt_map_iova MEM_DMA_BOUNCE_POOL / 0 / MEM_DMA_BOUNCE_POOL / 0 / (MAX_DMA_BOUNCE_BUFS *_* DMA_BOUNCE_BUF_SIZE) / 0 / rw_fl / 0 // >_<
+    dtt_map_iova MEM_NVME_DISK_BASE / 0 / MEM_NVME_DISK_BASE / 0 / 692224 / 0 / rw_fl / 0 // >_<
+    dtt_map_iova MEM_VIRTIO_BLK_STATE / 0 / MEM_VIRTIO_BLK_STATE / 0 / 135168 / 0 / rw_fl / 0 // >_<
+    hr_memory_write_u32 MEM_IOMMU_MODE / IOMMU_MODE_DTT_ACPI // >_<
+    hr_memory_write_u32 MEM_IOMMU_RAM_OFFSET_LO / 0 // >_<
+    hr_memory_write_u32 MEM_IOMMU_RAM_OFFSET_HI / 0 // >_<
+    hr_memory_write_u32 MEM_IOMMU_ENABLED / 1 // >_<
+    hr_hw_fence // >_<
+    cooked 1 >_<
+{owo}
+
+cook dtt_map_iova |d-_-b iova_lo, d-_-b iova_hi, d-_-b phys_lo, d-_-b phys_hi, d-_-b size_lo, d-_-b size_hi, d-_-b flags, d-_-b domain_id| ~> d-_-b {uwu}
+    vibe (iova_lo <3 0) ||> (phys_lo <3 0) ||> (size_lo <=3 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    jk d-_-b count ~> hr_memory_read_u32 MEM_DTT_COUNT // >_<
+    vibe count </3 MAX_DTT_ENTRIES {uwu}
+        count ~> MAX_DTT_ENTRIES >_<
+    {owo}
+    jk d-_-b entry_idx ~> (0 -_- 1) >_<
+    jk d-_-b free_idx ~> (0 -_- 1) >_<
+    jk d-_-b i ~> 0 >_<
+
+    doomscroll i <3 count {uwu}
+        jk d-_-b entry_addr ~> MEM_DTT_TABLE +_+ (i *_* DTT_ENTRY_SIZE) >_<
+        jk d-_-b cur_iova ~> hr_memory_read_u32 entry_addr // >_<
+        jk d-_-b cur_hi ~> hr_memory_read_u32 (entry_addr +_+ 4) // >_<
+        jk d-_-b cur_flags ~> hr_memory_read_u32 (entry_addr +_+ 24) // >_<
+        vibe (cur_flags &> DTT_FLAG_VALID) !_= 0 {uwu}
+            vibe cur_iova =_= iova_lo {uwu}
+                vibe cur_hi =_= iova_hi {uwu}
+                    entry_idx ~> i >_<
+                {owo}
+            {owo}
+        {owo} mid {uwu}
+            vibe free_idx =_= (0 -_- 1) {uwu}
+                free_idx ~> i >_<
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    vibe entry_idx =_= (0 -_- 1) {uwu}
+        vibe free_idx !_= (0 -_- 1) {uwu}
+            entry_idx ~> free_idx >_<
+        {owo} mid {uwu}
+            vibe count <=/3 MAX_DTT_ENTRIES {uwu}
+                cooked (0 -_- 12) >_<
+            {owo}
+            entry_idx ~> count >_<
+            hr_memory_write_u32 MEM_DTT_COUNT / (count +_+ 1) // >_<
+        {owo}
+    {owo}
+
+    jk d-_-b target_addr ~> MEM_DTT_TABLE +_+ (entry_idx *_* DTT_ENTRY_SIZE) >_<
+    hr_memory_write_u32 target_addr / iova_lo // >_<
+    hr_memory_write_u32 (target_addr +_+ 4) / iova_hi // >_<
+    hr_memory_write_u32 (target_addr +_+ 8) / phys_lo // >_<
+    hr_memory_write_u32 (target_addr +_+ 12) / phys_hi // >_<
+    hr_memory_write_u32 (target_addr +_+ 16) / size_lo // >_<
+    hr_memory_write_u32 (target_addr +_+ 20) / size_hi // >_<
+    hr_memory_write_u32 (target_addr +_+ 24) / (flags |> DTT_FLAG_VALID) // >_<
+    hr_memory_write_u32 (target_addr +_+ 28) / domain_id // >_<
+    cooked entry_idx >_<
+{owo}
+
+cook dtt_unmap_iova |d-_-b iova_lo, d-_-b iova_hi, d-_-b size_lo| ~> d-_-b {uwu}
+    ~//~ Invalidate direct-mapped IOTLB cache line for unmapped IOVA
+    fr d-_-b tlb_slot ~> (iova_lo <>> 12) &> 15 >_<
+    hr_memory_write_u32 (MEM_DMA_BOUNCE_META +_+ 128 +_+ (tlb_slot *_* 8)) / 0 // >_<
+
+    jk d-_-b count ~> hr_memory_read_u32 MEM_DTT_COUNT // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 count {uwu}
+        jk d-_-b entry_addr ~> MEM_DTT_TABLE +_+ (i *_* DTT_ENTRY_SIZE) >_<
+        jk d-_-b cur_iova ~> hr_memory_read_u32 entry_addr // >_<
+        jk d-_-b cur_hi ~> hr_memory_read_u32 (entry_addr +_+ 4) // >_<
+        vibe cur_iova =_= iova_lo {uwu}
+            vibe cur_hi =_= iova_hi {uwu}
+                hr_memory_write_u32 (entry_addr +_+ 24) / 0 // >_<
+                cooked 1 >_<
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook dtt_lookup_iova |d-_-b iova_lo, d-_-b iova_hi| ~> d-_-b {uwu}
+    jk d-_-b count ~> hr_memory_read_u32 MEM_DTT_COUNT // >_<
+    ~//~ O(1) Direct-Mapped IOTLB Fast-Path Lookup (16 slots at MEM_DMA_BOUNCE_META + 128)
+    fr d-_-b tlb_slot ~> (iova_lo <>> 12) &> 15 >_<
+    fr d-_-b tlb_base ~> MEM_DMA_BOUNCE_META +_+ 128 +_+ (tlb_slot *_* 8) >_<
+    fr d-_-b want_tag ~> (iova_lo <>> 12) +_+ 1 >_<
+    vibe iova_hi =_= 0 {uwu}
+        fr d-_-b cached_tag ~> hr_memory_read_u32 tlb_base // >_<
+        vibe cached_tag =_= want_tag {uwu}
+            fr d-_-b cached_idx ~> hr_memory_read_u32 (tlb_base +_+ 4) // >_<
+            vibe cached_idx <3 count {uwu}
+                fr d-_-b c_addr ~> MEM_DTT_TABLE +_+ (cached_idx *_* DTT_ENTRY_SIZE) >_<
+                fr d-_-b c_flags ~> hr_memory_read_u32 (c_addr +_+ 24) // >_<
+                vibe (c_flags &> DTT_FLAG_VALID) !_= 0 {uwu}
+                    fr d-_-b c_iova ~> hr_memory_read_u32 c_addr // >_<
+                    fr d-_-b c_size ~> hr_memory_read_u32 (c_addr +_+ 16) // >_<
+                    vibe iova_lo <=/3 c_iova {uwu}
+                        vibe iova_lo <3 (c_iova +_+ c_size) {uwu}
+                            cooked cached_idx >_<
+                        {owo}
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 count {uwu}
+        jk d-_-b entry_addr ~> MEM_DTT_TABLE +_+ (i *_* DTT_ENTRY_SIZE) >_<
+        jk d-_-b flags ~> hr_memory_read_u32 (entry_addr +_+ 24) // >_<
+        vibe (flags &> DTT_FLAG_VALID) !_= 0 {uwu}
+            jk d-_-b e_iova ~> hr_memory_read_u32 entry_addr // >_<
+            jk d-_-b e_hi ~> hr_memory_read_u32 (entry_addr +_+ 4) // >_<
+            jk d-_-b e_size ~> hr_memory_read_u32 (entry_addr +_+ 16) // >_<
+            jk d-_-b e_end ~> e_iova +_+ e_size >_<
+            vibe iova_hi =_= e_hi {uwu}
+                vibe iova_lo <=/3 e_iova {uwu}
+                    vibe iova_lo <3 e_end {uwu}
+                        vibe iova_hi =_= 0 {uwu}
+                            hr_memory_write_u32 tlb_base / want_tag // >_<
+                            hr_memory_write_u32 (tlb_base +_+ 4) / i // >_<
+                        {owo}
+                        cooked i >_<
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook dma_translate_phys |d-_-b iova_lo, d-_-b iova_hi| ~> d-_-b {uwu}
+    vibe (iova_lo <3 0) ||> (iova_hi <3 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b iommu_enabled ~> hr_memory_read_u32 MEM_IOMMU_ENABLED // >_<
+    vibe iommu_enabled !_= 0 {uwu}
+        fr d-_-b idx ~> dtt_lookup_iova iova_lo / iova_hi // >_<
+        vibe idx =_= (0 -_- 1) {uwu}
+            ~//~ Fail closed on unmapped IOVA and record IOMMU fault counter
+            fr d-_-b fcnt ~> hr_memory_read_u32 MEM_IOMMU_FAULT_LOG // >_<
+            hr_memory_write_u32 MEM_IOMMU_FAULT_LOG / (fcnt +_+ 1) // >_<
+            hr_memory_write_u32 (MEM_IOMMU_FAULT_LOG +_+ 4) / iova_lo // >_<
+            cooked 0 >_<
+        {owo}
+        fr d-_-b entry_addr ~> MEM_DTT_TABLE +_+ (idx *_* DTT_ENTRY_SIZE) >_<
+        fr d-_-b e_iova ~> hr_memory_read_u32 entry_addr // >_<
+        fr d-_-b e_phys ~> hr_memory_read_u32 (entry_addr +_+ 8) // >_<
+        fr d-_-b e_size ~> hr_memory_read_u32 (entry_addr +_+ 16) // >_<
+        fr d-_-b offset ~> iova_lo -_- e_iova >_<
+        vibe (offset <3 0) ||> (offset <=/3 e_size) {uwu}
+            cooked 0 >_<
+        {owo}
+        cooked e_phys +_+ offset >_<
+    {owo}
+
+    fr d-_-b ram_offset ~> hr_memory_read_u32 MEM_IOMMU_RAM_OFFSET_LO // >_<
+    vibe iova_hi =_= 0 {uwu}
+        vibe iova_lo <3 134217728 {uwu}
+            cooked iova_lo +_+ ram_offset >_<
+        {owo}
+    {owo}
+    cooked iova_lo >_<
+{owo}
+
+cook dma_translate_phys_64 |d-_-b iova_lo, d-_-b iova_hi, d-_-b out_phys_ptr| ~> d-_-b {uwu}
+    vibe (iova_lo <3 0) ||> (iova_hi <3 0) {uwu}
+        hr_memory_write_u32 out_phys_ptr / 0 // >_<
+        hr_memory_write_u32 (out_phys_ptr +_+ 4) / 0 // >_<
+        cooked 0 >_<
+    {owo}
+    fr d-_-b iommu_enabled ~> hr_memory_read_u32 MEM_IOMMU_ENABLED // >_<
+    vibe iommu_enabled !_= 0 {uwu}
+        fr d-_-b idx ~> dtt_lookup_iova iova_lo / iova_hi // >_<
+        vibe idx =_= (0 -_- 1) {uwu}
+            fr d-_-b fcnt ~> hr_memory_read_u32 MEM_IOMMU_FAULT_LOG // >_<
+            hr_memory_write_u32 MEM_IOMMU_FAULT_LOG / (fcnt +_+ 1) // >_<
+            hr_memory_write_u32 out_phys_ptr / 0 // >_<
+            hr_memory_write_u32 (out_phys_ptr +_+ 4) / 0 // >_<
+            cooked 0 >_<
+        {owo}
+        fr d-_-b entry_addr ~> MEM_DTT_TABLE +_+ (idx *_* DTT_ENTRY_SIZE) >_<
+        fr d-_-b e_iova ~> hr_memory_read_u32 entry_addr // >_<
+        fr d-_-b e_phys_lo ~> hr_memory_read_u32 (entry_addr +_+ 8) // >_<
+        fr d-_-b e_phys_hi ~> hr_memory_read_u32 (entry_addr +_+ 12) // >_<
+        fr d-_-b offset ~> iova_lo -_- e_iova >_<
+        hr_memory_write_u32 out_phys_ptr / (e_phys_lo +_+ offset) // >_<
+        hr_memory_write_u32 (out_phys_ptr +_+ 4) / e_phys_hi // >_<
+        cooked 1 >_<
+    {owo}
+
+    fr d-_-b phys_lo ~> dma_translate_phys iova_lo / iova_hi // >_<
+    hr_memory_write_u32 out_phys_ptr / phys_lo // >_<
+    hr_memory_write_u32 (out_phys_ptr +_+ 4) / 0 // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~ DRV-06: Cache Coherency Primitives (mfence / dmb ish via FFI)
+~//~ ═══════════════════════════════════════════════════════════════
+
+cook dma_barrier_ish || {uwu}
+    hr_hw_fence // >_<
+    hr_memory_write_u32 MEM_CACHE_COHERENCE / CACHE_BARRIER_ISH // >_<
+{owo}
+
+cook dma_cache_flush |d-_-b vaddr, d-_-b size| {uwu}
+    hr_memory_write_u32 MEM_CACHE_COHERENCE / CACHE_OP_FLUSH // >_<
+    vibe (vaddr </3 0) &&> (size </3 0) {uwu}
+        jk d-_-b line_addr ~> vaddr &> (0 -_- 64) >_<
+        fr d-_-b end_addr ~> vaddr +_+ size >_<
+        doomscroll line_addr <3 end_addr {uwu}
+            hr_memory_read_u32 line_addr // >_<
+            line_addr ~> line_addr +_+ 64 >_<
+        {owo}
+    {owo}
+    dma_barrier_ish // >_<
+{owo}
+
+cook dma_cache_invalidate |d-_-b vaddr, d-_-b size| {uwu}
+    hr_memory_write_u32 MEM_CACHE_COHERENCE / CACHE_OP_INVALIDATE // >_<
+    vibe (vaddr </3 0) &&> (size </3 0) {uwu}
+        jk d-_-b line_addr ~> vaddr &> (0 -_- 64) >_<
+        fr d-_-b end_addr ~> vaddr +_+ size >_<
+        doomscroll line_addr <3 end_addr {uwu}
+            hr_memory_read_u32 line_addr // >_<
+            line_addr ~> line_addr +_+ 64 >_<
+        {owo}
+    {owo}
+    dma_barrier_ish // >_<
+{owo}
+
+cook dma_cache_clean |d-_-b vaddr, d-_-b size| {uwu}
+    hr_memory_write_u32 MEM_CACHE_COHERENCE / CACHE_OP_CLEAN // >_<
+    vibe (vaddr </3 0) &&> (size </3 0) {uwu}
+        jk d-_-b line_addr ~> vaddr &> (0 -_- 64) >_<
+        fr d-_-b end_addr ~> vaddr +_+ size >_<
+        doomscroll line_addr <3 end_addr {uwu}
+            hr_memory_read_u32 line_addr // >_<
+            line_addr ~> line_addr +_+ 64 >_<
+        {owo}
+    {owo}
+    dma_barrier_ish // >_<
+{owo}
+
+cook dma_sync_for_device |d-_-b vaddr, d-_-b size, d-_-b dir| {uwu}
+    vibe dir =_= DMA_TO_DEVICE {uwu}
+        dma_cache_clean vaddr / size // >_<
+        cooked >_<
+    {owo}
+    dma_cache_flush vaddr / size // >_<
+{owo}
+
+cook dma_sync_for_cpu |d-_-b vaddr, d-_-b size, d-_-b dir| {uwu}
+    vibe dir =_= DMA_FROM_DEVICE {uwu}
+        dma_cache_invalidate vaddr / size // >_<
+        cooked >_<
+    {owo}
+    dma_cache_flush vaddr / size // >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~ DRV-06: DMA Scatter-Gather Page Table Mapping & Unmapping
+~//~ ═══════════════════════════════════════════════════════════════
+
+cook dma_sg_create |d-_-b num_entries| ~> d-_-b {uwu}
+    vibe (num_entries <=3 0) ||> (num_entries </3 MAX_SG_SEGMENTS) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    jk d-_-b count ~> hr_memory_read_u32 MEM_SG_COUNT // >_<
+    vibe count <=/3 MAX_SG_TABLES {uwu}
+        cooked (0 -_- 12) >_<
+    {owo}
+    jk d-_-b sg_id ~> count >_<
+    jk d-_-b slot ~> MEM_SG_TABLE +_+ (sg_id *_* 512) >_<
+    hr_memory_write_u32 slot / num_entries // >_<
+    hr_memory_write_u32 (slot +_+ 4) / 1 // >_<
+    hr_memory_write_u32 (slot +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (slot +_+ 20) / 0 // >_<
+    hr_memory_write_u32 MEM_SG_COUNT / (count +_+ 1) // >_<
+    cooked sg_id >_<
+{owo}
+
+cook dma_sg_add_segment |d-_-b sg_id, d-_-b idx, d-_-b vaddr_lo, d-_-b vaddr_hi, d-_-b len| ~> d-_-b {uwu}
+    fr d-_-b sg_cnt ~> hr_memory_read_u32 MEM_SG_COUNT // >_<
+    vibe (sg_id <3 0) ||> (sg_id <=/3 MAX_SG_TABLES) ||> (sg_id <=/3 sg_cnt) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe (idx <3 0) ||> (idx <=/3 MAX_SG_SEGMENTS) ||> (len <3 0) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    jk d-_-b slot ~> MEM_SG_TABLE +_+ (sg_id *_* 512) >_<
+    jk d-_-b seg ~> slot +_+ 32 +_+ (idx *_* 32) >_<
+    fr d-_-b phys_lo ~> dma_translate_phys vaddr_lo / vaddr_hi // >_<
+    hr_memory_write_u32 seg / vaddr_lo // >_<
+    hr_memory_write_u32 (seg +_+ 4) / vaddr_hi // >_<
+    hr_memory_write_u32 (seg +_+ 8) / phys_lo // >_<
+    hr_memory_write_u32 (seg +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (seg +_+ 16) / len // >_<
+    hr_memory_write_u32 (seg +_+ 20) / 1 // >_<
+    
+    fr d-_-b cur_len ~> hr_memory_read_u32 (slot +_+ 8) // >_<
+    hr_memory_write_u32 (slot +_+ 8) / (cur_len +_+ len) // >_<
+    cooked 1 >_<
+{owo}
+
+cook dma_sg_map |d-_-b sg_id, d-_-b dir| ~> d-_-b {uwu}
+    fr d-_-b sg_cnt ~> hr_memory_read_u32 MEM_SG_COUNT // >_<
+    vibe (sg_id <3 0) ||> (sg_id <=/3 MAX_SG_TABLES) ||> (sg_id <=/3 sg_cnt) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    jk d-_-b slot ~> MEM_SG_TABLE +_+ (sg_id *_* 512) >_<
+    jk d-_-b num_entries ~> hr_memory_read_u32 slot // >_<
+    vibe num_entries </3 MAX_SG_SEGMENTS {uwu}
+        num_entries ~> MAX_SG_SEGMENTS >_<
+    {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 num_entries {uwu}
+        jk d-_-b seg ~> slot +_+ 32 +_+ (i *_* 32) >_<
+        fr d-_-b v_lo ~> hr_memory_read_u32 seg // >_<
+        fr d-_-b v_hi ~> hr_memory_read_u32 (seg +_+ 4) // >_<
+        fr d-_-b p_lo ~> hr_memory_read_u32 (seg +_+ 8) // >_<
+        fr d-_-b p_hi ~> hr_memory_read_u32 (seg +_+ 12) // >_<
+        fr d-_-b len ~> hr_memory_read_u32 (seg +_+ 16) // >_<
+        
+        dtt_map_iova v_lo / v_hi / p_lo / p_hi / len / 0 / (DTT_FLAG_VALID |> DTT_FLAG_READ |> DTT_FLAG_WRITE) / 0 // >_<
+        dma_sync_for_device ((v_hi <<> 32) |> (v_lo &> 4294967295)) / len / dir // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    fr d-_-b cur_flags ~> hr_memory_read_u32 (slot +_+ 4) // >_<
+    hr_memory_write_u32 (slot +_+ 4) / (cur_flags |> 2) // >_<
+    fr d-_-b first_iova ~> hr_memory_read_u32 (slot +_+ 32) // >_<
+    cooked first_iova >_<
+{owo}
+
+cook dma_sg_unmap |d-_-b sg_id, d-_-b dir| ~> d-_-b {uwu}
+    fr d-_-b sg_cnt ~> hr_memory_read_u32 MEM_SG_COUNT // >_<
+    vibe (sg_id <3 0) ||> (sg_id <=/3 MAX_SG_TABLES) ||> (sg_id <=/3 sg_cnt) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    jk d-_-b slot ~> MEM_SG_TABLE +_+ (sg_id *_* 512) >_<
+    jk d-_-b num_entries ~> hr_memory_read_u32 slot // >_<
+    vibe num_entries </3 MAX_SG_SEGMENTS {uwu}
+        num_entries ~> MAX_SG_SEGMENTS >_<
+    {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 num_entries {uwu}
+        jk d-_-b seg ~> slot +_+ 32 +_+ (i *_* 32) >_<
+        fr d-_-b v_lo ~> hr_memory_read_u32 seg // >_<
+        fr d-_-b v_hi ~> hr_memory_read_u32 (seg +_+ 4) // >_<
+        fr d-_-b len ~> hr_memory_read_u32 (seg +_+ 16) // >_<
+        
+        dma_sync_for_cpu ((v_hi <<> 32) |> (v_lo &> 4294967295)) / len / dir // >_<
+        dtt_unmap_iova v_lo / v_hi / len // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    fr d-_-b cur_flags ~> hr_memory_read_u32 (slot +_+ 4) // >_<
+    hr_memory_write_u32 (slot +_+ 4) / (cur_flags &> 4294967293) // >_<
+    cooked 1 >_<
+{owo}
+
+cook dma_sg_get_segment_phys |d-_-b sg_id, d-_-b idx, d-_-b out_phys_ptr| ~> d-_-b {uwu}
+    vibe (sg_id <3 0) ||> (sg_id <=/3 MAX_SG_TABLES) ||> (idx <3 0) ||> (idx <=/3 MAX_SG_SEGMENTS) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    jk d-_-b seg ~> MEM_SG_TABLE +_+ (sg_id *_* 512) +_+ 32 +_+ (idx *_* 32) >_<
+    fr d-_-b p_lo ~> hr_memory_read_u32 (seg +_+ 8) // >_<
+    fr d-_-b p_hi ~> hr_memory_read_u32 (seg +_+ 12) // >_<
+    hr_memory_write_u32 (out_phys_ptr) / p_lo // >_<
+    hr_memory_write_u32 (out_phys_ptr +_+ 4) / p_hi // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~ DRV-11: Hardware Entropy Accumulation Pool & CSPRNG Seeding
+~//~ ═══════════════════════════════════════════════════════════════
+
+cook entropy_pool_init || ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 ENTROPY_POOL_SIZE {uwu}
+        hr_memory_write_u8 (MEM_ENTROPY_POOL +_+ i) / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_ENTROPY_COUNT) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_CSPRNG_SEEDED) / 0 // >_<
+    cooked 1 >_<
+{owo}
+
+cook entropy_pool_accumulate |d-_-b buf_addr, d-_-b len| ~> d-_-b {uwu}
+    fr d-_-b cur_count ~> hr_memory_read_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_ENTROPY_COUNT) // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 len {uwu}
+        fr d-_-b byte_val ~> hr_memory_read_u8 (buf_addr +_+ i) // >_<
+        jk d-_-b pool_idx ~> (cur_count +_+ i) %_% ENTROPY_POOL_SIZE >_<
+        fr d-_-b old_val ~> hr_memory_read_u8 (MEM_ENTROPY_POOL +_+ pool_idx) // >_<
+        jk d-_-b mixed_val ~> (old_val +_+ byte_val) &> 255 >_<
+        hr_memory_write_u8 (MEM_ENTROPY_POOL +_+ pool_idx) / mixed_val // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    jk d-_-b new_count ~> cur_count +_+ len >_<
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_ENTROPY_COUNT) / new_count // >_<
+    cooked new_count >_<
+{owo}
+
+cook csprng_seed_from_pool || ~> d-_-b {uwu}
+    ~//~ Full 256-bit key extraction: XOR all eight 32-byte blocks directly (zero byte collapse)
+    jk d-_-b wi ~> 0 >_<
+    doomscroll wi <3 8 {uwu}
+        jk d-_-b acc ~> 0 >_<
+        jk d-_-b blk ~> 0 >_<
+        doomscroll blk <3 8 {uwu}
+            fr d-_-b pw ~> hr_memory_read_u32 (MEM_ENTROPY_POOL +_+ (blk *_* 32) +_+ (wi *_* 4)) // >_<
+            acc ~> (acc ^> pw) &> 4294967295 >_<
+            blk ~> blk +_+ 1 >_<
+        {owo}
+        hr_memory_write_u32 (MEM_CSPRNG_KEY +_+ (wi *_* 4)) / acc // >_<
+        wi ~> wi +_+ 1 >_<
+    {owo}
+
+    ~//~ Counter word 0 + full 96-bit hardware entropy nonce (words 1..3 = 12 bytes)
+    fr d-_-b n_hw0 ~> hr_hw_entropy_u64 // >_<
+    fr d-_-b n_hw1 ~> hr_hw_entropy_u64 // >_<
+    fr d-_-b n_ticks ~> hr_get_ticks // >_<
+    hr_memory_write_u32 MEM_CSPRNG_NONCE / 0 // >_<
+    hr_memory_write_u32 (MEM_CSPRNG_NONCE +_+ 4) / ((n_hw0 ^> n_ticks) &> 4294967295) // >_<
+    hr_memory_write_u32 (MEM_CSPRNG_NONCE +_+ 8) / (((n_hw0 <>> 32) ^> (n_ticks <>> 16)) &> 4294967295) // >_<
+    hr_memory_write_u32 (MEM_CSPRNG_NONCE +_+ 12) / ((n_hw1 ^> (n_hw1 <>> 32)) &> 4294967295) // >_<
+
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_CSPRNG_SEEDED) / 1 // >_<
+    cooked 1 >_<
+{owo}
+
+cook chacha_qr |d-_-b base, d-_-b a, d-_-b b, d-_-b c, d-_-b d| {uwu}
+    fr d-_-b a_addr ~> base +_+ (a *_* 4) >_<
+    fr d-_-b b_addr ~> base +_+ (b *_* 4) >_<
+    fr d-_-b c_addr ~> base +_+ (c *_* 4) >_<
+    fr d-_-b d_addr ~> base +_+ (d *_* 4) >_<
+
+    jk d-_-b va ~> hr_memory_read_u32 a_addr // >_<
+    jk d-_-b vb ~> hr_memory_read_u32 b_addr // >_<
+    jk d-_-b vc ~> hr_memory_read_u32 c_addr // >_<
+    jk d-_-b vd ~> hr_memory_read_u32 d_addr // >_<
+
+    va ~> (va +_+ vb) &> 4294967295 >_<
+    vd ~> vd ^> va >_<
+    vd ~> ((vd <<> 16) |> (vd <>> 16)) &> 4294967295 >_<
+
+    vc ~> (vc +_+ vd) &> 4294967295 >_<
+    vb ~> vb ^> vc >_<
+    vb ~> ((vb <<> 12) |> (vb <>> 20)) &> 4294967295 >_<
+
+    va ~> (va +_+ vb) &> 4294967295 >_<
+    vd ~> vd ^> va >_<
+    vd ~> ((vd <<> 8) |> (vd <>> 24)) &> 4294967295 >_<
+
+    vc ~> (vc +_+ vd) &> 4294967295 >_<
+    vb ~> vb ^> vc >_<
+    vb ~> ((vb <<> 7) |> (vb <>> 25)) &> 4294967295 >_<
+
+    hr_memory_write_u32 a_addr / va // >_<
+    hr_memory_write_u32 b_addr / vb // >_<
+    hr_memory_write_u32 c_addr / vc // >_<
+    hr_memory_write_u32 d_addr / vd // >_<
+{owo}
+
+cook chacha20_block || {uwu}
+    ~//~ Set constants ("expand 32-byte k")
+    hr_memory_write_u32 MEM_CSPRNG_ORIG / 1634760805 // >_<
+    hr_memory_write_u32 (MEM_CSPRNG_ORIG +_+ 4) / 857760878 // >_<
+    hr_memory_write_u32 (MEM_CSPRNG_ORIG +_+ 8) / 2036477234 // >_<
+    hr_memory_write_u32 (MEM_CSPRNG_ORIG +_+ 12) / 1797285236 // >_<
+
+    ~//~ Set 256-bit key (8 words)
+    jk d-_-b ki ~> 0 >_<
+    doomscroll ki <3 8 {uwu}
+        fr d-_-b kw ~> hr_memory_read_u32 (MEM_CSPRNG_KEY +_+ (ki *_* 4)) // >_<
+        hr_memory_write_u32 (MEM_CSPRNG_ORIG +_+ 16 +_+ (ki *_* 4)) / kw // >_<
+        ki ~> ki +_+ 1 >_<
+    {owo}
+
+    ~//~ Set counter (1 word) and nonce (3 words) from MEM_CSPRNG_NONCE (16 bytes)
+    jk d-_-b ni ~> 0 >_<
+    doomscroll ni <3 4 {uwu}
+        fr d-_-b nw ~> hr_memory_read_u32 (MEM_CSPRNG_NONCE +_+ (ni *_* 4)) // >_<
+        hr_memory_write_u32 (MEM_CSPRNG_ORIG +_+ 48 +_+ (ni *_* 4)) / nw // >_<
+        ni ~> ni +_+ 1 >_<
+    {owo}
+
+    ~//~ Copy initial state to working state
+    jk d-_-b ci ~> 0 >_<
+    doomscroll ci <3 16 {uwu}
+        fr d-_-b iw ~> hr_memory_read_u32 (MEM_CSPRNG_ORIG +_+ (ci *_* 4)) // >_<
+        hr_memory_write_u32 (MEM_CSPRNG_STATE +_+ (ci *_* 4)) / iw // >_<
+        ci ~> ci +_+ 1 >_<
+    {owo}
+
+    ~//~ 20 rounds (10 double rounds)
+    jk d-_-b r ~> 0 >_<
+    doomscroll r <3 10 {uwu}
+        ~//~ Column rounds
+        chacha_qr MEM_CSPRNG_STATE / 0 / 4 / 8 / 12 // >_<
+        chacha_qr MEM_CSPRNG_STATE / 1 / 5 / 9 / 13 // >_<
+        chacha_qr MEM_CSPRNG_STATE / 2 / 6 / 10 / 14 // >_<
+        chacha_qr MEM_CSPRNG_STATE / 3 / 7 / 11 / 15 // >_<
+
+        ~//~ Diagonal rounds
+        chacha_qr MEM_CSPRNG_STATE / 0 / 5 / 10 / 15 // >_<
+        chacha_qr MEM_CSPRNG_STATE / 1 / 6 / 11 / 12 // >_<
+        chacha_qr MEM_CSPRNG_STATE / 2 / 7 / 8 / 13 // >_<
+        chacha_qr MEM_CSPRNG_STATE / 3 / 4 / 9 / 14 // >_<
+        r ~> r +_+ 1 >_<
+    {owo}
+
+    ~//~ Add original state back to working state to produce keystream block
+    jk d-_-b wi ~> 0 >_<
+    doomscroll wi <3 16 {uwu}
+        fr d-_-b ow ~> hr_memory_read_u32 (MEM_CSPRNG_ORIG +_+ (wi *_* 4)) // >_<
+        fr d-_-b sw ~> hr_memory_read_u32 (MEM_CSPRNG_STATE +_+ (wi *_* 4)) // >_<
+        fr d-_-b res_w ~> (ow +_+ sw) &> 4294967295 >_<
+        hr_memory_write_u32 (MEM_CSPRNG_BLOCK +_+ (wi *_* 4)) / res_w // >_<
+        wi ~> wi +_+ 1 >_<
+    {owo}
+{owo}
+
+cook csprng_init || ~> d-_-b {uwu}
+    entropy_pool_init // >_<
+    ~//~ Seed all 32 bytes (256 full bits) of MEM_CSPRNG_KEY from 4 x 64-bit hardware entropy draws
+    jk d-_-b qi ~> 0 >_<
+    doomscroll qi <3 4 {uwu}
+        fr d-_-b hw_w ~> hr_hw_entropy_u64 // >_<
+        fr d-_-b tk_w ~> hr_get_ticks // >_<
+        fr d-_-b k_word ~> hw_w ^> ((tk_w <<> (qi *_* 11)) ^> tk_w) >_<
+        hr_memory_write_u64 (MEM_CSPRNG_KEY +_+ (qi *_* 8)) / k_word // >_<
+        hr_memory_write_u64 (MEM_ENTROPY_POOL +_+ (qi *_* 8)) / k_word // >_<
+        qi ~> qi +_+ 1 >_<
+    {owo}
+    ~//~ Seed all 12 bytes (96 full bits) of ChaCha20 nonce + reset 32-bit block counter
+    fr d-_-b n0 ~> (hr_hw_entropy_u64 //) ^> (hr_get_ticks //) >_<
+    fr d-_-b n1 ~> (hr_hw_entropy_u64 //) ^> (hr_get_ticks //) >_<
+    hr_memory_write_u32 MEM_CSPRNG_NONCE / 0 // >_<
+    hr_memory_write_u32 (MEM_CSPRNG_NONCE +_+ 4) / (n0 &> 4294967295) // >_<
+    hr_memory_write_u32 (MEM_CSPRNG_NONCE +_+ 8) / ((n0 <>> 32) &> 4294967295) // >_<
+    hr_memory_write_u32 (MEM_CSPRNG_NONCE +_+ 12) / ((n1 ^> (n1 <>> 32)) &> 4294967295) // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_ENTROPY_COUNT) / 32 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_CSPRNG_SEEDED) / 1 // >_<
+    chacha20_block // >_<
+    cooked 1 >_<
+{owo}
+
+cook csprng_generate |d-_-b out_buf, d-_-b len| ~> d-_-b {uwu}
+    fr d-_-b seeded ~> hr_memory_read_u32 (MEM_VIRTIO_RNG_STATE +_+ VRNG_OFF_CSPRNG_SEEDED) // >_<
+    vibe seeded =_= 0 {uwu}
+        csprng_seed_from_pool // >_<
+    {owo}
+
+    jk d-_-b generated ~> 0 >_<
+    doomscroll generated <3 len {uwu}
+        chacha20_block // >_<
+
+        ~//~ Increment 32-bit counter at MEM_CSPRNG_NONCE
+        fr d-_-b ctr ~> hr_memory_read_u32 MEM_CSPRNG_NONCE // >_<
+        hr_memory_write_u32 MEM_CSPRNG_NONCE / (ctr +_+ 1) // >_<
+
+        jk d-_-b take ~> len -_- generated >_<
+        vibe take </3 64 {uwu}
+            take ~> 64 >_<
+        {owo}
+
+        jk d-_-b bi ~> 0 >_<
+        doomscroll bi <3 take {uwu}
+            fr d-_-b stream_b ~> hr_memory_read_u8 (MEM_CSPRNG_BLOCK +_+ bi) // >_<
+            vibe out_buf !_= 0 {uwu}
+                hr_memory_write_u8 (out_buf +_+ generated +_+ bi) / stream_b // >_<
+            {owo}
+            bi ~> bi +_+ 1 >_<
+        {owo}
+        generated ~> generated +_+ take >_<
+    {owo}
+
+    cooked len >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~ MEM-06: Page Frame Database (PFNDB) & Reverse Mapping (RMAP)
+~//~ ═══════════════════════════════════════════════════════════════
+
+cook hr_memset |d-_-b dst, d-_-b byte_val, d-_-b byte_len| {uwu}
+    vibe (dst <=3 0) ||> (byte_len <=3 0) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b b ~> byte_val &> 255 >_<
+    fr d-_-b b2 ~> b |> (b <<> 8) >_<
+    fr d-_-b b4 ~> b2 |> (b2 <<> 16) >_<
+    fr d-_-b pat64 ~> b4 |> (b4 <<> 32) >_<
+    jk d-_-b seed_len ~> byte_len >_<
+    vibe seed_len </3 64 {uwu}
+        seed_len ~> 64 >_<
+    {owo}
+    jk d-_-b off ~> 0 >_<
+    doomscroll (off +_+ 8) <=3 seed_len {uwu}
+        hr_memory_write_u64 (dst +_+ off) / pat64 // >_<
+        off ~> off +_+ 8 >_<
+    {owo}
+    doomscroll off <3 seed_len {uwu}
+        hr_memory_write_u8 (dst +_+ off) / b // >_<
+        off ~> off +_+ 1 >_<
+    {owo}
+    jk d-_-b filled ~> seed_len >_<
+    doomscroll filled <3 byte_len {uwu}
+        jk d-_-b copy_len ~> byte_len -_- filled >_<
+        vibe copy_len </3 filled {uwu}
+            copy_len ~> filled >_<
+        {owo}
+        hr_memcpy (dst +_+ filled) / dst / copy_len // >_<
+        filled ~> filled +_+ copy_len >_<
+    {owo}
+{owo}
+
+cook pfndb_init || {uwu}
+    fr d-_-b pfndb_bytes ~> PFNDB_MAX_FRAMES *_* PFN_ENTRY_SIZE >_<
+    hr_memset MEM_PFNDB_BASE / 0 / PFN_ENTRY_SIZE // >_<
+    hr_memory_write_u32 (MEM_PFNDB_BASE +_+ PFN_OFF_RMAP_HEAD) / RMAP_NONE // >_<
+    jk d-_-b pfn_filled ~> PFN_ENTRY_SIZE >_<
+    doomscroll pfn_filled <3 pfndb_bytes {uwu}
+        jk d-_-b pfn_copy ~> pfndb_bytes -_- pfn_filled >_<
+        vibe pfn_copy </3 pfn_filled {uwu}
+            pfn_copy ~> pfn_filled >_<
+        {owo}
+        hr_memcpy (MEM_PFNDB_BASE +_+ pfn_filled) / MEM_PFNDB_BASE / pfn_copy // >_<
+        pfn_filled ~> pfn_filled +_+ pfn_copy >_<
+    {owo}
+
+    fr d-_-b rmap_bytes ~> RMAP_MAX_NODES *_* RMAP_ENTRY_SIZE >_<
+    hr_memset MEM_RMAP_POOL / 255 / rmap_bytes // >_<
+    hr_memory_write_u32 MEM_RMAP_FREE_HEAD / RMAP_NONE // >_<
+    hr_memory_write_u32 MEM_RMAP_BUMP / 0 // >_<
+    hr_memory_write_u32 MEM_CLOCK_HAND_AGE / 0 // >_<
+    hr_memory_write_u32 MEM_CLOCK_HAND_RECL / 0 // >_<
+{owo}
+
+cook pfndb_get_entry |d-_-b phys| ~> d-_-b {uwu}
+    vibe phys <3 0 {uwu}
+    	cooked 0 >_<
+    {owo}
+    fr d-_-b pfn ~> phys /_/ 4096 >_<
+    vibe pfn <=/3 PFNDB_MAX_FRAMES {uwu}
+    	cooked 0 >_<
+    {owo}
+    cooked MEM_PFNDB_BASE +_+ (pfn *_* PFN_ENTRY_SIZE) >_<
+{owo}
+
+cook rmap_alloc_node || ~> d-_-b {uwu}
+    fr d-_-b head ~> hr_memory_read_u32 MEM_RMAP_FREE_HEAD // >_<
+    vibe head !_= RMAP_NONE {uwu}
+        fr d-_-b node_base ~> MEM_RMAP_POOL +_+ (head *_* RMAP_ENTRY_SIZE) >_<
+        fr d-_-b next_free ~> hr_memory_read_u32 (node_base +_+ RMAP_OFF_NEXT) // >_<
+        hr_memory_write_u32 MEM_RMAP_FREE_HEAD / next_free // >_<
+        cooked head >_<
+    {owo}
+    fr d-_-b bump ~> hr_memory_read_u32 MEM_RMAP_BUMP // >_<
+    vibe bump <=/3 RMAP_MAX_NODES {uwu}
+        cooked RMAP_NONE >_<
+    {owo}
+    hr_memory_write_u32 MEM_RMAP_BUMP / (bump +_+ 1) // >_<
+    fr d-_-b bump_base ~> MEM_RMAP_POOL +_+ (bump *_* RMAP_ENTRY_SIZE) >_<
+    hr_memory_write_u32 (bump_base +_+ RMAP_OFF_PID) / 0 // >_<
+    hr_memory_write_u32 (bump_base +_+ RMAP_OFF_VADDR_LO) / 0 // >_<
+    hr_memory_write_u32 (bump_base +_+ RMAP_OFF_VADDR_HI) / 0 // >_<
+    cooked bump >_<
+{owo}
+
+cook rmap_free_node |d-_-b node_idx| {uwu}
+    vibe node_idx =_= RMAP_NONE {uwu}
+    	cooked >_<
+    {owo}
+    vibe node_idx <=/3 RMAP_MAX_NODES {uwu}
+    	cooked >_<
+    {owo}
+    fr d-_-b node_base ~> MEM_RMAP_POOL +_+ (node_idx *_* RMAP_ENTRY_SIZE) >_<
+    fr d-_-b cur_head ~> hr_memory_read_u32 MEM_RMAP_FREE_HEAD // >_<
+    hr_memory_write_u32 (node_base +_+ RMAP_OFF_NEXT) / cur_head // >_<
+    hr_memory_write_u32 (node_base +_+ RMAP_OFF_PID) / 0 // >_<
+    hr_memory_write_u32 (node_base +_+ RMAP_OFF_VADDR_LO) / 0 // >_<
+    hr_memory_write_u32 (node_base +_+ RMAP_OFF_VADDR_HI) / 0 // >_<
+    hr_memory_write_u32 MEM_RMAP_FREE_HEAD / node_idx // >_<
+{owo}
+
+cook pfn_attach_mapping |d-_-b phys, d-_-b pid, d-_-b vaddr| ~> d-_-b {uwu}
+    fr d-_-b pfn_base ~> pfndb_get_entry phys // >_<
+    vibe pfn_base =_= 0 {uwu}
+    	cooked 0 >_<
+    {owo}
+    fr d-_-b node_idx ~> rmap_alloc_node // >_<
+    vibe node_idx =_= RMAP_NONE {uwu}
+    	cooked 0 >_<
+    {owo}
+    fr d-_-b node_base ~> MEM_RMAP_POOL +_+ (node_idx *_* RMAP_ENTRY_SIZE) >_<
+    fr d-_-b old_head ~> hr_memory_read_u32 (pfn_base +_+ PFN_OFF_RMAP_HEAD) // >_<
+    hr_memory_write_u32 (node_base +_+ RMAP_OFF_PID) / pid // >_<
+    hr_memory_write_u32 (node_base +_+ RMAP_OFF_VADDR_LO) / vaddr // >_<
+    hr_memory_write_u32 (node_base +_+ RMAP_OFF_VADDR_HI) / 0 // >_<
+    hr_memory_write_u32 (node_base +_+ RMAP_OFF_NEXT) / old_head // >_<
+    hr_memory_write_u32 (pfn_base +_+ PFN_OFF_RMAP_HEAD) / node_idx // >_<
+    fr d-_-b cur_ref ~> hr_memory_read_u32 (pfn_base +_+ PFN_OFF_REFCOUNT) // >_<
+    hr_memory_write_u32 (pfn_base +_+ PFN_OFF_REFCOUNT) / (cur_ref +_+ 1) // >_<
+    fr d-_-b cur_flags ~> hr_memory_read_u32 (pfn_base +_+ PFN_OFF_FLAGS) // >_<
+    vibe cur_flags =_= PFN_FREE {uwu}
+    	hr_memory_write_u32 (pfn_base +_+ PFN_OFF_FLAGS) / PFN_ACTIVE // >_<
+    {owo}
+    hr_memory_write_u32 (pfn_base +_+ PFN_OFF_AGE) / 0 // >_<
+    cooked 1 >_<
+{owo}
+
+cook pfn_detach_mapping |d-_-b phys, d-_-b pid, d-_-b vaddr| ~> d-_-b {uwu}
+    fr d-_-b pfn_base ~> pfndb_get_entry phys // >_<
+    vibe pfn_base =_= 0 {uwu}
+    	cooked 0 >_<
+    {owo}
+    jk d-_-b prev_idx ~> RMAP_NONE >_<
+    jk d-_-b curr_idx ~> hr_memory_read_u32 (pfn_base +_+ PFN_OFF_RMAP_HEAD) // >_<
+    doomscroll curr_idx !_= RMAP_NONE {uwu}
+    	fr d-_-b node_base ~> MEM_RMAP_POOL +_+ (curr_idx *_* RMAP_ENTRY_SIZE) >_<
+    	fr d-_-b npid ~> hr_memory_read_u32 (node_base +_+ RMAP_OFF_PID) // >_<
+    	fr d-_-b nvaddr ~> hr_memory_read_u32 (node_base +_+ RMAP_OFF_VADDR_LO) // >_<
+    	fr d-_-b next_idx ~> hr_memory_read_u32 (node_base +_+ RMAP_OFF_NEXT) // >_<
+    	vibe npid =_= pid {uwu}
+    		vibe nvaddr =_= vaddr {uwu}
+    			vibe prev_idx =_= RMAP_NONE {uwu}
+    				hr_memory_write_u32 (pfn_base +_+ PFN_OFF_RMAP_HEAD) / next_idx // >_<
+    			{owo} mid {uwu}
+    				fr d-_-b prev_base ~> MEM_RMAP_POOL +_+ (prev_idx *_* RMAP_ENTRY_SIZE) >_<
+    				hr_memory_write_u32 (prev_base +_+ RMAP_OFF_NEXT) / next_idx // >_<
+    			{owo}
+    			rmap_free_node curr_idx // >_<
+    			fr d-_-b cur_ref ~> hr_memory_read_u32 (pfn_base +_+ PFN_OFF_REFCOUNT) // >_<
+    			vibe cur_ref </3 0 {uwu}
+    				hr_memory_write_u32 (pfn_base +_+ PFN_OFF_REFCOUNT) / (cur_ref -_- 1) // >_<
+    				vibe cur_ref =_= 1 {uwu}
+    					hr_memory_write_u32 (pfn_base +_+ PFN_OFF_FLAGS) / PFN_INACTIVE // >_<
+    				{owo}
+    			{owo}
+    			cooked 1 >_<
+    		{owo}
+    	{owo}
+    	prev_idx ~> curr_idx >_<
+    	curr_idx ~> next_idx >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook page_map_with_rmap |d-_-b pml4, d-_-b virt, d-_-b phys, d-_-b flags, d-_-b buddy_meta, d-_-b pid| {uwu}
+    hr_page_map pml4 / virt / phys / flags / buddy_meta // >_<
+    pfn_attach_mapping phys / pid / virt // >_<
+{owo}
+
+cook page_unmap_with_rmap |d-_-b pml4, d-_-b vaddr, d-_-b phys, d-_-b pid| {uwu}
+    hr_page_unmap pml4 / vaddr // >_<
+    pfn_detach_mapping phys / pid / vaddr // >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~ MEM-06.3: Two-Handed Clock Page Reclamation Scanner
+~//~ ═══════════════════════════════════════════════════════════════
+
+cook mem_reclaim_scan_clock |d-_-b max_pages_to_free| ~> d-_-b {uwu}
+    jk d-_-b freed_pages ~> 0 >_<
+    jk d-_-b hand_age ~> hr_memory_read_u32 MEM_CLOCK_HAND_AGE // >_<
+    jk d-_-b hand_recl ~> hr_memory_read_u32 MEM_CLOCK_HAND_RECL // >_<
+    jk d-_-b scans ~> 0 >_<
+
+    doomscroll scans <3 PFNDB_MAX_FRAMES {uwu}
+    	vibe max_pages_to_free </3 0 {uwu}
+    		vibe freed_pages <=/3 max_pages_to_free {uwu}
+    			dip >_<
+    		{owo}
+    	{owo}
+
+    	~//~ Hand 1 (Aging): inspect and age frames
+    	fr d-_-b pfn1 ~> hand_age %_% PFNDB_MAX_FRAMES >_<
+    	fr d-_-b pfn1_base ~> MEM_PFNDB_BASE +_+ (pfn1 *_* PFN_ENTRY_SIZE) >_<
+    	fr d-_-b f1_flags ~> hr_memory_read_u32 (pfn1_base +_+ PFN_OFF_FLAGS) // >_<
+
+    	vibe (f1_flags &> PFN_PINNED) =_= 0 {uwu}
+    		vibe (f1_flags &> PFN_SLAB) =_= 0 {uwu}
+    			vibe (f1_flags &> PFN_ACTIVE) !_= 0 {uwu}
+    				jk d-_-b any_accessed ~> 0 >_<
+    				jk d-_-b r1_idx ~> hr_memory_read_u32 (pfn1_base +_+ PFN_OFF_RMAP_HEAD) // >_<
+    				doomscroll r1_idx !_= RMAP_NONE {uwu}
+    					fr d-_-b n1_base ~> MEM_RMAP_POOL +_+ (r1_idx *_* RMAP_ENTRY_SIZE) >_<
+    					fr d-_-b r1_pid ~> hr_memory_read_u32 (n1_base +_+ RMAP_OFF_PID) // >_<
+    					fr d-_-b r1_va ~> hr_memory_read_u32 (n1_base +_+ RMAP_OFF_VADDR_LO) // >_<
+    					fr d-_-b r1_slot ~> proc_get_pml4_slot r1_pid // >_<
+    					vibe (r1_slot <=/3 0) &&> (r1_slot <3 MAX_USER_PML4) {uwu}
+    						fr d-_-b r1_pml4 ~> MEM_USER_PML4_POOL +_+ (r1_slot *_* 4096) >_<
+    						fr d-_-b r1_pte ~> hr_page_get_pte r1_pml4 / r1_va // >_<
+    						vibe (r1_pte &> PTE_ACCESSED) !_= 0 {uwu}
+    							any_accessed ~> 1 >_<
+    							fr d-_-b clr_pte ~> r1_pte &> (0 -_- 1 -_- PTE_ACCESSED) >_<
+    							hr_page_map r1_pml4 / r1_va / (pfn1 *_* 4096) / clr_pte / MEM_BUDDY_METADATA // >_<
+    						{owo}
+    					{owo}
+    					r1_idx ~> hr_memory_read_u32 (n1_base +_+ RMAP_OFF_NEXT) // >_<
+    				{owo}
+
+    				fr d-_-b cur_age ~> hr_memory_read_u32 (pfn1_base +_+ PFN_OFF_AGE) // >_<
+    				vibe any_accessed !_= 0 {uwu}
+    					hr_memory_write_u32 (pfn1_base +_+ PFN_OFF_AGE) / 0 // >_<
+    				{owo} mid {uwu}
+    					vibe cur_age <3 255 {uwu}
+    						hr_memory_write_u32 (pfn1_base +_+ PFN_OFF_AGE) / (cur_age +_+ 1) // >_<
+    					{owo}
+    				{owo}
+    			{owo}
+    		{owo}
+    	{owo}
+    	hand_age ~> (hand_age +_+ 1) %_% PFNDB_MAX_FRAMES >_<
+
+    	~//~ Hand 2 (Reclamation): evict candidate inactive frames
+    	fr d-_-b pfn2 ~> hand_recl %_% PFNDB_MAX_FRAMES >_<
+    	fr d-_-b pfn2_base ~> MEM_PFNDB_BASE +_+ (pfn2 *_* PFN_ENTRY_SIZE) >_<
+    	fr d-_-b f2_flags ~> hr_memory_read_u32 (pfn2_base +_+ PFN_OFF_FLAGS) // >_<
+    	fr d-_-b f2_age ~> hr_memory_read_u32 (pfn2_base +_+ PFN_OFF_AGE) // >_<
+    	fr d-_-b f2_ref ~> hr_memory_read_u32 (pfn2_base +_+ PFN_OFF_REFCOUNT) // >_<
+
+    	vibe max_pages_to_free </3 0 {uwu}
+    		vibe (f2_flags &> PFN_PINNED) =_= 0 {uwu}
+    			vibe (f2_flags &> PFN_SLAB) =_= 0 {uwu}
+    				vibe (f2_flags &> (PFN_ACTIVE |> PFN_INACTIVE)) !_= 0 {uwu}
+    					vibe f2_age <=/3 RECLAIM_AGE_LIMIT {uwu}
+    						jk d-_-b r2_curr ~> hr_memory_read_u32 (pfn2_base +_+ PFN_OFF_RMAP_HEAD) // >_<
+    						doomscroll r2_curr !_= RMAP_NONE {uwu}
+    							fr d-_-b n2_base ~> MEM_RMAP_POOL +_+ (r2_curr *_* RMAP_ENTRY_SIZE) >_<
+    							fr d-_-b r2_pid ~> hr_memory_read_u32 (n2_base +_+ RMAP_OFF_PID) // >_<
+    							fr d-_-b r2_va ~> hr_memory_read_u32 (n2_base +_+ RMAP_OFF_VADDR_LO) // >_<
+    							fr d-_-b r2_next ~> hr_memory_read_u32 (n2_base +_+ RMAP_OFF_NEXT) // >_<
+    							fr d-_-b r2_slot ~> proc_get_pml4_slot r2_pid // >_<
+    							vibe (r2_slot <=/3 0) &&> (r2_slot <3 MAX_USER_PML4) {uwu}
+    								fr d-_-b r2_pml4 ~> MEM_USER_PML4_POOL +_+ (r2_slot *_* 4096) >_<
+    								hr_page_unmap r2_pml4 / r2_va // >_<
+    								hr_tlb_flush_range r2_va / 4096 // >_<
+    							{owo}
+    							rmap_free_node r2_curr // >_<
+    							r2_curr ~> r2_next >_<
+    						{owo}
+    						hr_memory_write_u32 (pfn2_base +_+ PFN_OFF_RMAP_HEAD) / RMAP_NONE // >_<
+    						hr_memory_write_u32 (pfn2_base +_+ PFN_OFF_REFCOUNT) / 0 // >_<
+    						hr_memory_write_u32 (pfn2_base +_+ PFN_OFF_FLAGS) / PFN_FREE // >_<
+    						hr_memory_write_u32 (pfn2_base +_+ PFN_OFF_AGE) / 0 // >_<
+
+    						hr_buddy_free MEM_BUDDY_METADATA / (pfn2 *_* 4096) / 0 // >_<
+    						freed_pages ~> freed_pages +_+ 1 >_<
+    					{owo}
+    				{owo}
+    			{owo}
+    		{owo}
+    	{owo}
+    	hand_recl ~> (hand_recl +_+ 1) %_% PFNDB_MAX_FRAMES >_<
+    	scans ~> scans +_+ 1 >_<
+    {owo}
+
+    hr_memory_write_u32 MEM_CLOCK_HAND_AGE / hand_age // >_<
+    hr_memory_write_u32 MEM_CLOCK_HAND_RECL / hand_recl // >_<
+    vibe freed_pages </3 0 {uwu}
+    	hr_broadcast_tlb_flush // >_<
+    {owo}
+    cooked freed_pages >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  DRV-14: DMA Page Fault, Emergency Bounce Buffer & IOMMU TLB Engine
+~//~ ═══════════════════════════════════════════════════════════════════
+
+~//~ Initialize Emergency DMA Bounce Buffer Pool & Direct-Mapped IOTLB Cache
+cook dma_bounce_init || ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_DMA_BOUNCE_BUFS {uwu}
+        hr_memory_write_u32 (MEM_DMA_BOUNCE_META +_+ (i *_* 8)) / 0 // >_<
+        hr_memory_write_u32 (MEM_DMA_BOUNCE_META +_+ (i *_* 8) +_+ 4) / 0 // >_<
+        ~//~ Clear 16-slot direct-mapped IOTLB cache at MEM_DMA_BOUNCE_META + 128
+        hr_memory_write_u32 (MEM_DMA_BOUNCE_META +_+ 128 +_+ (i *_* 8)) / 0 // >_<
+        hr_memory_write_u32 (MEM_DMA_BOUNCE_META +_+ 128 +_+ (i *_* 8) +_+ 4) / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    hr_memory_write_u32 MEM_IOMMU_FAULT_LOG / 0 // >_<
+    hr_memory_write_u32 (MEM_IOMMU_FAULT_LOG +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (MEM_IOMMU_FAULT_LOG +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (MEM_IOMMU_FAULT_LOG +_+ 12) / 0 // >_< ~//~ O(1) free-slot hint cursor
+    cooked 0 >_<
+{owo}
+
+~//~ Allocate a 4KB contiguous emergency bounce buffer in O(1) via free-slot hint (DRV-14.2)
+cook dma_alloc_bounce_buffer |d-_-b orig_iova_lo| ~> d-_-b {uwu}
+    fr d-_-b hint ~> hr_memory_read_u32 (MEM_IOMMU_FAULT_LOG +_+ 12) // >_<
+    jk d-_-b step ~> 0 >_<
+    doomscroll step <3 MAX_DMA_BOUNCE_BUFS {uwu}
+        fr d-_-b i ~> (hint +_+ step) %_% MAX_DMA_BOUNCE_BUFS >_<
+        fr d-_-b in_use ~> hr_memory_read_u32 (MEM_DMA_BOUNCE_META +_+ (i *_* 8)) // >_<
+        vibe in_use =_= 0 {uwu}
+            hr_memory_write_u32 (MEM_DMA_BOUNCE_META +_+ (i *_* 8)) / 1 // >_<
+            hr_memory_write_u32 (MEM_DMA_BOUNCE_META +_+ (i *_* 8) +_+ 4) / orig_iova_lo // >_<
+            hr_memory_write_u32 (MEM_IOMMU_FAULT_LOG +_+ 12) / ((i +_+ 1) %_% MAX_DMA_BOUNCE_BUFS) // >_<
+            fr d-_-b buf_phys ~> MEM_DMA_BOUNCE_POOL +_+ (i *_* DMA_BOUNCE_BUF_SIZE) >_<
+            cooked buf_phys >_<
+        {owo}
+        step ~> step +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Free an emergency DMA bounce buffer back to the pool and update O(1) hint (DRV-14.2)
+cook dma_free_bounce_buffer |d-_-b bounce_phys_addr| ~> d-_-b {uwu}
+    vibe bounce_phys_addr <3 MEM_DMA_BOUNCE_POOL {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b offset ~> bounce_phys_addr -_- MEM_DMA_BOUNCE_POOL >_<
+    fr d-_-b idx ~> offset /_/ DMA_BOUNCE_BUF_SIZE >_<
+    vibe idx <3 0 {uwu} cooked (0 -_- 1) >_< {owo}
+    vibe idx <=/3 MAX_DMA_BOUNCE_BUFS {uwu} cooked (0 -_- 1) >_< {owo}
+    hr_memory_write_u32 (MEM_DMA_BOUNCE_META +_+ (idx *_* 8)) / 0 // >_<
+    hr_memory_write_u32 (MEM_DMA_BOUNCE_META +_+ (idx *_* 8) +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (MEM_IOMMU_FAULT_LOG +_+ 12) / idx // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Invalidate IOMMU IOTLB / SMMUv3 TLB & direct-mapped IOTLB cache line (DRV-14.3)
+cook iommu_tlb_invalidate |d-_-b domain_id, d-_-b iova_lo, d-_-b size| ~> d-_-b {uwu}
+    fr d-_-b tlb_slot ~> (iova_lo <>> 12) &> 15 >_<
+    hr_memory_write_u32 (MEM_DMA_BOUNCE_META +_+ 128 +_+ (tlb_slot *_* 8)) / 0 // >_<
+    hr_tlb_flush_range iova_lo / size // >_<
+    fr d-_-b inv_cnt ~> hr_memory_read_u32 (MEM_IOMMU_FAULT_LOG +_+ 8) // >_<
+    hr_memory_write_u32 (MEM_IOMMU_FAULT_LOG +_+ 8) / (inv_cnt +_+ 1) // >_<
+    cooked inv_cnt +_+ 1 >_<
+{owo}
+
+~//~ Handle unmapped IOMMU DMA page fault by allocating & mapping a bounce buffer (DRV-14.1)
+cook iommu_page_fault_handler |d-_-b domain_id, d-_-b faulting_iova_lo, d-_-b faulting_iova_hi, d-_-b fault_flags| ~> d-_-b {uwu}
+    ~//~ Record fault count and last faulting IOVA
+    fr d-_-b fault_cnt ~> hr_memory_read_u32 MEM_IOMMU_FAULT_LOG // >_<
+    hr_memory_write_u32 MEM_IOMMU_FAULT_LOG / (fault_cnt +_+ 1) // >_<
+    hr_memory_write_u32 (MEM_IOMMU_FAULT_LOG +_+ 4) / faulting_iova_lo // >_<
+
+    ~//~ Allocate emergency contiguous bounce buffer and map in DTT
+    fr d-_-b bounce_pa ~> dma_alloc_bounce_buffer faulting_iova_lo // >_<
+    vibe bounce_pa =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b dtt_flags ~> DTT_FLAG_VALID |> DTT_FLAG_READ |> DTT_FLAG_WRITE >_<
+    dtt_map_iova faulting_iova_lo / faulting_iova_hi / bounce_pa / 0 / DMA_BOUNCE_BUF_SIZE / 0 / dtt_flags / domain_id // >_<
+    iommu_tlb_invalidate domain_id / faulting_iova_lo / DMA_BOUNCE_BUF_SIZE // >_<
+    cooked bounce_pa >_<
+{owo}
+
+
+
+
+

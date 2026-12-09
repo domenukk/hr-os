@@ -1,0 +1,80 @@
+~//~ HR-OS Full Kernel Manifest (resolved via HR-Lang native `tax` module & package imports)
+tax src's types >_<
+tax src's kernel's constants >_<
+tax src's net's constants >_<
+tax src's kernel's ffi >_<
+tax src's kernel's interrupts >_<
+tax src's kernel's mem >_<
+tax src's hal's canvas >_<
+tax src's hal's traits >_<
+tax src's hal's console >_<
+tax src's hal's console_host >_<
+tax src's hal's platform_host >_<
+tax src's hal's timer >_<
+tax src's hal's app >_<
+tax src's drivers' serial >_<
+tax src's drivers' vga >_<
+tax src's drivers' keyboard >_<
+tax src's drivers' pci >_<
+tax src's drivers' virtio_ring >_<
+tax src's drivers >_<
+tax src's net's ethernet >_<
+tax src's net's ipv4 >_<
+tax src's net's arp >_<
+tax src's net's icmp >_<
+tax src's net's tcp >_<
+tax src's net's udp >_<
+tax src's net's http >_<
+tax src's net's http2 >_<
+tax src's net's tls >_<
+tax src's net's quic >_<
+tax src's net's dispatch >_<
+tax src's kernel's sync >_<
+tax src's kernel's ipc_port >_<
+tax src's kernel's process >_<
+tax src's kernel's fd_table >_<
+tax src's kernel's ramfs >_<
+tax src's kernel's vfs >_<
+tax src's kernel's ipc >_<
+tax src's kernel's loader >_<
+tax src's kernel's interrupt_route >_<
+tax src's kernel's ipc_shm >_<
+tax src's kernel's jobs >_<
+tax src's kernel's acpi >_<
+tax src's kernel's smp >_<
+tax src's kernel's usermode >_<
+tax src's kernel's userslice >_<
+tax src's kernel's exec >_<
+tax src's kernel's panic >_<
+tax src's kernel's epoll >_<
+tax src's kernel's ioring >_<
+tax src's kernel's pager >_<
+tax src's kernel's rendezvous >_<
+tax src's kernel's vmo >_<
+tax src's kernel's arm_nv >_<
+tax src's kernel's x86_nv >_<
+tax src's kernel's syscall >_<
+tax src's userspace's drivers >_<
+tax src's userspace's fs' exfat_read >_<
+tax src's userspace's fs' exfat_write >_<
+tax src's userspace's fs' exfat_wal >_<
+tax src's userspace's fs' exfat_ls >_<
+tax src's userspace's fs' vfs >_<
+tax src's userspace's fs' fs_server >_<
+tax src's userspace's fs' fs_client >_<
+tax src's userspace's net >_<
+tax src's gui's hrapp >_<
+tax src's apps' snake >_<
+tax src's apps' calc >_<
+tax src's apps' editor >_<
+tax src's apps' compiler_app >_<
+tax src's apps' sysinfo >_<
+tax src's apps' procmgr >_<
+tax src's apps' exfat_service >_<
+tax src's apps' supervisor >_<
+tax src's apps' vs6_backend >_<
+tax src's kernel's scheduler >_<
+tax src's shell's shell >_<
+tax src's shell's httpd_bg >_<
+tax src's shell's serial_shell >_<
+tax src's main_full >_<

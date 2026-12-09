@@ -1,0 +1,143 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  net/dns.hr — Hardened DNS Resolver & Wire Protocol (RFC 1035/5452)
+~//~  Hardware-CSPRNG 16-bit TXID generation, compression-pointer loop &
+~//~  255-octet name length bounds, response TXID + question matching,
+~//~  and TC truncation TCP fallback.
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b DNS_FLAG_QR       ~> 32768 >_< ~//~ Query/Response bit (0x8000)
+og d-_-b DNS_FLAG_TC       ~> 512 >_<   ~//~ Truncation Flag (0x0200)
+og d-_-b DNS_FLAG_RD       ~> 256 >_<   ~//~ Recursion Desired (0x0100)
+og d-_-b DNS_HEADER_SIZE   ~> 12 >_<
+og d-_-b DNS_MAX_NAME_LEN  ~> 255 >_<
+og d-_-b DNS_MAX_LABEL_LEN ~> 63 >_<
+og d-_-b DNS_MAX_PTR_HOPS  ~> 10 >_<
+
+og d-_-b DNS_PORT_UDP ~> 53 >_<
+og d-_-b DNS_PORT_TCP ~> 53 >_<
+
+~//~ ── RFC 5452 Cryptographically Random 16-Bit DNS Transaction ID ──
+cook dns_generate_txid || ~> d-_-b {uwu}
+    fr d-_-b r ~> hr_hw_entropy_u64 // >_<
+    fr d-_-b txid ~> ((r ^> (r <>> 16) ^> (r <>> 32)) &> 65535) >_<
+    vibe txid =_= 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked txid >_<
+{owo}
+
+cook dns_header_is_truncated |d-_-b flags| ~> d-_-b {uwu}
+    vibe (flags &> DNS_FLAG_TC) !_= 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook dns_select_transport |d-_-b flags| ~> d-_-b {uwu}
+    vibe (flags &> DNS_FLAG_TC) !_= 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── RFC 1035 §4.1.4 Bounded QNAME Decoder (anti-loop & OOB safe) ─
+~//~ Returns byte offset immediately after the QNAME in `buf` (respecting
+~//~ first compression jump), or 0 on any truncation, loop, or >255B name.
+cook dns_decode_qname |d-_-b buf, d-_-b offset, d-_-b buf_len| ~> d-_-b {uwu}
+    vibe (buf <=3 0) ||> (offset <3 0) ||> (buf_len <=3 0) ||> (offset <=/3 buf_len) {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b hops ~> 0 >_<
+    jk d-_-b total_chars ~> 0 >_<
+    jk d-_-b curr ~> offset >_<
+    jk d-_-b end_after_first_ptr ~> 0 >_<
+
+    doomscroll curr <3 buf_len {uwu}
+        vibe hops </3 DNS_MAX_PTR_HOPS {uwu}
+            cooked 0 >_<
+        {owo}
+
+        fr d-_-b len ~> hr_memory_read_u8 (buf +_+ curr) // >_<
+        vibe len =_= 0 {uwu}
+            vibe end_after_first_ptr </3 0 {uwu}
+                cooked end_after_first_ptr >_<
+            {owo}
+            cooked curr +_+ 1 >_<
+        {owo}
+
+        vibe (len &> 192) =_= 192 {uwu}
+            vibe (curr +_+ 1) <=/3 buf_len {uwu}
+                cooked 0 >_<
+            {owo}
+            fr d-_-b hi_bits ~> (len &> 63) <<> 8 >_<
+            fr d-_-b lo_byte ~> hr_memory_read_u8 (buf +_+ curr +_+ 1) // >_<
+            fr d-_-b ptr_offset ~> hi_bits |> lo_byte >_<
+
+            ~//~ Pointer MUST jump strictly backward within buffer
+            vibe (ptr_offset <3 0) ||> (ptr_offset <=/3 curr) {uwu}
+                cooked 0 >_<
+            {owo}
+            vibe end_after_first_ptr =_= 0 {uwu}
+                end_after_first_ptr ~> curr +_+ 2 >_<
+            {owo}
+            curr ~> ptr_offset >_<
+            hops ~> hops +_+ 1 >_<
+        {owo} mid {uwu}
+            ~//~ Reject reserved 0x40/0x80 label types, labels > 63B, OOB reads, or total > 255B
+            vibe ((len &> 192) !_= 0) ||> (len </3 DNS_MAX_LABEL_LEN) ||> (len </3 (buf_len -_- (curr +_+ 1))) {uwu}
+                cooked 0 >_<
+            {owo}
+            total_chars ~> total_chars +_+ 1 +_+ len >_<
+            vibe total_chars </3 DNS_MAX_NAME_LEN {uwu}
+                cooked 0 >_<
+            {owo}
+            curr ~> curr +_+ 1 +_+ len >_<
+        {owo}
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+~//~ ── Validate DNS Response against Pending Query (anti-Kaminsky) ──
+cook dns_validate_response |d-_-b resp_buf, d-_-b resp_len, d-_-b expected_txid, d-_-b query_buf, d-_-b query_len| ~> d-_-b {uwu}
+    vibe (resp_buf <=3 0) ||> (resp_len <3 (DNS_HEADER_SIZE +_+ 5)) ||> (resp_len </3 65535) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b rx_txid ~> ((hr_memory_read_u8 resp_buf //) <<> 8) |> (hr_memory_read_u8 (resp_buf +_+ 1) //) >_<
+    vibe rx_txid !_= (expected_txid &> 65535) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b flags ~> ((hr_memory_read_u8 (resp_buf +_+ 2) //) <<> 8) |> (hr_memory_read_u8 (resp_buf +_+ 3) //) >_<
+    vibe (flags &> DNS_FLAG_QR) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b qdcount ~> ((hr_memory_read_u8 (resp_buf +_+ 4) //) <<> 8) |> (hr_memory_read_u8 (resp_buf +_+ 5) //) >_<
+    vibe qdcount !_= 1 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b r_qend ~> dns_decode_qname resp_buf / DNS_HEADER_SIZE / resp_len // >_<
+    vibe (r_qend <=3 DNS_HEADER_SIZE) ||> ((r_qend +_+ 4) </3 resp_len) {uwu}
+        cooked 0 >_<
+    {owo}
+    ~//~ When original query provided, require exact case-insensitive question + QTYPE + QCLASS match
+    vibe (query_buf </3 0) &&> (query_len <=/3 (DNS_HEADER_SIZE +_+ 5)) {uwu}
+        fr d-_-b q_qend ~> dns_decode_qname query_buf / DNS_HEADER_SIZE / query_len // >_<
+        fr d-_-b q_sec_len ~> (q_qend +_+ 4) -_- DNS_HEADER_SIZE >_<
+        fr d-_-b r_sec_len ~> (r_qend +_+ 4) -_- DNS_HEADER_SIZE >_<
+        vibe (q_qend <=3 DNS_HEADER_SIZE) ||> ((q_qend +_+ 4) </3 query_len) ||> (q_sec_len !_= r_sec_len) {uwu}
+            cooked 0 >_<
+        {owo}
+        jk d-_-b qi ~> 0 >_<
+        doomscroll qi <3 q_sec_len {uwu}
+            jk d-_-b qb ~> hr_memory_read_u8 (query_buf +_+ DNS_HEADER_SIZE +_+ qi) // >_<
+            jk d-_-b rb ~> hr_memory_read_u8 (resp_buf +_+ DNS_HEADER_SIZE +_+ qi) // >_<
+            vibe (qi <3 (q_sec_len -_- 4)) {uwu}
+                vibe (qb <=/3 65) &&> (qb <=3 90) {uwu} qb ~> qb +_+ 32 >_< {owo}
+                vibe (rb <=/3 65) &&> (rb <=3 90) {uwu} rb ~> rb +_+ 32 >_< {owo}
+            {owo}
+            vibe qb !_= rb {uwu} cooked 0 >_< {owo}
+            qi ~> qi +_+ 1 >_<
+        {owo}
+    {owo}
+    cooked 1 >_<
+{owo}

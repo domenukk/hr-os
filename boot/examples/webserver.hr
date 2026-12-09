@@ -1,0 +1,422 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  webserver.hr — HTTP server that runs from ExFAT disk
+~//~  Compiled and executed inside HR-OS via 'compile webserver.hr'
+~//~
+~//~  Flow:
+~//~    1. Place on ExFAT disk: scripts/create_disk_image.sh
+~//~    2. Boot HR-OS with disk + NIC:
+~//~       just run-disk-net
+~//~    3. In HR-OS shell:
+~//~       net                      <- init NIC
+~//~       compile webserver.hr     <- read + JIT + execute
+~//~       httpd                    <- start packet loop
+~//~    4. From host:
+~//~       curl http://localhost:8080
+~//~
+~//~  This program builds a custom HTTP response into the kernel's
+~//~  HTTP_RESP_BUF and stores the length at MEM_HTTP_CUSTOM_LEN.
+~//~  The kernel's httpd command then serves this custom response
+~//~  instead of the default "HR-OS/Hello".
+~//~
+~//~  Since JIT code runs in kernel space (Ring 0), it has direct
+~//~  access to hr_memory_write_u8/u32 and hr_print_str.
+~//~ ═══════════════════════════════════════════════════════════════
+~//~ ── Memory addresses (must match kernel constants) ──────────────
+og d-_-b WS_RESP_BUF ~> 3293184 >_<
+
+og d-_-b WS_CUSTOM_LEN ~> 3293180 >_<
+
+jailbreak {{rust}} {uwu}
+    cook hr_memory_write_u8 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_write_u32 |d-_-b addr, d-_-b val| >_<
+    cook proc_create |$_$ name| ~> d-_-b >_<
+{owo}
+
+~//~ ── Build the HTTP response byte by byte ────────────────────────
+~//~ Writes: HTTP/1.0 200 OK\r\n
+~//~         Content-Type: text/html\r\n
+~//~         Connection: close\r\n
+~//~         \r\n
+~//~         <html>...<body>
+cook build_response |d-_-b addr| ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    ~//~ HTTP/1.0 200 OK\r\n
+    ~//~ H
+    hr_memory_write_u8 addr +_+ i / 72 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ T
+    hr_memory_write_u8 addr +_+ i / 84 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ T
+    hr_memory_write_u8 addr +_+ i / 84 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ P
+    hr_memory_write_u8 addr +_+ i / 80 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ /
+    hr_memory_write_u8 addr +_+ i / 47 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ 1
+    hr_memory_write_u8 addr +_+ i / 49 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ .
+    hr_memory_write_u8 addr +_+ i / 46 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ 0
+    hr_memory_write_u8 addr +_+ i / 48 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ (space)
+    hr_memory_write_u8 addr +_+ i / 32 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ 2
+    hr_memory_write_u8 addr +_+ i / 50 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ 0
+    hr_memory_write_u8 addr +_+ i / 48 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ 0
+    hr_memory_write_u8 addr +_+ i / 48 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ (space)
+    hr_memory_write_u8 addr +_+ i / 32 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ O
+    hr_memory_write_u8 addr +_+ i / 79 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ K
+    hr_memory_write_u8 addr +_+ i / 75 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ \r
+    hr_memory_write_u8 addr +_+ i / 13 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ \n
+    hr_memory_write_u8 addr +_+ i / 10 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ Content-Type: text/html\r\n
+    ~//~ C
+    hr_memory_write_u8 addr +_+ i / 67 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ o
+    hr_memory_write_u8 addr +_+ i / 111 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ n
+    hr_memory_write_u8 addr +_+ i / 110 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ t
+    hr_memory_write_u8 addr +_+ i / 116 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ e
+    hr_memory_write_u8 addr +_+ i / 101 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ n
+    hr_memory_write_u8 addr +_+ i / 110 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ t
+    hr_memory_write_u8 addr +_+ i / 116 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ -
+    hr_memory_write_u8 addr +_+ i / 45 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ T
+    hr_memory_write_u8 addr +_+ i / 84 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ y
+    hr_memory_write_u8 addr +_+ i / 121 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ p
+    hr_memory_write_u8 addr +_+ i / 112 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ e
+    hr_memory_write_u8 addr +_+ i / 101 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ :
+    hr_memory_write_u8 addr +_+ i / 58 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ (space)
+    hr_memory_write_u8 addr +_+ i / 32 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ t
+    hr_memory_write_u8 addr +_+ i / 116 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ e
+    hr_memory_write_u8 addr +_+ i / 101 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ x
+    hr_memory_write_u8 addr +_+ i / 120 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ t
+    hr_memory_write_u8 addr +_+ i / 116 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ /
+    hr_memory_write_u8 addr +_+ i / 47 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ h
+    hr_memory_write_u8 addr +_+ i / 104 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ t
+    hr_memory_write_u8 addr +_+ i / 116 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ m
+    hr_memory_write_u8 addr +_+ i / 109 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ l
+    hr_memory_write_u8 addr +_+ i / 108 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ \r
+    hr_memory_write_u8 addr +_+ i / 13 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ \n
+    hr_memory_write_u8 addr +_+ i / 10 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ Connection: close\r\n
+    ~//~ C
+    hr_memory_write_u8 addr +_+ i / 67 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ o
+    hr_memory_write_u8 addr +_+ i / 111 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ n
+    hr_memory_write_u8 addr +_+ i / 110 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ n
+    hr_memory_write_u8 addr +_+ i / 110 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ e
+    hr_memory_write_u8 addr +_+ i / 101 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ c
+    hr_memory_write_u8 addr +_+ i / 99 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ t
+    hr_memory_write_u8 addr +_+ i / 116 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ i
+    hr_memory_write_u8 addr +_+ i / 105 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ o
+    hr_memory_write_u8 addr +_+ i / 111 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ n
+    hr_memory_write_u8 addr +_+ i / 110 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ :
+    hr_memory_write_u8 addr +_+ i / 58 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ (space)
+    hr_memory_write_u8 addr +_+ i / 32 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ c
+    hr_memory_write_u8 addr +_+ i / 99 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ l
+    hr_memory_write_u8 addr +_+ i / 108 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ o
+    hr_memory_write_u8 addr +_+ i / 111 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ s
+    hr_memory_write_u8 addr +_+ i / 115 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ e
+    hr_memory_write_u8 addr +_+ i / 101 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ \r
+    hr_memory_write_u8 addr +_+ i / 13 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ \n
+    hr_memory_write_u8 addr +_+ i / 10 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ \r\n (end of headers)
+    ~//~ \r
+    hr_memory_write_u8 addr +_+ i / 13 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ \n
+    hr_memory_write_u8 addr +_+ i / 10 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ Body: <h1>HR-OS Webserver</h1><p>Compiled from disk!</p>
+    ~//~ <
+    hr_memory_write_u8 addr +_+ i / 60 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ h
+    hr_memory_write_u8 addr +_+ i / 104 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ 1
+    hr_memory_write_u8 addr +_+ i / 49 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ >
+    hr_memory_write_u8 addr +_+ i / 62 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ HR-OS Webserver
+    ~//~ H
+    hr_memory_write_u8 addr +_+ i / 72 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ R
+    hr_memory_write_u8 addr +_+ i / 82 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ -
+    hr_memory_write_u8 addr +_+ i / 45 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ O
+    hr_memory_write_u8 addr +_+ i / 79 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ S
+    hr_memory_write_u8 addr +_+ i / 83 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ (space)
+    hr_memory_write_u8 addr +_+ i / 32 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ W
+    hr_memory_write_u8 addr +_+ i / 87 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ e
+    hr_memory_write_u8 addr +_+ i / 101 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ b
+    hr_memory_write_u8 addr +_+ i / 98 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ s
+    hr_memory_write_u8 addr +_+ i / 115 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ e
+    hr_memory_write_u8 addr +_+ i / 101 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ r
+    hr_memory_write_u8 addr +_+ i / 114 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ v
+    hr_memory_write_u8 addr +_+ i / 118 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ e
+    hr_memory_write_u8 addr +_+ i / 101 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ r
+    hr_memory_write_u8 addr +_+ i / 114 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ <
+    hr_memory_write_u8 addr +_+ i / 60 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ /
+    hr_memory_write_u8 addr +_+ i / 47 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ h
+    hr_memory_write_u8 addr +_+ i / 104 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ 1
+    hr_memory_write_u8 addr +_+ i / 49 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ >
+    hr_memory_write_u8 addr +_+ i / 62 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ <p>Compiled from disk!</p>
+    ~//~ <
+    hr_memory_write_u8 addr +_+ i / 60 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ p
+    hr_memory_write_u8 addr +_+ i / 112 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ >
+    hr_memory_write_u8 addr +_+ i / 62 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ Compiled from disk!
+    ~//~ C
+    hr_memory_write_u8 addr +_+ i / 67 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ o
+    hr_memory_write_u8 addr +_+ i / 111 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ m
+    hr_memory_write_u8 addr +_+ i / 109 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ p
+    hr_memory_write_u8 addr +_+ i / 112 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ i
+    hr_memory_write_u8 addr +_+ i / 105 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ l
+    hr_memory_write_u8 addr +_+ i / 108 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ e
+    hr_memory_write_u8 addr +_+ i / 101 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ d
+    hr_memory_write_u8 addr +_+ i / 100 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ (space)
+    hr_memory_write_u8 addr +_+ i / 32 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ f
+    hr_memory_write_u8 addr +_+ i / 102 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ r
+    hr_memory_write_u8 addr +_+ i / 114 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ o
+    hr_memory_write_u8 addr +_+ i / 111 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ m
+    hr_memory_write_u8 addr +_+ i / 109 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ (space)
+    hr_memory_write_u8 addr +_+ i / 32 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ d
+    hr_memory_write_u8 addr +_+ i / 100 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ i
+    hr_memory_write_u8 addr +_+ i / 105 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ s
+    hr_memory_write_u8 addr +_+ i / 115 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ k
+    hr_memory_write_u8 addr +_+ i / 107 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ !
+    hr_memory_write_u8 addr +_+ i / 33 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ <
+    hr_memory_write_u8 addr +_+ i / 60 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ /
+    hr_memory_write_u8 addr +_+ i / 47 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ p
+    hr_memory_write_u8 addr +_+ i / 112 // >_<
+    i ~> i +_+ 1 >_<
+    ~//~ >
+    hr_memory_write_u8 addr +_+ i / 62 // >_<
+    i ~> i +_+ 1 >_<
+    cooked i >_<
+{owo}
+
+~//~ ── Main entry point ────────────────────────────────────────────
+cook main || ~> d-_-b {uwu}
+    ngl {{═══════════════════════════════════════════}} >_<
+    ngl {{ HR-OS Webserver — Compiled from ExFAT Disk}} >_<
+    ngl {{═══════════════════════════════════════════}} >_<
+    ~//~ Build the custom HTTP response
+    ngl {{[WS] Building HTTP response...}} >_<
+    fr d-_-b resp_len ~> build_response WS_RESP_BUF // >_<
+    ~//~ Store the custom response length so httpd uses it
+    hr_memory_write_u32 WS_CUSTOM_LEN / resp_len // >_<
+    ngl {{[WS] Response ready}} >_<
+    ngl resp_len >_<
+    ngl {{[WS] bytes written to response buffer}} >_<
+    ~//~ Spawn worker process entries for tracking
+    ngl {{[WS] Spawning worker processes...}} >_<
+    jk d-_-b wi ~> 0 >_<
+    doomscroll wi <3 4 {uwu}
+        proc_create {{ws-worker}} // >_<
+        wi ~> wi +_+ 1 >_<
+    {owo}
+    ngl {{[WS] 4 worker threads registered}} >_<
+    ngl {{[WS] Custom response installed!}} >_<
+    ngl {{[WS] Now run 'httpd' to start serving}} >_<
+    ngl {{[WS] Then curl http://localhost:8080 from host}} >_<
+    cooked resp_len >_<
+{owo}
+
+fr d-_-b result ~> main // >_<
+
+ngl result >_<

@@ -1,0 +1,1077 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/syscall.hr — Unified 6-Arg System Call Dispatch
+~//~  C ABI: syscall_dispatch(num, arg1, arg2, arg3, arg4, arg5) -> i64
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b SYS_READ            ~> 0 >_<
+og d-_-b SYS_WRITE           ~> 1 >_<
+og d-_-b SYS_FORK            ~> 4 >_<
+og d-_-b SYS_EXEC            ~> 5 >_<
+og d-_-b SYS_EXIT            ~> 6 >_<
+og d-_-b SYS_WAIT            ~> 7 >_<
+og d-_-b SYS_GETPID          ~> 8 >_<
+og d-_-b SYS_KILL            ~> 9 >_<
+og d-_-b SYS_BRK             ~> 10 >_<
+og d-_-b SYS_PIPE            ~> 11 >_<
+og d-_-b SYS_CLOSE           ~> 12 >_<
+og d-_-b SYS_DUP2            ~> 13 >_<
+og d-_-b SYS_SHMGET          ~> 14 >_<
+og d-_-b SYS_SHMAT           ~> 15 >_<
+og d-_-b SYS_SOCKET          ~> 20 >_<
+og d-_-b SYS_BIND            ~> 21 >_<
+og d-_-b SYS_LISTEN          ~> 22 >_<
+og d-_-b SYS_ACCEPT          ~> 23 >_<
+og d-_-b SYS_CONNECT         ~> 24 >_<
+og d-_-b SYS_SEND            ~> 25 >_<
+og d-_-b SYS_RECV            ~> 26 >_<
+og d-_-b SYS_OPEN            ~> 30 >_<
+og d-_-b SYS_STAT            ~> 31 >_<
+og d-_-b SYS_SEEK            ~> 32 >_<
+og d-_-b SYS_YIELD           ~> 39 >_<
+og d-_-b SYS_SYSINFO         ~> 40 >_<
+og d-_-b SYS_GUI_INFO        ~> 59 >_<
+og d-_-b SYS_THREAD_EXIT     ~> 63 >_<
+og d-_-b SYS_FUTEX           ~> 64 >_<
+og d-_-b SYS_VMO_LOAN        ~> 65 >_<
+og d-_-b SYS_VMO_RECLAIM     ~> 66 >_<
+og d-_-b SYS_VMO_UNMAP       ~> 67 >_<
+og d-_-b SYS_VMO_TRANSFER    ~> 68 >_<
+og d-_-b SYS_EPOLL_CREATE    ~> 0x45 >_<
+og d-_-b SYS_EPOLL_CTL       ~> 70 >_<
+og d-_-b SYS_EPOLL_WAIT      ~> 71 >_<
+og d-_-b SYS_IORING_SETUP    ~> 72 >_<
+og d-_-b SYS_IORING_ENTER    ~> 73 >_<
+og d-_-b SYS_IORING_REGISTER ~> 74 >_<
+og d-_-b SYS_IRQ_ATTACH      ~> 75 >_<
+og d-_-b SYS_IRQ_WAIT        ~> 76 >_<
+og d-_-b SYS_IRQ_ACK         ~> 77 >_<
+og d-_-b SYS_CALL            ~> 78 >_<
+og d-_-b SYS_REPLY_RECV      ~> 79 >_<
+og d-_-b SYS_VMO_CREATE      ~> 80 >_<
+og d-_-b SYS_VMO_MAP         ~> 81 >_<
+og d-_-b SYS_SANDBOX_ENTER   ~> 82 >_<
+og d-_-b SYS_PAGER_REGISTER  ~> 83 >_<
+og d-_-b SYS_PAGER_SUPPLY    ~> 84 >_<
+og d-_-b SYS_PAGER_EVICT     ~> 85 >_<
+og d-_-b SYS_JOB_CREATE      ~> 86 >_<
+og d-_-b SYS_JOB_SET_LIMITS  ~> 87 >_<
+og d-_-b SYS_JOB_ATTACH_PID  ~> 88 >_<
+og d-_-b SYS_JOB_KILL        ~> 89 >_<
+og d-_-b SYS_VMO_CLONE       ~> 90 >_<
+og d-_-b SYS_VMO_DESTROY     ~> 91 >_<
+og d-_-b SYS_ARCH_PRCTL      ~> 158 >_<
+
+og d-_-b SYSCALL_OK       ~> 0 >_<
+og d-_-b USER_SPACE_LIMIT ~> 140737488355327 >_<
+og d-_-b ERR_EFAULT       ~> (0 -_- 14) >_<
+
+~//~ Safe per-CPU current PID accessor (immune to user wrgsbase; NEVER falls back to MEM_NEXT_PID - 1!)
+cook syscall_current_pid || ~> d-_-b {uwu}
+    cooked hr_get_current_pid // >_<
+{owo}
+
+cook access_ok |d-_-b addr, d-_-b len| ~> d-_-b {uwu}
+    cooked userslice_check_read (syscall_current_pid //) / addr / len // >_<
+{owo}
+
+cook access_ok_string |d-_-b addr, d-_-b max_len| ~> d-_-b {uwu}
+    fr d-_-b slen ~> userslice_check_string (syscall_current_pid //) / addr / max_len // >_<
+    vibe slen <3 0 {uwu} cooked 0 >_< {owo}
+    cooked slen +_+ 1 >_<
+{owo}
+
+cook copy_from_user |d-_-b dst, d-_-b src_user, d-_-b len| ~> d-_-b {uwu}
+    cooked userslice_copy_from_pid (syscall_current_pid //) / dst / src_user / len // >_<
+{owo}
+
+cook copy_to_user |d-_-b dst_user, d-_-b src, d-_-b len| ~> d-_-b {uwu}
+    cooked userslice_copy_to_pid (syscall_current_pid //) / dst_user / src / len // >_<
+{owo}
+
+cook syscall_kbuf |d-_-b pid| ~> d-_-b {uwu}
+    cooked MEM_IPC_TRANSFER_SLOTS +_+ ((pid %_% MAX_PROCS) *_* IPC_TRANSFER_SLOT_SIZE) >_<
+{owo}
+
+cook socket_lookup_owned |d-_-b fd, d-_-b caller_pid| ~> d-_-b {uwu}
+    fr d-_-b idx ~> fd -_- SOCKET_FD_BASE >_<
+    vibe (idx <3 0) ||> (idx <=/3 MAX_SOCKETS) {uwu} cooked ERR_EBADF >_< {owo}
+    fr d-_-b sk_base ~> MEM_SOCKET_TABLE +_+ (idx *_* SOCKET_ENTRY_SIZE) >_<
+    vibe (hr_memory_read_u32 sk_base //) =_= SOCK_STATE_CLOSED {uwu} cooked ERR_EBADF >_< {owo}
+    fr d-_-b sk_owner ~> hr_memory_read_u32 (sk_base +_+ 4) // >_<
+    vibe (caller_pid !_= 1) &&> (sk_owner !_= caller_pid) {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    cooked sk_base >_<
+{owo}
+
+cook socket_close_fd |d-_-b fd, d-_-b caller_pid, d-_-b send_rst| ~> d-_-b {uwu}
+    fr d-_-b sk_base ~> socket_lookup_owned fd / caller_pid // >_<
+    vibe sk_base <3 0 {uwu} cooked sk_base >_< {owo}
+    fr d-_-b sk_idx ~> fd -_- SOCKET_FD_BASE >_<
+    fr d-_-b sk_st ~> hr_memory_read_u32 sk_base // >_<
+    vibe sk_st =_= SOCK_STATE_ESTABLISHED {uwu}
+        fr d-_-b cbase ~> MEM_SOCKET_CONN_STATE +_+ (sk_idx *_* SOCKET_CONN_SIZE) >_<
+        fr d-_-b our_seq ~> hr_memory_read_u32 (cbase +_+ 4) // >_<
+        fr d-_-b peer_seq ~> hr_memory_read_u32 (cbase +_+ 8) // >_<
+        fr d-_-b peer_port ~> hr_memory_read_u32 (cbase +_+ 12) // >_<
+        fr d-_-b our_port ~> hr_memory_read_u32 (sk_base +_+ 8) // >_<
+        fr d-_-b pkt_hdr ~> MEM_SOCKET_PKT_HDR +_+ (sk_idx *_* SOCKET_PKT_HDR_SIZE) >_<
+        jk d-_-b close_flags ~> TCP_FIN |> TCP_ACK >_<
+        vibe send_rst !_= 0 {uwu} close_flags ~> TCP_FIN |> TCP_RST >_< {owo}
+        vibe (peer_port </3 0) &&> (our_port </3 0) {uwu}
+            tcp_send_response pkt_hdr / our_port / peer_port / our_seq / peer_seq / close_flags / 0 / 0 // >_<
+        {owo}
+    {owo}
+    hr_memory_write_u32 sk_base / SOCK_STATE_CLOSED // >_<
+    hr_memory_write_u32 (sk_base +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (sk_base +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (sk_base +_+ 12) / 0 // >_<
+    hr_memset (MEM_SOCKET_CONN_STATE +_+ (sk_idx *_* SOCKET_CONN_SIZE)) / 0 / SOCKET_CONN_SIZE // >_<
+    hr_memory_write_u32 (MEM_SOCKET_RX_LEN +_+ (sk_idx *_* 4)) / 0 // >_<
+    cooked SYSCALL_OK >_<
+{owo}
+
+cook epoll_close_fd |d-_-b epfd, d-_-b caller_pid| ~> d-_-b {uwu}
+    fr d-_-b slot ~> epfd -_- EPOLL_FD_BASE >_<
+    vibe (slot <3 0) ||> (slot <=/3 MAX_EPOLL_INSTANCES) {uwu} cooked ERR_EBADF >_< {owo}
+    fr d-_-b base ~> MEM_EPOLL_TABLE +_+ (slot *_* EPOLL_INSTANCE_SIZE) >_<
+    vibe (hr_memory_read_u32 base //) !_= epfd {uwu} cooked ERR_EBADF >_< {owo}
+    fr d-_-b owner ~> hr_memory_read_u32 (base +_+ 1016) // >_<
+    vibe (caller_pid !_= 1) &&> (owner !_= caller_pid) {uwu} cooked ERR_EPERM >_< {owo}
+    hr_memset base / 0 / EPOLL_INSTANCE_SIZE // >_<
+    cooked SYSCALL_OK >_<
+{owo}
+
+~//~ Reclaim all process resources on SYS_EXIT / SYS_KILL
+cook reclaim_process_resources |d-_-b target_pid| {uwu}
+    fd_close_all target_pid // >_<
+    ioring_reclaim_process_resources target_pid // >_<
+    epoll_cleanup_pid target_pid // >_<
+    jk d-_-b sk_count ~> hr_memory_read_u32 MEM_SOCKET_COUNT // >_<
+    vibe sk_count </3 MAX_SOCKETS {uwu} sk_count ~> MAX_SOCKETS >_< {owo}
+    jk d-_-b ski ~> 0 >_<
+    doomscroll ski <3 sk_count {uwu}
+        fr d-_-b sk_base ~> MEM_SOCKET_TABLE +_+ (ski *_* SOCKET_ENTRY_SIZE) >_<
+        vibe ((hr_memory_read_u32 sk_base //) !_= SOCK_STATE_CLOSED) &&> ((hr_memory_read_u32 (sk_base +_+ 4) //) =_= target_pid) {uwu}
+            socket_close_fd (SOCKET_FD_BASE +_+ ski) / 1 / 1 // >_<
+        {owo}
+        ski ~> ski +_+ 1 >_<
+    {owo}
+    ~//~ Reclaim active VMO loans first, then detach SHM & destroy owned VMOs + VMAs, then destroy PML4
+    grind li <-- 0..MAX_VMO_LOANS {uwu}
+        fr d-_-b l_base ~> MEM_VMO_LOAN_TABLE +_+ (li *_* VMO_LOAN_ENTRY_SIZE) >_<
+        vibe (hr_memory_read_u32 (l_base +_+ 36) //) =_= 1 {uwu}
+            fr d-_-b l_spid ~> hr_memory_read_u32 (l_base +_+ 8) // >_<
+            fr d-_-b l_rpid ~> hr_memory_read_u32 (l_base +_+ 12) // >_<
+            vibe (l_spid =_= target_pid) ||> (l_rpid =_= target_pid) {uwu}
+                vmo_reclaim_internal (hr_memory_read_u32 l_base //) / 1 / 1 // >_<
+            {owo}
+        {owo}
+    {owo}
+    shm_detach_pid target_pid // >_<
+    vmo_cleanup_pid target_pid // >_<
+    vma_destroy_all target_pid // >_<
+    fr d-_-b rslot ~> proc_get_pml4_slot target_pid // >_<
+    vibe (rslot <=/3 0) &&> (rslot <3 MAX_USER_PML4) {uwu}
+        hr_pml4_destroy (MEM_USER_PML4_POOL +_+ (rslot *_* PAGE_SIZE_4K)) / MEM_BUDDY_METADATA // >_<
+        proc_free_pml4_slot_bitmap rslot // >_<
+        proc_set_pml4_slot target_pid / NO_PML4_SLOT_U32 // >_<
+    {owo}
+{owo}
+
+~//~ Roll back pages mapped in [old_end .. failed_va) and refund job memory on SYS_BRK OOM
+cook sys_brk_rollback |d-_-b pml4, d-_-b current_pid, d-_-b old_end, d-_-b failed_va, d-_-b grow| {uwu}
+    jk d-_-b rva ~> old_end >_<
+    doomscroll rva <3 failed_va {uwu}
+        fr d-_-b rpte ~> hr_page_get_pte pml4 / rva // >_<
+        hr_page_unmap pml4 / rva // >_<
+        vibe (rpte &> PTE_PRESENT) !_= 0 {uwu}
+            fr d-_-b rpa ~> rpte &> PTE_PHYS_ADDR_MASK >_<
+            vibe (frame_refcount_dec rpa //) =_= 0 {uwu}
+                hr_buddy_free MEM_BUDDY_METADATA / rpa / 0 // >_<
+            {owo}
+        {owo}
+        rva ~> rva +_+ PAGE_SIZE_4K >_<
+    {owo}
+    vibe failed_va </3 old_end {uwu}
+        hr_tlb_flush_range old_end / (failed_va -_- old_end) // >_<
+    {owo}
+    job_charge_memory current_pid / (0 -_- grow) // >_<
+{owo}
+
+~//~ SYS_BRK (10): maps/unmaps real zeroed W^X user pages inside [0x3800_0000 .. 0x3C00_0000)
+cook sys_brk_impl |d-_-b current_pid, d-_-b req_brk| ~> d-_-b {uwu}
+    fr d-_-b pbase ~> proc_find_base current_pid // >_<
+    vibe pbase =_= 0 {uwu} cooked ERR_EPERM >_< {owo}
+    jk d-_-b brk_base ~> hr_memory_read_u32 (pbase +_+ PROC_OFF_BRK_BASE) // >_<
+    jk d-_-b brk_cur ~> hr_memory_read_u32 (pbase +_+ PROC_OFF_BRK_CUR) // >_<
+    vibe (brk_base <3 USER_STANDALONE_VMA_BASE) ||> (brk_base <=/3 USER_STANDALONE_VMA_END) {uwu}
+        brk_base ~> USER_BRK_DEFAULT_BASE >_<
+        brk_cur ~> USER_BRK_DEFAULT_BASE >_<
+        hr_memory_write_u32 (pbase +_+ PROC_OFF_BRK_BASE) / brk_base // >_<
+        hr_memory_write_u32 (pbase +_+ PROC_OFF_BRK_CUR) / brk_cur // >_<
+    {owo}
+    vibe req_brk =_= 0 {uwu} cooked brk_cur >_< {owo}
+    fr d-_-b brk_limit ~> brk_base +_+ USER_BRK_MAX_SPAN >_<
+    vibe (req_brk <3 brk_base) ||> (req_brk </3 brk_limit) {uwu}
+        cooked ERR_ENOMEM >_<
+    {owo}
+    vibe (userslice_is_allowed_user_va_range brk_base / (req_brk -_- brk_base) //) =_= 0 {uwu}
+        cooked ERR_ENOMEM >_<
+    {owo}
+    fr d-_-b old_end ~> (brk_cur +_+ 4095) &> PAGE_MASK_4K >_<
+    fr d-_-b new_end ~> (req_brk +_+ 4095) &> PAGE_MASK_4K >_<
+    vibe new_end </3 old_end {uwu}
+        fr d-_-b grow ~> new_end -_- old_end >_<
+        vibe (job_charge_memory current_pid / grow //) <3 0 {uwu} cooked ERR_ENOMEM >_< {owo}
+        fr d-_-b slot ~> proc_alloc_pml4_slot current_pid // >_<
+        vibe (slot <3 0) ||> (slot <=/3 MAX_USER_PML4) {uwu}
+            job_charge_memory current_pid / (0 -_- grow) // >_<
+            cooked ERR_ENOMEM >_<
+        {owo}
+        fr d-_-b pml4 ~> MEM_USER_PML4_POOL +_+ (slot *_* PAGE_SIZE_4K) >_<
+        jk d-_-b va ~> old_end >_<
+        doomscroll va <3 new_end {uwu}
+            fr d-_-b pa ~> hr_buddy_alloc MEM_BUDDY_METADATA / 0 // >_<
+            vibe pa =_= 0 {uwu}
+                sys_brk_rollback pml4 / current_pid / old_end / va / grow // >_<
+                cooked ERR_ENOMEM >_<
+            {owo}
+            hr_memset pa / 0 / PAGE_SIZE_4K // >_<
+            frame_refcount_set pa / 1 // >_<
+            page_map_with_rmap pml4 / va / pa / PTE_USER_RW / MEM_BUDDY_METADATA / current_pid // >_<
+            vibe ((hr_page_get_pte pml4 / va //) &> PTE_PRESENT) =_= 0 {uwu}
+                vibe (frame_refcount_dec pa //) =_= 0 {uwu}
+                    hr_buddy_free MEM_BUDDY_METADATA / pa / 0 // >_<
+                {owo}
+                sys_brk_rollback pml4 / current_pid / old_end / va / grow // >_<
+                cooked ERR_ENOMEM >_<
+            {owo}
+            va ~> va +_+ PAGE_SIZE_4K >_<
+        {owo}
+        fr d-_-b hvma ~> vma_find current_pid / brk_base // >_<
+        vibe hvma =_= 0 {uwu}
+            vma_create current_pid / brk_base / new_end / VMA_TYPE_DATA / (VMA_READ |> VMA_WRITE) / 0 // >_<
+        {owo} mid {uwu}
+            hr_memory_write_u64 (hvma +_+ 16) / new_end // >_<
+        {owo}
+    {owo} hold new_end <3 old_end {uwu}
+        fr d-_-b slot ~> proc_get_pml4_slot current_pid // >_<
+        vibe (slot <=/3 0) &&> (slot <3 MAX_USER_PML4) {uwu}
+            fr d-_-b pml4 ~> MEM_USER_PML4_POOL +_+ (slot *_* PAGE_SIZE_4K) >_<
+            jk d-_-b uva ~> new_end >_<
+            doomscroll uva <3 old_end {uwu}
+                fr d-_-b pte ~> hr_page_get_pte pml4 / uva // >_<
+                hr_page_unmap pml4 / uva // >_<
+                vibe (pte &> PTE_PRESENT) !_= 0 {uwu}
+                    fr d-_-b fpa ~> pte &> PTE_PHYS_ADDR_MASK >_<
+                    vibe (frame_refcount_dec fpa //) =_= 0 {uwu}
+                        hr_buddy_free MEM_BUDDY_METADATA / fpa / 0 // >_<
+                    {owo}
+                {owo}
+                uva ~> uva +_+ PAGE_SIZE_4K >_<
+            {owo}
+            hr_tlb_flush_range new_end / (old_end -_- new_end) // >_<
+        {owo}
+        job_charge_memory current_pid / (new_end -_- old_end) // >_<
+        fr d-_-b hvma ~> vma_find current_pid / brk_base // >_<
+        vibe hvma !_= 0 {uwu}
+            vibe new_end <=3 brk_base {uwu}
+                hr_memory_write_u32 hvma / 0 // >_<
+                hr_memory_write_u32 (hvma +_+ 4) / 0 // >_<
+            {owo} mid {uwu}
+                hr_memory_write_u64 (hvma +_+ 16) / new_end // >_<
+            {owo}
+        {owo}
+    {owo}
+    hr_memory_write_u32 (pbase +_+ PROC_OFF_BRK_CUR) / req_brk // >_<
+    cooked req_brk >_<
+{owo}
+
+~//~ SYS_SYSINFO (40): writes live, non-fabricated microkernel telemetry to validated user buffer (48B)
+cook sys_sysinfo_impl |d-_-b current_pid, d-_-b out_uaddr| ~> d-_-b {uwu}
+    vibe (userslice_check_write current_pid / out_uaddr / 48 //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    jk d-_-b live_procs ~> 0 >_<
+    fr d-_-b pcnt ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+    jk d-_-b pi ~> 0 >_<
+    doomscroll (pi <3 pcnt) &&> (pi <3 MAX_PROCS) {uwu}
+        fr d-_-b st ~> hr_memory_read_u32 ((MEM_PROC_TABLE +_+ (pi *_* PROC_ENTRY_SIZE)) +_+ PROC_OFF_STATE) // >_<
+        vibe (st !_= PROC_STATE_UNUSED) &&> (st !_= PROC_STATE_DONE) {uwu}
+            live_procs ~> live_procs +_+ 1 >_<
+        {owo}
+        pi ~> pi +_+ 1 >_<
+    {owo}
+    fr d-_-b ktmp ~> syscall_kbuf current_pid // >_<
+    hr_memory_write_u64 ktmp / (hr_get_ticks //) // >_<
+    hr_memory_write_u64 (ktmp +_+ 8) / live_procs // >_<
+    hr_memory_write_u64 (ktmp +_+ 16) / (hr_memory_read_u32 MEM_PORT_COUNT //) // >_<
+    hr_memory_write_u64 (ktmp +_+ 24) / (hr_memory_read_u32 MEM_CAP_COUNT //) // >_<
+    hr_memory_write_u64 (ktmp +_+ 32) / (hr_alloc_used //) // >_<
+    hr_memory_write_u64 (ktmp +_+ 40) / (hr_cpu_security_flags //) // >_<
+    vibe (copy_to_user out_uaddr / ktmp / 48 //) <3 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    cooked SYSCALL_OK >_<
+{owo}
+
+~//~ SYS_GUI_INFO (59): writes display geometry (NEVER raw kernel/MMIO fb physical addr!) to user buffer (32B)
+cook sys_gui_info_impl |d-_-b current_pid, d-_-b out_uaddr| ~> d-_-b {uwu}
+    vibe (userslice_check_write current_pid / out_uaddr / 32 //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    fr d-_-b ktmp ~> syscall_kbuf current_pid // >_<
+    hr_memory_write_u64 ktmp / (hr_fb_width //) // >_<
+    hr_memory_write_u64 (ktmp +_+ 8) / (hr_fb_height //) // >_<
+    hr_memory_write_u64 (ktmp +_+ 16) / (hr_fb_pitch //) // >_<
+    hr_memory_write_u64 (ktmp +_+ 24) / 32 // >_<
+    vibe (copy_to_user out_uaddr / ktmp / 32 //) <3 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    cooked SYSCALL_OK >_<
+{owo}
+
+~//~ SYS_ARCH_PRCTL (158): user-only FS/GS accessors (NEVER leaks or overwrites kernel FS_BASE / CpuLocal GS!)
+cook sys_arch_prctl_impl |d-_-b current_pid, d-_-b code, d-_-b addr| ~> d-_-b {uwu}
+    vibe (current_pid <=3 0) ||> (current_pid <=/3 MAX_PROCS) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (current_pid *_* TRAPFRAME_SIZE) >_<
+    vibe code =_= ARCH_SET_FS {uwu}
+        vibe (addr <3 0) ||> (addr </3 USER_SPACE_LIMIT) {uwu} cooked ERR_EINVAL >_< {owo}
+        vibe (addr !_= 0) &&> ((userslice_check_read current_pid / addr / 8 //) =_= 0) {uwu}
+            cooked ERR_EFAULT >_<
+        {owo}
+        fr d-_-b sfs_rc ~> hr_set_user_fs_base addr // >_<
+        vibe sfs_rc <3 0 {uwu} cooked sfs_rc >_< {owo}
+        hr_memory_write_u64 (tf_base +_+ TF_OFF_FS_BASE) / addr // >_<
+        cooked SYSCALL_OK >_<
+    {owo}
+    vibe code =_= ARCH_GET_FS {uwu}
+        fr d-_-b gfs_kbuf ~> syscall_kbuf current_pid // >_<
+        hr_memory_write_u64 gfs_kbuf / (hr_get_user_fs_base //) // >_<
+        vibe (copy_to_user addr / gfs_kbuf / 8 //) <3 0 {uwu}
+            cooked ERR_EFAULT >_<
+        {owo}
+        cooked SYSCALL_OK >_<
+    {owo}
+    vibe code =_= ARCH_SET_GS {uwu}
+        vibe (addr <3 0) ||> (addr </3 USER_SPACE_LIMIT) {uwu} cooked ERR_EINVAL >_< {owo}
+        vibe (addr !_= 0) &&> ((userslice_check_read current_pid / addr / 8 //) =_= 0) {uwu}
+            cooked ERR_EFAULT >_<
+        {owo}
+        hr_memory_write_u64 (tf_base +_+ TF_OFF_GS_BASE) / addr // >_<
+        cooked SYSCALL_OK >_<
+    {owo}
+    vibe (code =_= ARCH_GET_GS) ||> (code =_= ARCH_GET_GS_ALT) {uwu}
+        fr d-_-b ggs_kbuf ~> syscall_kbuf current_pid // >_<
+        hr_memory_write_u64 ggs_kbuf / (hr_memory_read_u64 (tf_base +_+ TF_OFF_GS_BASE) //) // >_<
+        vibe (copy_to_user addr / ggs_kbuf / 8 //) <3 0 {uwu}
+            cooked ERR_EFAULT >_<
+        {owo}
+        cooked SYSCALL_OK >_<
+    {owo}
+    cooked ERR_EINVAL >_<
+{owo}
+
+~//~ SYS_PORT_LOOKUP (92): capability-badged service discovery (explicit FS_BADGE_* bitmask)
+cook sys_port_lookup_impl |d-_-b current_pid, d-_-b service_id, d-_-b out_uaddr| ~> d-_-b {uwu}
+    vibe (userslice_check_write current_pid / out_uaddr / 16 //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    vibe service_id =_= SERVICE_ID_FS {uwu}
+        fr d-_-b fs_port ~> hr_memory_read_u32 (MEM_FS_SERVER +_+ FS_SERVER_OFF_PORT) // >_<
+        fr d-_-b fs_owner ~> port_get_owner fs_port // >_<
+        vibe (fs_port <3 1) ||> (fs_owner <3 1) {uwu}
+            cooked ERR_ENOENT >_<
+        {owo}
+        jk d-_-b fs_rights ~> RIGHT_READ |> RIGHT_WRITE >_<
+        jk d-_-b fs_badge ~> FS_BADGE_READ |> FS_BADGE_WRITE >_<
+        vibe current_pid !_= 1 {uwu}
+            vibe (cap_pid_has_rights current_pid / CAP_RIGHT_VFS_READ //) =_= 0 {uwu}
+                cooked ERR_EACCES >_<
+            {owo}
+            vibe (cap_pid_has_rights current_pid / CAP_RIGHT_VFS_WRITE //) =_= 0 {uwu}
+                fs_rights ~> RIGHT_READ >_<
+                fs_badge ~> FS_BADGE_READ >_<
+            {owo}
+        {owo}
+        fr d-_-b granted_cap ~> port_grant_badged fs_port / fs_owner / current_pid / fs_rights / fs_badge // >_<
+        vibe granted_cap =_= 0 {uwu}
+            cooked ERR_EACCES >_<
+        {owo}
+        fr d-_-b ktmp ~> syscall_kbuf current_pid // >_<
+        hr_memory_write_u64 ktmp / fs_port // >_<
+        hr_memory_write_u64 (ktmp +_+ 8) / granted_cap // >_<
+        vibe (copy_to_user out_uaddr / ktmp / 16 //) <3 0 {uwu}
+            cooked ERR_EFAULT >_<
+        {owo}
+        cooked SYSCALL_OK >_<
+    {owo}
+    cooked ERR_ENOENT >_<
+{owo}
+
+~//~ SMAP/PAN-safe SYS_FUTEX (64) dispatcher (never dereferences user uaddr directly)
+cook sys_futex_user |d-_-b current_pid, d-_-b uaddr, d-_-b op, d-_-b val| ~> d-_-b {uwu}
+    vibe (uaddr &> 3) !_= 0 {uwu} cooked ERR_EINVAL >_< {owo}
+    fr d-_-b cmd ~> op &> 127 >_<
+    fr d-_-b ktmp ~> syscall_kbuf current_pid // >_<
+    vibe cmd =_= FUTEX_WAIT {uwu}
+        vibe (copy_from_user ktmp / uaddr / 4 //) <3 0 {uwu} cooked ERR_EFAULT >_< {owo}
+        vibe (hr_memory_read_u32 ktmp //) !_= (val &> 4294967295) {uwu} cooked ERR_EAGAIN >_< {owo}
+        cooked futex_enqueue_waiter current_pid / uaddr // >_<
+    {owo}
+    vibe (cmd =_= FUTEX_WAKE) ||> (cmd =_= FUTEX_REQUEUE) {uwu}
+        vibe (userslice_check_read current_pid / uaddr / 4 //) =_= 0 {uwu} cooked ERR_EFAULT >_< {owo}
+        cooked sys_futex current_pid / uaddr / op / val // >_<
+    {owo}
+    vibe cmd =_= FUTEX_LOCK_PI {uwu}
+        fr d-_-b irq_fl ~> hr_save_cli // >_<
+        vibe (copy_from_user ktmp / uaddr / 4 //) <3 0 {uwu}
+            hr_restore_flags irq_fl // >_<
+            cooked ERR_EFAULT >_<
+        {owo}
+        vibe (hr_memory_read_u32 ktmp //) !_= 0 {uwu}
+            hr_restore_flags irq_fl // >_<
+            cooked ERR_EAGAIN >_<
+        {owo}
+        hr_memory_write_u32 ktmp / current_pid // >_<
+        fr d-_-b wr_rc ~> copy_to_user uaddr / ktmp / 4 // >_<
+        hr_restore_flags irq_fl // >_<
+        vibe wr_rc <3 0 {uwu} cooked ERR_EFAULT >_< {owo}
+        cooked SYSCALL_OK >_<
+    {owo}
+    vibe cmd =_= FUTEX_UNLOCK_PI {uwu}
+        fr d-_-b irq_fl ~> hr_save_cli // >_<
+        vibe (copy_from_user ktmp / uaddr / 4 //) <3 0 {uwu}
+            hr_restore_flags irq_fl // >_<
+            cooked ERR_EFAULT >_<
+        {owo}
+        fr d-_-b owner_tid ~> (hr_memory_read_u32 ktmp //) &> 1073741823 >_<
+        vibe (current_pid <=3 0) ||> (owner_tid !_= current_pid) {uwu}
+            hr_restore_flags irq_fl // >_<
+            cooked ERR_EPERM >_<
+        {owo}
+        hr_memory_write_u32 ktmp / 0 // >_<
+        fr d-_-b wr_rc ~> copy_to_user uaddr / ktmp / 4 // >_<
+        hr_restore_flags irq_fl // >_<
+        vibe wr_rc <3 0 {uwu} cooked ERR_EFAULT >_< {owo}
+        futex_wake_on_addr uaddr / 1 // >_<
+        cooked SYSCALL_OK >_<
+    {owo}
+    cooked ERR_EINVAL >_<
+{owo}
+
+~//~ ── Unified 6-Arg Bare-Metal & Host Syscall Dispatcher ──────────
+~//~ Register ABI: num=nr, arg1=a0(rdi/x0), arg2=a1(rsi/x1), arg3=a2(rdx/x2), arg4=a3(r10/x3), arg5=a4(r8/x4)
+cook syscall_dispatch |d-_-b num, d-_-b arg1, d-_-b arg2, d-_-b arg3, d-_-b arg4, d-_-b arg5| ~> d-_-b {uwu}
+    fr d-_-b current_pid ~> syscall_current_pid // >_<
+    vibe (current_pid <=3 0) ||> (current_pid <=/3 MAX_PROCS) {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    vibe (sandbox_check_syscall current_pid / num //) !_= 0 {uwu}
+        fr d-_-b d_act ~> sandbox_get_denied_action current_pid // >_<
+        vibe d_act =_= SANDBOX_DENY_KILL {uwu}
+            force_sigkill_cleanup current_pid // >_<
+            proc_reap_zombies // >_<
+            scheduler_schedule // >_<
+            cooked ERR_EPERM >_<
+        {owo}
+        vibe d_act =_= SANDBOX_DENY_SIGSYS {uwu}
+            sig_queue_enqueue current_pid / SIGSYS // >_<
+            cooked ERR_ENOSYS >_<
+        {owo}
+        cooked ERR_EPERM >_<
+    {owo}
+
+    vibe num =_= SYS_PORT_LOOKUP {uwu}
+        cooked sys_port_lookup_impl current_pid / arg1 / arg2 // >_<
+    {owo}
+
+    vibe_check num {uwu}
+        |> 0 => {uwu}
+            ~//~ SYS_READ: arg1=fd, arg2=buf_addr, arg3=len (SMAP/PAN-safe via copy_to_user)
+            vibe (userslice_check_write current_pid / arg2 / arg3 //) =_= 0 {uwu}
+                cooked ERR_EFAULT >_<
+            {owo}
+            fr d-_-b rd_type ~> fd_get_type current_pid / arg1 // >_<
+            fr d-_-b rd_kbuf ~> syscall_kbuf current_pid // >_<
+            vibe rd_type =_= FD_TYPE_SERIAL {uwu}
+                vibe ((fd_get_flags current_pid / arg1 //) &> 1) =_= 0 {uwu} cooked ERR_EBADF >_< {owo}
+                jk d-_-b rx_cnt ~> hr_memory_read_u32 (MEM_UART_STATE +_+ UART_OFF_RX_COUNT) // >_<
+                fr d-_-b rx_head ~> hr_memory_read_u32 (MEM_UART_STATE +_+ UART_OFF_RX_HEAD) // >_<
+                jk d-_-b rx_tail ~> hr_memory_read_u32 (MEM_UART_STATE +_+ UART_OFF_RX_TAIL) // >_<
+                vibe rx_cnt <=3 0 {uwu}
+                    vibe rx_head !_= rx_tail {uwu}
+                        rx_cnt ~> (rx_head -_- rx_tail) &> UART_RING_MASK >_<
+                    {owo} mid {uwu}
+                        cooked 0 >_<
+                    {owo}
+                {owo}
+                jk d-_-b rx_read ~> 0 >_<
+                doomscroll (rx_read <3 arg3) &&> (rx_cnt </3 0) {uwu}
+                    jk d-_-b rch ~> arg3 -_- rx_read >_<
+                    vibe rch </3 rx_cnt {uwu} rch ~> rx_cnt >_< {owo}
+                    vibe rch </3 IPC_TRANSFER_SLOT_SIZE {uwu} rch ~> IPC_TRANSFER_SLOT_SIZE >_< {owo}
+                    jk d-_-b ri ~> 0 >_<
+                    doomscroll ri <3 rch {uwu}
+                        hr_memory_write_u8 (rd_kbuf +_+ ri) / (hr_memory_read_u8 (MEM_UART_RX_RING +_+ ((rx_tail +_+ ri) &> UART_RING_MASK)) //) // >_<
+                        ri ~> ri +_+ 1 >_<
+                    {owo}
+                    vibe (copy_to_user (arg2 +_+ rx_read) / rd_kbuf / rch //) <3 0 {uwu}
+                        cooked ERR_EFAULT >_<
+                    {owo}
+                    rx_tail ~> (rx_tail +_+ rch) &> UART_RING_MASK >_<
+                    rx_cnt ~> rx_cnt -_- rch >_<
+                    rx_read ~> rx_read +_+ rch >_<
+                {owo}
+                hr_memory_write_u32 (MEM_UART_STATE +_+ UART_OFF_RX_TAIL) / rx_tail // >_<
+                hr_memory_write_u32 (MEM_UART_STATE +_+ UART_OFF_RX_COUNT) / rx_cnt // >_<
+                cooked rx_read >_<
+            {owo}
+            vibe rd_type =_= FD_TYPE_PIPE {uwu}
+                vibe ((fd_get_flags current_pid / arg1 //) &> 1) =_= 0 {uwu} cooked ERR_EBADF >_< {owo}
+                fr d-_-b pr_ino ~> fd_get_inode current_pid / arg1 // >_<
+                jk d-_-b pr_tot ~> 0 >_<
+                doomscroll pr_tot <3 arg3 {uwu}
+                    jk d-_-b pr_ch ~> arg3 -_- pr_tot >_<
+                    vibe pr_ch </3 IPC_TRANSFER_SLOT_SIZE {uwu} pr_ch ~> IPC_TRANSFER_SLOT_SIZE >_< {owo}
+                    fr d-_-b pr_n ~> pipe_read pr_ino / rd_kbuf / pr_ch // >_<
+                    vibe pr_n <=3 0 {uwu}
+                        vibe pr_tot </3 0 {uwu} cooked pr_tot >_< {owo}
+                        cooked pr_n >_<
+                    {owo}
+                    vibe (copy_to_user (arg2 +_+ pr_tot) / rd_kbuf / pr_n //) <3 0 {uwu} cooked ERR_EFAULT >_< {owo}
+                    pr_tot ~> pr_tot +_+ pr_n >_<
+                    vibe pr_n <3 pr_ch {uwu} cooked pr_tot >_< {owo}
+                {owo}
+                cooked pr_tot >_<
+            {owo}
+            vibe rd_type =_= FD_TYPE_FILE {uwu}
+                cooked kernel_vfs_read arg1 / arg2 / arg3 / current_pid // >_<
+            {owo}
+            cooked ERR_EBADF >_<
+        {owo} xD
+        |> 1 => {uwu}
+            ~//~ SYS_WRITE: arg1=fd, arg2=buf_addr, arg3=len (SMAP/PAN-safe via copy_from_user)
+            vibe (userslice_check_read current_pid / arg2 / arg3 //) =_= 0 {uwu}
+                cooked ERR_EFAULT >_<
+            {owo}
+            fr d-_-b wr_type ~> fd_get_type current_pid / arg1 // >_<
+            fr d-_-b wr_kbuf ~> syscall_kbuf current_pid // >_<
+            vibe wr_type =_= FD_TYPE_SERIAL {uwu}
+                vibe ((fd_get_flags current_pid / arg1 //) &> 2) =_= 0 {uwu} cooked ERR_EBADF >_< {owo}
+                jk SerialPort serial ~> serial_create // >_<
+                jk d-_-b wi ~> 0 >_<
+                doomscroll wi <3 arg3 {uwu}
+                    jk d-_-b wch ~> arg3 -_- wi >_<
+                    vibe wch </3 IPC_TRANSFER_SLOT_SIZE {uwu} wch ~> IPC_TRANSFER_SLOT_SIZE >_< {owo}
+                    vibe (copy_from_user wr_kbuf / (arg2 +_+ wi) / wch //) <3 0 {uwu} cooked ERR_EFAULT >_< {owo}
+                    jk d-_-b wj ~> 0 >_<
+                    doomscroll wj <3 wch {uwu}
+                        serial's putchar (hr_memory_read_u8 (wr_kbuf +_+ wj) //) // >_<
+                        wj ~> wj +_+ 1 >_<
+                    {owo}
+                    wi ~> wi +_+ wch >_<
+                {owo}
+                cooked arg3 >_<
+            {owo}
+            vibe wr_type =_= FD_TYPE_PIPE {uwu}
+                vibe ((fd_get_flags current_pid / arg1 //) &> 2) =_= 0 {uwu} cooked ERR_EBADF >_< {owo}
+                fr d-_-b pw_ino ~> fd_get_inode current_pid / arg1 // >_<
+                jk d-_-b pw_tot ~> 0 >_<
+                doomscroll pw_tot <3 arg3 {uwu}
+                    jk d-_-b pw_ch ~> arg3 -_- pw_tot >_<
+                    vibe pw_ch </3 IPC_TRANSFER_SLOT_SIZE {uwu} pw_ch ~> IPC_TRANSFER_SLOT_SIZE >_< {owo}
+                    vibe (copy_from_user wr_kbuf / (arg2 +_+ pw_tot) / pw_ch //) <3 0 {uwu} cooked ERR_EFAULT >_< {owo}
+                    fr d-_-b pw_res ~> pipe_write pw_ino / wr_kbuf / pw_ch // >_<
+                    vibe pw_res =_= ERR_EPIPE {uwu}
+                        sig_queue_enqueue current_pid / SIGPIPE // >_<
+                    {owo}
+                    vibe pw_res <=3 0 {uwu}
+                        vibe pw_tot </3 0 {uwu} cooked pw_tot >_< {owo}
+                        cooked pw_res >_<
+                    {owo}
+                    pw_tot ~> pw_tot +_+ pw_res >_<
+                    vibe pw_res <3 pw_ch {uwu} cooked pw_tot >_< {owo}
+                {owo}
+                cooked pw_tot >_<
+            {owo}
+            vibe wr_type =_= FD_TYPE_FILE {uwu}
+                cooked kernel_vfs_write arg1 / arg2 / arg3 / current_pid // >_<
+            {owo}
+            cooked ERR_EBADF >_<
+        {owo} xD
+        |> 4 => {uwu}
+            cooked sys_fork current_pid // >_<
+        {owo} xD
+        |> 5 => {uwu}
+            cooked sys_exec_impl current_pid / arg1 // >_<
+        {owo} xD
+        |> 6 => {uwu}
+            ~//~ SYS_EXIT: arg1=exit_code
+            proc_set_exit_code current_pid / arg1 // >_<
+            force_sigkill_cleanup current_pid // >_<
+            cooked SYSCALL_OK >_<
+        {owo} xD
+        |> 7 => {uwu}
+            ~//~ SYS_WAIT: arg1=target_pid, arg2=status_ptr (SMAP/PAN-safe via copy_to_user)
+            vibe arg2 !_= 0 {uwu}
+                vibe (userslice_check_write current_pid / arg2 / 4 //) =_= 0 {uwu}
+                    cooked ERR_EFAULT >_<
+                {owo}
+            {owo}
+            fr d-_-b wt_kbuf ~> syscall_kbuf current_pid // >_<
+            hr_memory_write_u32 wt_kbuf / 0 // >_<
+            fr d-_-b wt_rc ~> sys_waitpid current_pid / arg1 / wt_kbuf // >_<
+            vibe (wt_rc </3 0) &&> (arg2 !_= 0) {uwu}
+                vibe (copy_to_user arg2 / wt_kbuf / 4 //) <3 0 {uwu} cooked ERR_EFAULT >_< {owo}
+            {owo}
+            cooked wt_rc >_<
+        {owo} xD
+        |> 8 => {uwu}
+            cooked current_pid >_<
+        {owo} xD
+        |> 9 => {uwu}
+            ~//~ SYS_KILL: arg1=target_pid, arg2=sig_num, arg3=cap_token
+            vibe (arg2 <3 0) ||> (arg2 <=/3 64) {uwu} cooked ERR_EINVAL >_< {owo}
+            vibe arg1 =_= 1 {uwu} cooked ERR_EPERM >_< {owo}
+            fr d-_-b kl_tbase ~> proc_find_base arg1 // >_<
+            vibe kl_tbase =_= 0 {uwu} cooked ERR_ESRCH >_< {owo}
+            vibe (hr_memory_read_u32 (kl_tbase +_+ 4) //) =_= PROC_STATE_UNUSED {uwu}
+                cooked ERR_ESRCH >_<
+            {owo}
+            vibe (proc_check_kill_cap current_pid / arg1 / arg3 //) =_= 0 {uwu}
+                cooked ERR_EPERM >_<
+            {owo}
+            vibe arg2 =_= 0 {uwu} cooked SYSCALL_OK >_< {owo}
+            vibe arg2 =_= SIGKILL {uwu}
+                force_sigkill_cleanup arg1 // >_<
+                cooked SYSCALL_OK >_<
+            {owo}
+            sig_queue_enqueue arg1 / arg2 // >_<
+            cooked SYSCALL_OK >_<
+        {owo} xD
+        |> 10 => {uwu}
+            cooked sys_brk_impl current_pid / arg1 // >_<
+        {owo} xD
+        |> 11 => {uwu}
+            vibe (userslice_check_write current_pid / arg1 / 8 //) =_= 0 {uwu}
+                cooked ERR_EFAULT >_<
+            {owo}
+            fr d-_-b pp_kbuf ~> syscall_kbuf current_pid // >_<
+            fr d-_-b pp_rc ~> sys_pipe current_pid / pp_kbuf // >_<
+            vibe pp_rc <3 0 {uwu} cooked pp_rc >_< {owo}
+            vibe (copy_to_user arg1 / pp_kbuf / 8 //) <3 0 {uwu}
+                fd_close current_pid / (hr_memory_read_u32 pp_kbuf //) // >_<
+                fd_close current_pid / (hr_memory_read_u32 (pp_kbuf +_+ 4) //) // >_<
+                cooked ERR_EFAULT >_<
+            {owo}
+            cooked SYSCALL_OK >_<
+        {owo} xD
+        |> 12 => {uwu}
+            ~//~ SYS_CLOSE: supports socket FDs (100..115), epoll FDs (300..315), and regular FDs (0..15)
+            vibe (arg1 <=/3 SOCKET_FD_BASE) &&> (arg1 <3 (SOCKET_FD_BASE +_+ MAX_SOCKETS)) {uwu}
+                cooked socket_close_fd arg1 / current_pid / 0 // >_<
+            {owo}
+            vibe (arg1 <=/3 EPOLL_FD_BASE) &&> (arg1 <3 (EPOLL_FD_BASE +_+ MAX_EPOLL_INSTANCES)) {uwu}
+                cooked epoll_close_fd arg1 / current_pid // >_<
+            {owo}
+            vibe (fd_close current_pid / arg1 //) <3 0 {uwu} cooked ERR_EBADF >_< {owo}
+            cooked SYSCALL_OK >_<
+        {owo} xD
+        |> 13 => {uwu}
+            cooked sys_dup2 current_pid / arg1 / arg2 // >_<
+        {owo} xD
+        |> 14 => {uwu}
+            ~//~ SYS_SHMGET: arg1=size_bytes
+            vibe (arg1 <=3 0) ||> (arg1 </3 (MAX_SHM_REGIONS *_* SHM_PAGE_SIZE)) {uwu}
+                cooked ERR_EINVAL >_<
+            {owo}
+            fr d-_-b shm_aligned ~> ((arg1 +_+ SHM_PAGE_SIZE -_- 1) /_/ SHM_PAGE_SIZE) *_* SHM_PAGE_SIZE >_<
+            fr d-_-b sq_rc ~> job_charge_memory current_pid / shm_aligned // >_<
+            vibe sq_rc <3 0 {uwu} cooked sq_rc >_< {owo}
+            fr d-_-b sid ~> shm_create current_pid / arg1 // >_<
+            vibe sid <3 0 {uwu}
+                job_charge_memory current_pid / (0 -_- shm_aligned) // >_<
+                cooked ERR_ENOMEM >_<
+            {owo}
+            cooked sid >_<
+        {owo} xD
+        |> 15 => {uwu}
+            ~//~ SYS_SHMAT: arg1=shm_id, arg2=target_vaddr, arg3=cap_token
+            cooked shm_attach_user current_pid / arg1 / arg2 / arg3 // >_<
+        {owo} xD
+        |> 20 => {uwu}
+            ~//~ SYS_SOCKET
+            jk d-_-b sk_count ~> hr_memory_read_u32 MEM_SOCKET_COUNT // >_<
+            vibe sk_count </3 MAX_SOCKETS {uwu} sk_count ~> MAX_SOCKETS >_< {owo}
+            jk d-_-b sk_idx ~> (0 -_- 1) >_<
+            grind rsi <-- 0..sk_count {uwu}
+                vibe (hr_memory_read_u32 (MEM_SOCKET_TABLE +_+ (rsi *_* SOCKET_ENTRY_SIZE)) //) =_= SOCK_STATE_CLOSED {uwu}
+                    sk_idx ~> rsi >_<
+                    dip >_<
+                {owo}
+            {owo}
+            vibe sk_idx <3 0 {uwu}
+                vibe sk_count <=/3 MAX_SOCKETS {uwu} cooked (0 -_- 23) >_< {owo}
+                sk_idx ~> sk_count >_<
+                hr_memory_write_u32 MEM_SOCKET_COUNT / (sk_count +_+ 1) // >_<
+            {owo}
+            fr d-_-b sk_base ~> MEM_SOCKET_TABLE +_+ (sk_idx *_* SOCKET_ENTRY_SIZE) >_<
+            hr_memory_write_u32 sk_base / SOCK_STATE_CREATED // >_<
+            hr_memory_write_u32 (sk_base +_+ 4) / current_pid // >_<
+            hr_memory_write_u32 (sk_base +_+ 8) / 0 // >_<
+            hr_memory_write_u32 (sk_base +_+ 12) / 0 // >_<
+            hr_memory_write_u32 (MEM_SOCKET_RX_LEN +_+ (sk_idx *_* 4)) / 0 // >_<
+            cooked SOCKET_FD_BASE +_+ sk_idx >_<
+        {owo} xD
+        |> 21 => {uwu}
+            ~//~ SYS_BIND: arg1=socket_fd, arg2=port
+            vibe (arg2 <=3 0) ||> (arg2 </3 65535) {uwu} cooked ERR_EINVAL >_< {owo}
+            vibe (arg2 <3 1024) &&> (current_pid !_= 1) &&> ((cap_pid_has_rights current_pid / CAP_RIGHT_NET_RAW //) =_= 0) {uwu}
+                cooked ERR_EACCES >_<
+            {owo}
+            fr d-_-b bi_base ~> socket_lookup_owned arg1 / current_pid // >_<
+            vibe bi_base <3 0 {uwu} cooked bi_base >_< {owo}
+            hr_memory_write_u32 (bi_base +_+ 8) / arg2 // >_<
+            hr_memory_write_u32 bi_base / SOCK_STATE_BOUND // >_<
+            cooked SYSCALL_OK >_<
+        {owo} xD
+        |> 22 => {uwu}
+            fr d-_-b li_base ~> socket_lookup_owned arg1 / current_pid // >_<
+            vibe li_base <3 0 {uwu} cooked li_base >_< {owo}
+            hr_memory_write_u32 li_base / SOCK_STATE_LISTEN // >_<
+            cooked SYSCALL_OK >_<
+        {owo} xD
+        |> 23 => {uwu}
+            fr d-_-b ac_base ~> socket_lookup_owned arg1 / current_pid // >_<
+            vibe ac_base <3 0 {uwu} cooked ac_base >_< {owo}
+            fr d-_-b ac_idx ~> arg1 -_- SOCKET_FD_BASE >_<
+            vibe (hr_memory_read_u32 ac_base //) !_= SOCK_STATE_LISTEN {uwu}
+                cooked ERR_EBADF >_<
+            {owo}
+            jk SerialPort serial ~> serial_create // >_<
+            jk TcpConn ac_conn ~> tcp_conn_new // >_<
+            jk d-_-b ac_done ~> 0 >_<
+            jk d-_-b ac_polls ~> 0 >_<
+            doomscroll ac_done =_= 0 {uwu}
+                fr d-_-b ac_recv ~> e1000_recv NET_PKT_SCRATCH // >_<
+                vibe ac_recv </3 0 {uwu}
+                    ac_conn ~> net_dispatch NET_PKT_SCRATCH / ac_recv / ac_conn / serial // >_<
+                    vibe ac_conn's state =_= TCP_STATE_ESTABLISHED {uwu}
+                        ac_done ~> 1 >_<
+                    {owo}
+                {owo}
+                scheduler_yield // >_<
+                ac_polls ~> ac_polls +_+ 1 >_<
+                vibe ac_polls </3 500000000 {uwu} cooked (0 -_- 110) >_< {owo}
+            {owo}
+            fr d-_-b ac_cbase ~> MEM_SOCKET_CONN_STATE +_+ (ac_idx *_* SOCKET_CONN_SIZE) >_<
+            hr_memory_write_u32 ac_cbase / ac_conn's state // >_<
+            hr_memory_write_u32 (ac_cbase +_+ 4) / ac_conn's our_seq // >_<
+            hr_memory_write_u32 (ac_cbase +_+ 8) / ac_conn's peer_seq // >_<
+            hr_memory_write_u32 (ac_cbase +_+ 12) / ac_conn's peer_port // >_<
+            hr_memory_write_u32 (ac_cbase +_+ 16) / ac_conn's cwnd // >_<
+            hr_memory_write_u32 (ac_cbase +_+ 20) / ac_conn's ssthresh // >_<
+            hr_memory_write_u32 (ac_cbase +_+ 24) / ac_conn's dup_acks // >_<
+            hr_memory_write_u32 (ac_cbase +_+ 28) / ac_conn's srtt // >_<
+            hr_memory_write_u32 (ac_cbase +_+ 32) / ac_conn's rttvar // >_<
+            hr_memory_write_u32 (ac_cbase +_+ 36) / ac_conn's rto // >_<
+            hr_memory_write_u32 (ac_cbase +_+ 40) / ac_conn's send_time // >_<
+            hr_memory_write_u32 ac_base / SOCK_STATE_ESTABLISHED // >_<
+            hr_memcpy (MEM_SOCKET_PKT_HDR +_+ (ac_idx *_* SOCKET_PKT_HDR_SIZE)) / NET_PKT_SCRATCH / SOCKET_PKT_HDR_SIZE // >_<
+            hr_memory_write_u32 (MEM_SOCKET_RX_LEN +_+ (ac_idx *_* 4)) / 0 // >_<
+            cooked arg1 >_<
+        {owo} xD
+        |> 24 => {uwu}
+            ~//~ SYS_CONNECT: arg1=socket_fd, arg2=addr_ptr, arg3=addrlen
+            vibe (arg3 <3 4) ||> (arg3 </3 128) {uwu} cooked ERR_EINVAL >_< {owo}
+            vibe (userslice_check_read current_pid / arg2 / arg3 //) =_= 0 {uwu}
+                cooked ERR_EFAULT >_<
+            {owo}
+            fr d-_-b cn_base ~> socket_lookup_owned arg1 / current_pid // >_<
+            vibe cn_base <3 0 {uwu} cooked cn_base >_< {owo}
+            fr d-_-b cn_idx ~> arg1 -_- SOCKET_FD_BASE >_<
+            fr d-_-b cn_kbuf ~> syscall_kbuf current_pid // >_<
+            vibe (copy_from_user cn_kbuf / arg2 / 4 //) <3 0 {uwu} cooked ERR_EFAULT >_< {owo}
+            fr d-_-b cn_port ~> ((hr_memory_read_u8 (cn_kbuf +_+ 2) //) <<> 8) |> (hr_memory_read_u8 (cn_kbuf +_+ 3) //) >_<
+            hr_memory_write_u32 (cn_base +_+ 8) / cn_port // >_<
+            hr_memory_write_u32 cn_base / SOCK_STATE_ESTABLISHED // >_<
+            fr d-_-b cn_cbase ~> MEM_SOCKET_CONN_STATE +_+ (cn_idx *_* SOCKET_CONN_SIZE) >_<
+            fr d-_-b cn_isn ~> ((hr_hw_entropy_u64 //) ^> (hr_get_ticks //)) &> 2147483647 >_<
+            hr_memory_write_u32 cn_cbase / TCP_STATE_ESTABLISHED // >_<
+            hr_memory_write_u32 (cn_cbase +_+ 4) / (cn_isn |> 1) // >_<
+            hr_memory_write_u32 (cn_cbase +_+ 8) / 0 // >_<
+            hr_memory_write_u32 (cn_cbase +_+ 12) / 0 // >_<
+            hr_memory_write_u32 (cn_cbase +_+ 16) / 2880 // >_<
+            hr_memory_write_u32 (cn_cbase +_+ 20) / 65535 // >_<
+            hr_memory_write_u32 (cn_cbase +_+ 24) / 0 // >_<
+            hr_memory_write_u32 (cn_cbase +_+ 28) / 0 // >_<
+            hr_memory_write_u32 (cn_cbase +_+ 32) / 0 // >_<
+            hr_memory_write_u32 (cn_cbase +_+ 36) / 100 // >_<
+            hr_memory_write_u32 (cn_cbase +_+ 40) / 0 // >_<
+            cooked SYSCALL_OK >_<
+        {owo} xD
+        |> 25 => {uwu}
+            ~//~ SYS_SEND: arg1=socket_fd, arg2=buf_addr, arg3=len
+            vibe arg3 <3 0 {uwu} cooked ERR_EINVAL >_< {owo}
+            vibe (userslice_check_read current_pid / arg2 / arg3 //) =_= 0 {uwu}
+                cooked ERR_EFAULT >_<
+            {owo}
+            fr d-_-b sn_base ~> socket_lookup_owned arg1 / current_pid // >_<
+            vibe sn_base <3 0 {uwu} cooked sn_base >_< {owo}
+            fr d-_-b sn_idx ~> arg1 -_- SOCKET_FD_BASE >_<
+            vibe (hr_memory_read_u32 sn_base //) !_= SOCK_STATE_ESTABLISHED {uwu}
+                cooked (0 -_- 107) >_<
+            {owo}
+            fr d-_-b sn_cbase ~> MEM_SOCKET_CONN_STATE +_+ (sn_idx *_* SOCKET_CONN_SIZE) >_<
+            fr d-_-b sn_our_seq ~> hr_memory_read_u32 (sn_cbase +_+ 4) // >_<
+            fr d-_-b sn_peer_seq ~> hr_memory_read_u32 (sn_cbase +_+ 8) // >_<
+            fr d-_-b sn_peer_port ~> hr_memory_read_u32 (sn_cbase +_+ 12) // >_<
+            fr d-_-b sn_our_port ~> hr_memory_read_u32 (sn_base +_+ 8) // >_<
+            fr d-_-b sn_pkt ~> MEM_SOCKET_PKT_HDR +_+ (sn_idx *_* SOCKET_PKT_HDR_SIZE) >_<
+            fr d-_-b sn_kbuf ~> NET_PKT_SCRATCH +_+ 14336 >_<
+            jk d-_-b sn_sent ~> 0 >_<
+            doomscroll sn_sent <3 arg3 {uwu}
+                jk d-_-b sn_chunk ~> arg3 -_- sn_sent >_<
+                vibe sn_chunk </3 TCP_MSS {uwu} sn_chunk ~> TCP_MSS >_< {owo}
+                vibe (copy_from_user sn_kbuf / (arg2 +_+ sn_sent) / sn_chunk //) <3 0 {uwu}
+                    cooked ERR_EFAULT >_<
+                {owo}
+                tcp_send_response sn_pkt / sn_our_port / sn_peer_port / ((sn_our_seq +_+ sn_sent) &> 4294967295) / sn_peer_seq / (TCP_PSH |> TCP_ACK) / sn_kbuf / sn_chunk // >_<
+                sn_sent ~> sn_sent +_+ sn_chunk >_<
+            {owo}
+            hr_memory_write_u32 (sn_cbase +_+ 4) / ((sn_our_seq +_+ arg3) &> 4294967295) // >_<
+            cooked arg3 >_<
+        {owo} xD
+        |> 26 => {uwu}
+            ~//~ SYS_RECV: arg1=socket_fd, arg2=buf_addr, arg3=max_len
+            vibe arg3 <3 0 {uwu} cooked ERR_EINVAL >_< {owo}
+            vibe (userslice_check_write current_pid / arg2 / arg3 //) =_= 0 {uwu}
+                cooked ERR_EFAULT >_<
+            {owo}
+            fr d-_-b rv_base ~> socket_lookup_owned arg1 / current_pid // >_<
+            vibe rv_base <3 0 {uwu} cooked rv_base >_< {owo}
+            fr d-_-b rv_idx ~> arg1 -_- SOCKET_FD_BASE >_<
+            vibe (hr_memory_read_u32 rv_base //) !_= SOCK_STATE_ESTABLISHED {uwu}
+                cooked (0 -_- 107) >_<
+            {owo}
+            fr d-_-b rv_rx_len_addr ~> MEM_SOCKET_RX_LEN +_+ (rv_idx *_* 4) >_<
+            jk d-_-b rv_buffered ~> hr_memory_read_u32 rv_rx_len_addr // >_<
+            vibe rv_buffered =_= 0 {uwu}
+                jk d-_-b rv_done ~> 0 >_<
+                jk d-_-b rv_polls ~> 0 >_<
+                doomscroll (rv_done =_= 0) &&> (rv_polls <3 1024) {uwu}
+                    rv_polls ~> rv_polls +_+ 1 >_<
+                    fr d-_-b rv_recv ~> e1000_recv NET_PKT_SCRATCH // >_<
+                    vibe rv_recv <=/3 54 {uwu}
+                        fr d-_-b rv_ip_buf ~> NET_PKT_SCRATCH +_+ ETH_HEADER_SIZE >_<
+                        fr d-_-b rv_ip_hlen ~> ((hr_memory_read_u8 rv_ip_buf //) &> 15) *_* 4 >_<
+                        vibe (rv_ip_hlen <=/3 20) &&> ((14 +_+ rv_ip_hlen +_+ 20) <=3 rv_recv) &&> ((ip_get_protocol rv_ip_buf //) =_= IP_PROTO_TCP) {uwu}
+                            fr d-_-b rv_tcp_buf ~> rv_ip_buf +_+ rv_ip_hlen >_<
+                            fr d-_-b rv_tcp_hlen ~> tcp_get_header_len rv_tcp_buf // >_<
+                            fr d-_-b rv_ip_total ~> ip_get_total_len rv_ip_buf // >_<
+                            fr d-_-b rv_our_port ~> hr_memory_read_u32 (rv_base +_+ 8) // >_<
+                            vibe (rv_tcp_hlen <=/3 20) &&> (rv_ip_total <=/3 (rv_ip_hlen +_+ rv_tcp_hlen)) &&> ((14 +_+ rv_ip_total) <=3 rv_recv) &&> ((tcp_get_dst_port rv_tcp_buf //) =_= rv_our_port) {uwu}
+                                fr d-_-b rv_cbase ~> MEM_SOCKET_CONN_STATE +_+ (rv_idx *_* SOCKET_CONN_SIZE) >_<
+                                fr d-_-b rv_peer_port ~> hr_memory_read_u32 (rv_cbase +_+ 12) // >_<
+                                fr d-_-b rv_data_len ~> rv_ip_total -_- rv_ip_hlen -_- rv_tcp_hlen >_<
+                                fr d-_-b rv_src_port ~> tcp_get_src_port rv_tcp_buf // >_<
+                                vibe (rv_data_len </3 0) &&> ((rv_peer_port =_= 0) ||> (rv_src_port =_= rv_peer_port)) {uwu}
+                                    vibe rv_peer_port =_= 0 {uwu}
+                                        hr_memory_write_u32 (rv_cbase +_+ 12) / rv_src_port // >_<
+                                    {owo}
+                                    jk d-_-b rv_cap ~> rv_data_len >_<
+                                    vibe rv_cap </3 SOCKET_RX_BUF_SIZE {uwu} rv_cap ~> SOCKET_RX_BUF_SIZE >_< {owo}
+                                    hr_memcpy (MEM_SOCKET_RX_BUF +_+ (rv_idx *_* SOCKET_RX_BUF_SIZE)) / (rv_tcp_buf +_+ rv_tcp_hlen) / rv_cap // >_<
+                                    hr_memory_write_u32 rv_rx_len_addr / rv_cap // >_<
+                                    rv_buffered ~> rv_cap >_<
+                                    rv_done ~> 1 >_<
+                                    fr d-_-b rv_new_pseq ~> ((hr_memory_read_u32 (rv_cbase +_+ 8) //) +_+ rv_cap) &> 4294967295 >_<
+                                    hr_memory_write_u32 (rv_cbase +_+ 8) / rv_new_pseq // >_<
+                                    tcp_send_response (MEM_SOCKET_PKT_HDR +_+ (rv_idx *_* SOCKET_PKT_HDR_SIZE)) / rv_our_port / (tcp_get_src_port rv_tcp_buf //) / (hr_memory_read_u32 (rv_cbase +_+ 4) //) / rv_new_pseq / TCP_ACK / 0 / 0 // >_<
+                                {owo}
+                            {owo}
+                        {owo}
+                    {owo}
+                    scheduler_yield // >_<
+                {owo}
+            {owo}
+            vibe arg3 =_= 0 {uwu} cooked 0 >_< {owo}
+            vibe rv_buffered =_= 0 {uwu} cooked ERR_EAGAIN >_< {owo}
+            jk d-_-b rv_to_copy ~> rv_buffered >_<
+            vibe rv_to_copy </3 arg3 {uwu} rv_to_copy ~> arg3 >_< {owo}
+            fr d-_-b rv_rx_src ~> MEM_SOCKET_RX_BUF +_+ (rv_idx *_* SOCKET_RX_BUF_SIZE) >_<
+            vibe (copy_to_user arg2 / rv_rx_src / rv_to_copy //) <3 0 {uwu} cooked ERR_EFAULT >_< {owo}
+            fr d-_-b rv_rem ~> rv_buffered -_- rv_to_copy >_<
+            vibe rv_rem </3 0 {uwu}
+                jk d-_-b rv_si ~> 0 >_<
+                doomscroll rv_si <3 rv_rem {uwu}
+                    hr_memory_write_u8 (rv_rx_src +_+ rv_si) / (hr_memory_read_u8 (rv_rx_src +_+ rv_to_copy +_+ rv_si) //) // >_<
+                    rv_si ~> rv_si +_+ 1 >_<
+                {owo}
+            {owo}
+            hr_memory_write_u32 rv_rx_len_addr / rv_rem // >_<
+            cooked rv_to_copy >_<
+        {owo} xD
+        |> 30 => {uwu}
+            ~//~ SYS_OPEN: arg1=filename_addr, arg2=cap_token, arg3=open_flags (zero < 256 bypass!)
+            jk d-_-b op_req_rights ~> CAP_RIGHT_VFS_READ >_<
+            jk d-_-b op_fd_mode ~> 1 >_<
+            vibe ((arg3 &> 3) =_= 1) ||> ((arg3 &> 3) =_= 2) ||> ((arg3 &> 576) !_= 0) {uwu}
+                op_req_rights ~> CAP_RIGHT_VFS_READ |> CAP_RIGHT_VFS_WRITE >_<
+                op_fd_mode ~> 3 >_<
+                vibe (arg3 &> 3) =_= 1 {uwu} op_fd_mode ~> 2 >_< {owo}
+            {owo}
+            vibe current_pid !_= 1 {uwu}
+                vibe arg2 !_= 0 {uwu}
+                    vibe (cap_token_validate_for_pid arg2 / op_req_rights / current_pid //) =_= 0 {uwu}
+                        cooked ERR_EACCES >_<
+                    {owo}
+                {owo} hold (cap_pid_has_rights current_pid / op_req_rights //) =_= 0 {uwu}
+                    cooked ERR_EACCES >_<
+                {owo}
+            {owo}
+            fr d-_-b op_slen ~> userslice_check_string current_pid / arg1 / 255 // >_<
+            vibe op_slen <3 0 {uwu} cooked ERR_EFAULT >_< {owo}
+            vibe op_slen <=/3 IPC_TRANSFER_SLOT_SIZE {uwu} cooked ERR_ENOENT >_< {owo}
+            fr d-_-b op_kbuf ~> syscall_kbuf current_pid // >_<
+            vibe (copy_from_user op_kbuf / arg1 / (op_slen +_+ 1) //) <3 0 {uwu}
+                cooked ERR_EFAULT >_<
+            {owo}
+            hr_memory_write_u8 (op_kbuf +_+ op_slen) / 0 // >_<
+            fr d-_-b op_inode ~> ramfs_lookup op_kbuf // >_<
+            vibe op_inode <3 0 {uwu} cooked ERR_ENOENT >_< {owo}
+            vibe (ramfs_stat op_inode //) !_= INODE_TYPE_FILE {uwu} cooked ERR_EISDIR >_< {owo}
+            fr d-_-b op_fd ~> fd_alloc current_pid / FD_TYPE_FILE / op_inode // >_<
+            vibe op_fd <3 0 {uwu} cooked ERR_ENOMEM >_< {owo}
+            fd_set_cap_token current_pid / op_fd / arg2 // >_<
+            fd_set_flags current_pid / op_fd / ((arg3 &> 4294967292) |> op_fd_mode) // >_<
+            cooked op_fd >_<
+        {owo} xD
+        |> 31 => {uwu} cooked kernel_vfs_stat arg1 / current_pid // >_< {owo} xD
+        |> 32 => {uwu} cooked kernel_vfs_seek arg1 / arg2 / arg3 / current_pid // >_< {owo} xD
+        |> 39 => {uwu} scheduler_yield // >_< cooked SYSCALL_OK >_< {owo} xD
+        |> 40 => {uwu} cooked sys_sysinfo_impl current_pid / arg1 // >_< {owo} xD
+        |> 52 => {uwu}
+            ~//~ SYS_PORT_SEND: arg1=port_id, arg2=msg_ptr, arg3=len (56); SMAP-safe copy_from_user!
+            vibe arg3 <3 56 {uwu} cooked ERR_EINVAL >_< {owo}
+            vibe (userslice_check_read current_pid / arg2 / 56 //) =_= 0 {uwu}
+                cooked ERR_EFAULT >_<
+            {owo}
+            fr d-_-b ps_kbuf ~> MEM_IPC_TRANSFER_SLOTS +_+ ((current_pid %_% MAX_PROCS) *_* IPC_TRANSFER_SLOT_SIZE) >_<
+            vibe current_pid =_= 1 {uwu}
+                hr_memcpy ps_kbuf / arg2 / 56 // >_<
+            {owo} mid {uwu}
+                vibe (hr_copy_from_user ps_kbuf / arg2 / 56 //) <3 0 {uwu}
+                    cooked ERR_EFAULT >_<
+                {owo}
+            {owo}
+            fr d-_-b ps_cap ~> hr_memory_read_u64 (ps_kbuf +_+ 8) // >_<
+            fr d-_-b ps_type ~> hr_memory_read_u64 (ps_kbuf +_+ 16) // >_<
+            fr d-_-b ps_p0 ~> hr_memory_read_u64 (ps_kbuf +_+ 24) // >_<
+            fr d-_-b ps_p1 ~> hr_memory_read_u64 (ps_kbuf +_+ 32) // >_<
+            fr d-_-b ps_p2 ~> hr_memory_read_u64 (ps_kbuf +_+ 40) // >_<
+            fr d-_-b ps_p3 ~> hr_memory_read_u64 (ps_kbuf +_+ 48) // >_<
+            cooked port_send arg1 / current_pid / ps_cap / ps_type / ps_p0 / ps_p1 / ps_p2 / ps_p3 // >_<
+        {owo} xD
+        |> 53 => {uwu}
+            ~//~ SYS_PORT_RECV: arg1=port_id, arg2=token, arg3=out_arr_ptr (40); SMAP-safe copy_to_user!
+            vibe (userslice_check_write current_pid / arg3 / 40 //) =_= 0 {uwu}
+                cooked ERR_EFAULT >_<
+            {owo}
+            fr d-_-b pr_kbuf ~> MEM_IPC_TRANSFER_SLOTS +_+ ((current_pid %_% MAX_PROCS) *_* IPC_TRANSFER_SLOT_SIZE) >_<
+            fr d-_-b pr_res ~> port_recv_transfer arg1 / current_pid / arg2 / pr_kbuf // >_<
+            vibe pr_res <=/3 0 {uwu}
+                vibe current_pid =_= 1 {uwu}
+                    hr_memcpy arg3 / pr_kbuf / 40 // >_<
+                {owo} mid {uwu}
+                    vibe (hr_copy_to_user arg3 / pr_kbuf / 40 //) <3 0 {uwu}
+                        cooked ERR_EFAULT >_<
+                    {owo}
+                {owo}
+            {owo}
+            cooked pr_res >_<
+        {owo} xD
+        |> 57 => {uwu} cooked port_create current_pid // >_< {owo} xD
+        |> 58 => {uwu} cooked port_get_cap_sec arg1 / current_pid // >_< {owo} xD
+        |> 59 => {uwu} cooked sys_gui_info_impl current_pid / arg1 // >_< {owo} xD
+        |> 60 => {uwu} cooked port_destroy arg1 / current_pid // >_< {owo} xD
+        |> 61 => {uwu}
+            ~//~ SYS_PORT_GRANT: arg1=port_id, arg2=badge_val, arg3=rights, arg4=target_pid, arg5=parent_cap_id
+            jk d-_-b pg_rights ~> arg3 >_<
+            vibe pg_rights =_= 0 {uwu} pg_rights ~> RIGHT_ALL >_< {owo}
+            vibe arg2 !_= 0 {uwu}
+                jk d-_-b pg_target ~> arg4 >_<
+                vibe pg_target <=3 0 {uwu} pg_target ~> current_pid >_< {owo}
+                cooked port_grant_badged_child arg1 / current_pid / arg5 / pg_target / pg_rights / arg2 // >_<
+            {owo}
+            ~//~ Unbadged grant requires explicit positive target_pid (arg4 > 0); wildcard 0 rejected!
+            vibe arg4 <=3 0 {uwu} cooked ERR_EINVAL >_< {owo}
+            cooked port_grant_rights arg1 / current_pid / arg5 / arg4 / pg_rights // >_<
+        {owo} xD
+        |> 62 => {uwu} cooked port_revoke arg1 / arg2 / current_pid // >_< {owo} xD
+        |> 63 => {uwu}
+            force_sigkill_cleanup current_pid // >_<
+            proc_reap_zombies // >_<
+            scheduler_schedule // >_<
+            cooked SYSCALL_OK >_<
+        {owo} xD
+        |> 64 => {uwu} cooked sys_futex_user current_pid / arg1 / arg2 / arg3 // >_< {owo} xD
+        |> 65 => {uwu} cooked sys_vmo_loan arg1 / arg2 / arg3 // >_< {owo} xD
+        |> 66 => {uwu} cooked sys_vmo_reclaim arg1 // >_< {owo} xD
+        |> 67 => {uwu} cooked vmo_unmap_obj current_pid / arg1 / arg2 // >_< {owo} xD
+        |> 68 => {uwu} cooked vmo_transfer_obj arg1 / current_pid / arg2 / arg3 // >_< {owo} xD
+        |> 0x45 => {uwu} cooked sys_epoll_create arg1 // >_< {owo} xD
+        |> 70 => {uwu} cooked sys_epoll_ctl arg1 / arg2 / arg3 / arg4 // >_< {owo} xD
+        |> 71 => {uwu}
+            ~//~ SYS_EPOLL_WAIT: arg1=epfd, arg2=events_out, arg3=maxevents, arg4=timeout_ms
+            vibe (arg3 <=3 0) ||> (arg3 </3 4096) {uwu} cooked ERR_EINVAL >_< {owo}
+            vibe arg2 !_= 0 {uwu}
+                vibe (userslice_check_write current_pid / arg2 / (arg3 *_* 16) //) =_= 0 {uwu}
+                    cooked ERR_EFAULT >_<
+                {owo}
+            {owo}
+            cooked sys_epoll_wait arg1 / arg2 / arg3 / arg4 // >_<
+        {owo} xD
+        |> 72 => {uwu} cooked sys_ioring_setup arg1 / arg2 // >_< {owo} xD
+        |> 73 => {uwu} cooked sys_ioring_enter arg1 / arg2 / arg3 / arg4 // >_< {owo} xD
+        |> 74 => {uwu}
+            ~//~ SYS_IORING_REGISTER: arg1=opcode, arg2=arg, arg3=nr_args, arg4=user_data, arg5=max_coalesce
+            vibe arg1 =_= IORING_REGISTER_BUFFERS {uwu}
+                vibe (userslice_check_write current_pid / arg2 / arg3 //) =_= 0 {uwu}
+                    cooked ERR_EFAULT >_<
+                {owo}
+                cooked ioring_register_buffer current_pid / arg2 / arg3 // >_<
+            {owo}
+            vibe arg1 =_= IORING_UNREGISTER_BUFFERS {uwu}
+                cooked ioring_unregister_buffer current_pid / arg2 // >_<
+            {owo}
+            vibe arg1 =_= IORING_REGISTER_IRQ {uwu}
+                cooked ioring_bind_irq arg2 / arg3 / arg4 / arg5 // >_<
+            {owo}
+            cooked ERR_EINVAL >_<
+        {owo} xD
+        |> 75 => {uwu} cooked irq_attach_checked arg1 / arg2 / current_pid // >_< {owo} xD
+        |> 76 => {uwu} cooked irq_wait arg1 / current_pid // >_< {owo} xD
+        |> 77 => {uwu} cooked irq_ack_checked arg1 / current_pid // >_< {owo} xD
+        |> 78 => {uwu} cooked sys_rendezvous_call current_pid / arg1 / arg2 / arg3 / arg4 / arg5 / 0 // >_< {owo} xD
+        |> 79 => {uwu} cooked sys_rendezvous_reply_recv current_pid / arg1 / arg2 / arg3 / arg4 / arg5 // >_< {owo} xD
+        |> 80 => {uwu} cooked vmo_create_obj current_pid / arg1 / arg2 // >_< {owo} xD
+        |> 81 => {uwu} cooked vmo_map_obj arg1 / current_pid / arg2 / arg3 // >_< {owo} xD
+        |> 82 => {uwu} cooked sandbox_enter_ext current_pid / arg1 / arg2 / arg4 / arg5 / arg3 // >_< {owo} xD
+        |> 83 => {uwu} cooked sys_pager_register current_pid / arg1 / arg2 / arg3 / arg4 // >_< {owo} xD
+        |> 84 => {uwu} cooked sys_pager_supply arg1 / arg2 / arg3 / arg4 // >_< {owo} xD
+        |> 85 => {uwu} cooked sys_pager_evict arg1 / arg2 // >_< {owo} xD
+        |> 86 => {uwu} cooked sys_job_create current_pid / arg1 / arg2 // >_< {owo} xD
+        |> 87 => {uwu} cooked sys_job_set_limits arg1 / arg2 / arg3 / arg4 // >_< {owo} xD
+        |> 88 => {uwu} cooked sys_job_attach_pid arg1 / arg2 // >_< {owo} xD
+        |> 89 => {uwu} cooked sys_job_kill_recursive arg1 // >_< {owo} xD
+        |> 90 => {uwu} cooked sys_vmo_clone current_pid / arg1 / arg2 / arg3 / arg4 // >_< {owo} xD
+        |> 91 => {uwu} cooked sys_vmo_destroy current_pid / arg1 // >_< {owo} xD
+        |> 158 => {uwu} cooked sys_arch_prctl_impl current_pid / arg1 / arg2 // >_< {owo} xD
+        |> _ => {uwu} cooked ERR_ENOSYS >_< {owo} xD
+    {owo}
+{owo}

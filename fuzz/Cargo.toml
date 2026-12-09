@@ -1,0 +1,31 @@
+[package]
+name = "hr-fuzz"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+description = "Coverage-guided LibAFL fuzzing suite for HR-OS ExFAT and URL/HTTP security."
+repository = "https://github.com/domenukk/hr-os"
+publish = false
+
+[workspace]
+
+[features]
+default = []
+# Declared solely so rustc check-cfg recognizes `cfg(feature = "servo_user")` inside
+# the symlinked `libc_stubs/src/exfat_drv` module without enabling bare-metal EL0t syscalls.
+servo_user = []
+
+[[bin]]
+name = "fuzz_exfat"
+path = "src/bin/fuzz_exfat.rs"
+
+[[bin]]
+name = "fuzz_url_security"
+path = "src/bin/fuzz_url_security.rs"
+
+[dependencies]
+libhr_common = { path = "../../hr-lang/crates/libhr_common" }
+libafl = { version = "0.16.1", default-features = false, features = ["std", "derive", "serdeany_autoreg", "rand_trait"] }
+libafl_bolts = { version = "0.16.1", default-features = false, features = ["std", "alloc", "derive", "serdeany_autoreg", "rand_trait"] }
+serde = { version = "1", features = ["derive"] }

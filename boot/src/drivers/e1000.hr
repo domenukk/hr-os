@@ -1,0 +1,564 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/e1000.hr — Intel e1000 NIC driver (MMIO access)
+~//~  Talking to the network card, one register at a time.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── DMA address translation ────────────────────────────────────
+~//~ On aarch64 QEMU virt, kernel data addresses (< 0x08000000)
+~//~ need 0x40000000 offset to become valid physical DMA addresses.
+~//~ On x86_64, addresses are used as-is (identity mapped).
+og d-_-b DMA_RAM_BASE ~> 1073741824 >_<
+
+cook dma_translate |d-_-b addr| ~> d-_-b {uwu}
+    cooked dma_translate_phys addr / 0 // >_<
+{owo}
+
+
+
+~//~ ── Read an e1000 register via MMIO ───────────────────────────
+cook e1000_read |d-_-b mmio_base, d-_-b reg| ~> d-_-b {uwu}
+    jk d-_-b addr ~> mmio_base +_+ reg >_<
+    cooked hr_memory_read_u32 addr // >_<
+{owo}
+
+~//~ ── Write an e1000 register via MMIO ──────────────────────────
+cook e1000_write |d-_-b mmio_base, d-_-b reg, d-_-b val| {uwu}
+    jk d-_-b addr ~> mmio_base +_+ reg >_<
+    hr_memory_write_u32 addr / val // >_<
+{owo}
+
+~//~ ── Set up RX descriptor ring ─────────────────────────────────
+~//~ Each RX descriptor is 16 bytes:
+~//~   [0..7]  buffer address (u64)
+~//~   [8..9]  length (u16)
+~//~   [10]    checksum (u16)
+~//~   [12]    status (u8)
+~//~   [13]    errors (u8)
+~//~   [14..15] special (u16)
+cook e1000_setup_rx |d-_-b mmio| {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 NET_NUM_RX_DESC {uwu}
+        jk d-_-b desc_addr ~> NET_RX_DESC_BASE +_+ (i *_* 16) >_<
+        jk d-_-b buf_addr ~> NET_RX_BUF_BASE +_+ (i *_* NET_PKT_BUF_SIZE) >_<
+        ~//~ Write buffer address (low 32 bits) — must be physical for DMA
+        jk d-_-b dma_buf ~> dma_translate buf_addr // >_<
+        hr_memory_write_u32 desc_addr / dma_buf // >_<
+        ~//~ Write buffer address (high 32 bits = 0)
+        jk d-_-b hi_addr ~> desc_addr +_+ 4 >_<
+        hr_memory_write_u32 hi_addr / 0 // >_<
+        ~//~ Zero out status/length fields
+        jk d-_-b status_addr ~> desc_addr +_+ 8 >_<
+        hr_memory_write_u32 status_addr / 0 // >_<
+        jk d-_-b extra_addr ~> desc_addr +_+ 12 >_<
+        hr_memory_write_u32 extra_addr / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    ~//~ Program RX descriptor base and length (physical addr for DMA)
+    jk d-_-b rx_desc_phys ~> dma_translate NET_RX_DESC_BASE // >_<
+    e1000_write mmio / E1000_RDBAL / rx_desc_phys // >_<
+    jk d-_-b rdbal_hi ~> E1000_RDBAL +_+ 4 >_<
+    e1000_write mmio / rdbal_hi / 0 // >_<
+    jk d-_-b rx_ring_size ~> NET_NUM_RX_DESC *_* 16 >_<
+    e1000_write mmio / E1000_RDLEN / rx_ring_size // >_<
+
+    ~//~ Head = 0, Tail = NUM_DESC - 1
+    e1000_write mmio / E1000_RDH / 0 // >_<
+    jk d-_-b rx_tail ~> NET_NUM_RX_DESC -_- 1 >_<
+    e1000_write mmio / E1000_RDT / rx_tail // >_<
+
+    ~//~ Enable RX: EN + BAM (broadcast accept) + BSIZE=2048
+    jk d-_-b rctl_val ~> E1000_RCTL_EN |> E1000_RCTL_BAM |> 8 |> 16 >_<
+    e1000_write mmio / E1000_RCTL / rctl_val // >_<
+
+    ~//~ Store initial tail
+    hr_memory_write_u32 MEM_NET_RX_TAIL / rx_tail // >_<
+{owo}
+
+~//~ ── Set up TX descriptor ring ─────────────────────────────────
+cook e1000_setup_tx |d-_-b mmio| {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 NET_NUM_TX_DESC {uwu}
+        jk d-_-b desc_addr ~> NET_TX_DESC_BASE +_+ (i *_* 16) >_<
+        jk d-_-b buf_addr ~> NET_TX_BUF_BASE +_+ (i *_* NET_PKT_BUF_SIZE) >_<
+        ~//~ Write buffer address (low 32 bits) — must be physical for DMA
+        jk d-_-b dma_buf ~> dma_translate buf_addr // >_<
+        hr_memory_write_u32 desc_addr / dma_buf // >_<
+        ~//~ High 32 bits = 0
+        jk d-_-b hi_addr ~> desc_addr +_+ 4 >_<
+        hr_memory_write_u32 hi_addr / 0 // >_<
+        ~//~ Zero length/cmd/status
+        jk d-_-b status_addr ~> desc_addr +_+ 8 >_<
+        hr_memory_write_u32 status_addr / 0 // >_<
+        jk d-_-b extra_addr ~> desc_addr +_+ 12 >_<
+        hr_memory_write_u32 extra_addr / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    ~//~ Program TX descriptor base and length (physical addr for DMA)
+    jk d-_-b tx_desc_phys ~> dma_translate NET_TX_DESC_BASE // >_<
+    e1000_write mmio / E1000_TDBAL / tx_desc_phys // >_<
+    jk d-_-b tdbal_hi ~> E1000_TDBAL +_+ 4 >_<
+    e1000_write mmio / tdbal_hi / 0 // >_<
+    jk d-_-b tx_ring_size ~> NET_NUM_TX_DESC *_* 16 >_<
+    e1000_write mmio / E1000_TDLEN / tx_ring_size // >_<
+
+    ~//~ Head = 0, Tail = 0
+    e1000_write mmio / E1000_TDH / 0 // >_<
+    e1000_write mmio / E1000_TDT / 0 // >_<
+
+    ~//~ Enable TX: EN + PSP (pad short packets) + CT(15) + COLD(64) + RTLC
+    jk d-_-b tctl_val ~> E1000_TCTL_EN |> E1000_TCTL_PSP |> (15 <<> 4) |> (64 <<> 12) |> (1 <<> 24) >_<
+    e1000_write mmio / E1000_TCTL / tctl_val // >_<
+
+    ~//~ Store initial tail and clear packet counters
+    hr_memory_write_u32 MEM_NET_TX_TAIL / 0 // >_<
+    hr_memory_write_u32 MEM_NET_TX_COUNT / 0 // >_<
+    hr_memory_write_u32 MEM_NET_RX_COUNT / 0 // >_<
+{owo}
+
+~//~ ── Set MAC address in the NIC ────────────────────────────────
+cook e1000_set_mac |d-_-b mmio| {uwu}
+    ~//~ RAL = MAC bytes 0-3 as little-endian u32
+    jk d-_-b ral ~> OUR_MAC_0 >_<
+    ral ~> ral |> (OUR_MAC_1 <<> 8) >_<
+    ral ~> ral |> (OUR_MAC_2 <<> 16) >_<
+    ral ~> ral |> (OUR_MAC_3 <<> 24) >_<
+    e1000_write mmio / E1000_RAL / ral // >_<
+
+    ~//~ RAH = MAC bytes 4-5 + AV (Address Valid) bit 31
+    jk d-_-b rah ~> OUR_MAC_4 >_<
+    rah ~> rah |> (OUR_MAC_5 <<> 8) >_<
+    rah ~> rah |> 2147483648 >_<
+    e1000_write mmio / E1000_RAH / rah // >_<
+{owo}
+
+~//~ ── Initialize the e1000 NIC ──────────────────────────────────
+cook e1000_init |d-_-b mmio, SerialPort serial| ~> d-_-b {uwu}
+    vibe mmio =_= 0 {uwu}
+        serial's println {{[E1000] No MMIO base, cannot init}} // >_<
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Reset the NIC
+    jk d-_-b ctrl ~> e1000_read mmio / E1000_CTRL // >_<
+    jk d-_-b rst_val ~> ctrl |> E1000_CTRL_RST >_<
+    e1000_write mmio / E1000_CTRL / rst_val // >_<
+
+    ~//~ Small busy-wait for reset
+    jk d-_-b wait ~> 0 >_<
+    doomscroll wait <3 100000 {uwu}
+        wait ~> wait +_+ 1 >_<
+    {owo}
+
+    ~//~ Unmask E1000 hardware interrupts (NET-07: IRQ 11, IMS register at offset 0xD0 = 208)
+    jk d-_-b ims_addr ~> mmio +_+ 208 >_<
+    hr_memory_write_u32 ims_addr / 128732 // >_<
+    ~//~ Clear pending interrupt status (ICR at offset 0xC0 = 192)
+    e1000_read mmio / 192 // >_<
+
+    ~//~ Set link up
+    ctrl ~> e1000_read mmio / E1000_CTRL // >_<
+    ctrl ~> ctrl |> E1000_CTRL_SLU >_<
+    e1000_write mmio / E1000_CTRL / ctrl // >_<
+
+    ~//~ Set our MAC address
+    e1000_set_mac mmio // >_<
+
+    ~//~ Setup descriptor rings
+    e1000_setup_rx mmio // >_<
+    e1000_setup_tx mmio // >_<
+
+    ~//~ Store MMIO base and mark enabled
+    hr_memory_write_u32 MEM_NET_MMIO_BASE / mmio // >_<
+    hr_memory_write_u32 MEM_NET_ENABLED / 1 // >_<
+
+    serial's println {{[E1000] NIC initialized}} // >_<
+    
+    jk d-_-b status ~> e1000_read mmio / E1000_STATUS // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ ── Send a packet ─────────────────────────────────────────────
+~//~ pkt_addr: memory address of packet data
+~//~ pkt_len: length in bytes
+~//~ Returns 1 on success, 0 on failure
+cook e1000_send |d-_-b pkt_addr, d-_-b pkt_len| ~> d-_-b {uwu}
+    jk d-_-b mmio ~> hr_memory_read_u32 MEM_NET_MMIO_BASE // >_<
+    jk d-_-b enabled ~> hr_memory_read_u32 MEM_NET_ENABLED // >_<
+    vibe enabled !_= 1 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    vibe (pkt_addr <=3 0) ||> (pkt_len <=3 0) ||> (pkt_len </3 NET_PKT_BUF_SIZE) {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b frame_len ~> pkt_len >_<
+
+    ~//~ Get current TX tail and hardware head pointer to detect ring overrun
+    jk d-_-b tail ~> hr_memory_read_u32 MEM_NET_TX_TAIL // >_<
+    jk d-_-b next_tail ~> (tail +_+ 1) %_% NET_NUM_TX_DESC >_<
+    jk d-_-b tdh ~> e1000_read mmio / E1000_TDH // >_<
+    vibe next_tail =_= tdh {uwu}
+        cooked 0 >_<
+    {owo}
+
+    jk d-_-b desc_addr ~> NET_TX_DESC_BASE +_+ (tail *_* 16) >_<
+    jk d-_-b buf_addr ~> NET_TX_BUF_BASE +_+ (tail *_* NET_PKT_BUF_SIZE) >_<
+
+    ~//~ Copy packet data to TX buffer via bulk rep movsb
+    vibe frame_len </3 0 {uwu}
+        hr_memcpy buf_addr / pkt_addr / frame_len // >_<
+    {owo}
+
+    ~//~ Set descriptor: buffer addr already set, write length + cmd
+    ~//~ Descriptor offset 8: [length(16) | cso(8) | cmd(8)]
+    jk d-_-b cmd ~> E1000_TXD_CMD_EOP |> E1000_TXD_CMD_RS >_<
+    jk d-_-b len_cmd ~> frame_len |> (cmd <<> 24) >_<
+    jk d-_-b lc_addr ~> desc_addr +_+ 8 >_<
+    hr_memory_write_u32 lc_addr / len_cmd // >_<
+
+    ~//~ Clear status
+    jk d-_-b stat_addr ~> desc_addr +_+ 12 >_<
+    hr_memory_write_u32 stat_addr / 0 // >_<
+
+    ~//~ Flush descriptor stores before advancing TDT
+    hr_hw_fence // >_<
+    e1000_write mmio / E1000_TDT / next_tail // >_<
+    hr_memory_write_u32 MEM_NET_TX_TAIL / next_tail // >_<
+
+    jk d-_-b tx_cnt ~> hr_memory_read_u32 MEM_NET_TX_COUNT // >_<
+    hr_memory_write_u32 MEM_NET_TX_COUNT / tx_cnt +_+ 1 // >_<
+
+    cooked 1 >_<
+{owo}
+
+~//~ ── Zero-Copy Transmit: Acquire Ring Buffer Slot ──────────────────────
+~//~ Returns direct RAM address inside TX DMA ring buffer for caller writing.
+~//~ Returns 0 if ring is full.
+cook e1000_tx_acquire |d-_-b frame_len| ~> d-_-b {uwu}
+    jk d-_-b enabled ~> hr_memory_read_u32 MEM_NET_ENABLED // >_<
+    vibe enabled !_= 1 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    vibe (frame_len <=3 0) ||> (frame_len </3 NET_PKT_BUF_SIZE) {uwu}
+        cooked 0 >_<
+    {owo}
+
+    jk d-_-b mmio ~> hr_memory_read_u32 MEM_NET_MMIO_BASE // >_<
+    jk d-_-b tail ~> hr_memory_read_u32 MEM_NET_TX_TAIL // >_<
+    jk d-_-b next_tail ~> (tail +_+ 1) %_% NET_NUM_TX_DESC >_<
+    jk d-_-b tdh ~> e1000_read mmio / E1000_TDH // >_<
+    vibe next_tail =_= tdh {uwu}
+        cooked 0 >_<
+    {owo}
+
+    jk d-_-b buf_addr ~> NET_TX_BUF_BASE +_+ (tail *_* NET_PKT_BUF_SIZE) >_<
+    cooked buf_addr >_<
+{owo}
+
+~//~ ── Zero-Copy Transmit: Commit Packet Descriptor ──────────────────────
+~//~ Sets length, hardware checksum offload parameters, flushes descriptor and advances TDT.
+cook e1000_tx_commit |d-_-b frame_len, d-_-b cmd_extra, d-_-b cso, d-_-b css| ~> d-_-b {uwu}
+    jk d-_-b mmio ~> hr_memory_read_u32 MEM_NET_MMIO_BASE // >_<
+    jk d-_-b tail ~> hr_memory_read_u32 MEM_NET_TX_TAIL // >_<
+    jk d-_-b next_tail ~> (tail +_+ 1) %_% NET_NUM_TX_DESC >_<
+    jk d-_-b desc_addr ~> NET_TX_DESC_BASE +_+ (tail *_* 16) >_<
+
+    ~//~ Clamp frame_len to NET_PKT_BUF_SIZE (2048 bytes)
+    jk d-_-b clamped_len ~> frame_len >_<
+    vibe NET_PKT_BUF_SIZE <3 clamped_len {uwu}
+        clamped_len ~> NET_PKT_BUF_SIZE >_<
+    {owo}
+
+    jk d-_-b base_cmd ~> E1000_TXD_CMD_EOP |> E1000_TXD_CMD_RS >_<
+    jk d-_-b cmd ~> base_cmd |> cmd_extra >_<
+    jk d-_-b len_cmd ~> clamped_len |> (cso <<> 16) |> (cmd <<> 24) >_<
+    jk d-_-b lc_addr ~> desc_addr +_+ 8 >_<
+    hr_memory_write_u32 lc_addr / len_cmd // >_<
+
+    jk d-_-b stat_addr ~> desc_addr +_+ 12 >_<
+    jk d-_-b css_stat ~> (css <<> 8) >_<
+    hr_memory_write_u32 stat_addr / css_stat // >_<
+
+    ~//~ Flush payload + descriptor writes before ringing TDT doorbell
+    hr_hw_fence // >_<
+    e1000_write mmio / E1000_TDT / next_tail // >_<
+    hr_memory_write_u32 MEM_NET_TX_TAIL / next_tail // >_<
+
+    jk d-_-b tx_cnt ~> hr_memory_read_u32 MEM_NET_TX_COUNT // >_<
+    hr_memory_write_u32 MEM_NET_TX_COUNT / tx_cnt +_+ 1 // >_<
+
+    cooked 1 >_<
+{owo}
+
+~//~ ── Receive a packet ──────────────────────────────────────────
+~//~ Checks if a packet is available. If so, copies it to dst_addr
+~//~ and returns packet length. If no packet, returns 0.
+cook e1000_recv |d-_-b dst_addr| ~> d-_-b {uwu}
+    jk d-_-b enabled ~> hr_memory_read_u32 MEM_NET_ENABLED // >_<
+    vibe enabled !_= 1 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    jk d-_-b mmio ~> hr_memory_read_u32 MEM_NET_MMIO_BASE // >_<
+    jk d-_-b tail ~> hr_memory_read_u32 MEM_NET_RX_TAIL // >_<
+    jk d-_-b check_idx ~> (tail +_+ 1) %_% NET_NUM_RX_DESC >_<
+    jk d-_-b desc_addr ~> NET_RX_DESC_BASE +_+ (check_idx *_* 16) >_<
+
+    ~//~ Check DD (bit 0), EOP (bit 1), and zero RX error byte (offset 13 = bits 15:8)!
+    fr d-_-b status_addr ~> desc_addr +_+ 12 >_<
+    fr d-_-b status ~> hr_memory_read_u32 status_addr // >_<
+    vibe (status &> E1000_RXD_STAT_DD) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    hr_hw_fence // >_<
+    fr d-_-b has_eop ~> status &> 2 >_<
+    fr d-_-b rx_err ~> (status <>> 8) &> 255 >_<
+    fr d-_-b pkt_len ~> (hr_memory_read_u32 (desc_addr +_+ 8) //) &> 65535 >_<
+
+    ~//~ Drop truncated (!EOP), hardware-errored, empty, or oversized (> NET_PKT_BUF_SIZE) frames!
+    vibe (has_eop =_= 0) ||> (rx_err !_= 0) ||> (pkt_len <=3 0) ||> (pkt_len </3 NET_PKT_BUF_SIZE) ||> (dst_addr <=3 0) {uwu}
+        hr_memory_write_u32 status_addr / 0 // >_<
+        e1000_write mmio / E1000_RDT / check_idx // >_<
+        hr_memory_write_u32 MEM_NET_RX_TAIL / check_idx // >_<
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b buf_addr ~> NET_RX_BUF_BASE +_+ (check_idx *_* NET_PKT_BUF_SIZE) >_<
+    hr_memcpy dst_addr / buf_addr / pkt_len // >_<
+
+    hr_memory_write_u32 status_addr / 0 // >_<
+    hr_hw_fence // >_<
+    e1000_write mmio / E1000_RDT / check_idx // >_<
+    hr_memory_write_u32 MEM_NET_RX_TAIL / check_idx // >_<
+
+    jk d-_-b rx_cnt ~> hr_memory_read_u32 MEM_NET_RX_COUNT // >_<
+    hr_memory_write_u32 MEM_NET_RX_COUNT / rx_cnt +_+ 1 // >_<
+
+    ~//~ Queue async packet to registered worker processes (NET-07)
+    e1000_queue_async_packet dst_addr / pkt_len // >_<
+
+    cooked pkt_len >_<
+{owo}
+
+~//~ ── Queue async packets to worker processes (NET-07) ────────────
+cook e1000_queue_async_packet |d-_-b pkt_addr, d-_-b pkt_len| ~> d-_-b {uwu}
+    fr d-_-b drv_port ~> hr_memory_read_u32 MEM_NET_DRV_STATE // >_<
+    vibe drv_port !_= 0 {uwu}
+        fr d-_-b client_port ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ 24) // >_<
+        vibe client_port !_= 0 {uwu}
+            jk d-_-b client_cap ~> hr_memory_read_u64 (MEM_NET_DRV_STATE +_+ 40) // >_<
+            vibe client_cap =_= 0 {uwu}
+                client_cap ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ 28) // >_<
+            {owo}
+            fr d-_-b drv_pid ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ 4) // >_<
+            fr d-_-b send_rc ~> port_send client_port / drv_pid / client_cap / NET_MSG_PKT_READY / pkt_addr / pkt_len / 0 / 0 // >_<
+            vibe send_rc =_= 0 {uwu}
+                cooked 1 >_<
+            {owo}
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Network statistics getters ────────────────────────────────
+cook e1000_get_tx_pkts || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_NET_TX_COUNT // >_<
+{owo}
+
+cook e1000_get_rx_pkts || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_NET_RX_COUNT // >_<
+{owo}
+
+cook e1000_get_stats |d-_-b tx_out_addr, d-_-b rx_out_addr| {uwu}
+    hr_memory_write_u32 tx_out_addr / hr_memory_read_u32 MEM_NET_TX_COUNT // // >_<
+    hr_memory_write_u32 rx_out_addr / hr_memory_read_u32 MEM_NET_RX_COUNT // // >_<
+{owo}
+
+~//~ ── Initialize the network subsystem ──────────────────────────
+~//~ Scans PCI bus, finds e1000, inits driver
+cook net_init |SerialPort serial| ~> d-_-b {uwu}
+    serial's println {{[NET] Scanning PCI bus for E1000...}} // >_<
+    
+    jk d-_-b mmio ~> pci_find_e1000 serial // >_<
+    vibe mmio =_= 0 {uwu}
+        serial's println {{[NET] No e1000 NIC found}} // >_<
+        
+        cooked 0 >_<
+    {owo}
+    jk d-_-b result ~> e1000_init mmio / serial // >_<
+    cooked result >_<
+{owo}
+
+~//~ ── Modernized Safe E1000 Driver with Two-State DMA Ownership ─────────
+drip DmaPacketBuffer {uwu}
+    d-_-b id >_<
+    d-_-b phys_addr >_<
+    d-_-b size >_<
+    d-_-b is_device_owned >_<
+    d-_-b pin_count >_<
+{owo}
+
+drip E1000Device {uwu}
+    d-_-b mmio_base >_<
+    d-_-b is_enabled >_<
+    d-_-b rx_head >_<
+    d-_-b rx_tail >_<
+    d-_-b tx_head >_<
+    d-_-b tx_tail >_<
+    d-_-b tx_pkts_count >_<
+    d-_-b rx_pkts_count >_<
+{owo}
+
+cook dma_packet_buffer_create |d-_-b id, d-_-b phys_addr, d-_-b size| ~> DmaPacketBuffer {uwu}
+    cooked DmaPacketBuffer {|
+        id: id,
+        phys_addr: phys_addr,
+        size: size,
+        is_device_owned: 0,
+        pin_count: 1
+    |} >_<
+{owo}
+
+cook dma_packet_buffer_pin |&jk DmaPacketBuffer buf| ~> d-_-b {uwu}
+    buf's pin_count ~> buf's pin_count +_+ 1 >_<
+    cooked buf's pin_count >_<
+{owo}
+
+cook dma_packet_buffer_unpin |&jk DmaPacketBuffer buf| ~> vibes {uwu}
+    vibe buf's pin_count <=3 0 {uwu}
+        cooked nah >_< ~//~ Double unpin prevented
+    {owo}
+    buf's pin_count ~> buf's pin_count -_- 1 >_<
+    cooked love >_<
+{owo}
+
+cook dma_buffer_submit_to_device |&jk DmaPacketBuffer buf| ~> vibes {uwu}
+    vibe buf's pin_count <3 1 ||> buf's is_device_owned =_= 1 {uwu}
+        cooked nah >_<
+    {owo}
+    buf's is_device_owned ~> 1 >_<
+    cooked love >_<
+{owo}
+
+cook dma_buffer_reclaim_from_device |&jk DmaPacketBuffer buf| ~> vibes {uwu}
+    vibe buf's is_device_owned !_= 1 {uwu}
+        cooked nah >_<
+    {owo}
+    buf's is_device_owned ~> 0 >_<
+    cooked love >_<
+{owo}
+
+cook e1000_device_create |d-_-b mmio| ~> E1000Device {uwu}
+    cooked E1000Device {|
+        mmio_base: mmio,
+        is_enabled: 1,
+        rx_head: 0,
+        rx_tail: NET_NUM_RX_DESC -_- 1,
+        tx_head: 0,
+        tx_tail: 0,
+        tx_pkts_count: 0,
+        rx_pkts_count: 0
+    |} >_<
+{owo}
+
+lock_in E1000Device {uwu}
+    ~//~ Safe Zero-Copy Packet Transmission with Two-State DMA Ownership
+    cook transmit_packet |&jk me, &jk DmaPacketBuffer pkt_buf, d-_-b payload_len| ~> vibes {uwu}
+        vibe my is_enabled !_= 1 {uwu}
+            cooked nah >_<
+        {owo}
+
+        ~//~ Verify buffer is pinned and CPU-owned
+        vibe pkt_buf's pin_count <3 1 ||> pkt_buf's is_device_owned =_= 1 {uwu}
+            cooked nah >_<
+        {owo}
+
+        ~//~ Disjoint field access: read tx_head and compute next tail
+        fr d-_-b cur_tail ~> my tx_tail >_<
+        fr d-_-b next_tail ~> (cur_tail +_+ 1) %_% NET_NUM_TX_DESC >_<
+        fr d-_-b cur_head ~> my tx_head >_<
+
+        vibe next_tail =_= cur_head {uwu}
+            cooked nah >_< ~//~ TX Ring Full
+        {owo}
+
+        ~//~ Place projection onto TX tail descriptor
+        fr d-_-b desc_addr ~> NET_TX_DESC_BASE +_+ (cur_tail *_* 16) >_<
+        hr_memory_write_u32 desc_addr / pkt_buf's phys_addr // >_<
+        hr_memory_write_u32 (desc_addr +_+ 4) / 0 // >_<
+        
+        fr d-_-b cmd ~> E1000_TXD_CMD_EOP |> E1000_TXD_CMD_RS >_<
+        fr d-_-b len_cmd ~> payload_len |> (cmd <<> 24) >_<
+        hr_memory_write_u32 (desc_addr +_+ 8) / len_cmd // >_<
+        hr_memory_write_u32 (desc_addr +_+ 12) / 0 // >_<
+
+        ~//~ Flush descriptor stores before ringing hardware TDT doorbell
+        hr_hw_fence // >_<
+        hr_memory_write_u32 (my mmio_base +_+ E1000_TDT) / next_tail // >_<
+        my tx_tail ~> next_tail >_<
+        my tx_pkts_count ~> my tx_pkts_count +_+ 1 >_<
+        pkt_buf's is_device_owned ~> 1 >_<
+
+        cooked love >_<
+    {owo}
+
+    ~//~ Safe Packet Receive with Verified Reference Destination
+    cook receive_packet |&jk me, &jk [d-_-b] dest_slice| ~> d-_-b {uwu}
+        vibe my is_enabled !_= 1 {uwu}
+            cooked 0 >_<
+        {owo}
+
+        fr d-_-b cur_tail ~> my rx_tail >_<
+        fr d-_-b check_idx ~> (cur_tail +_+ 1) %_% NET_NUM_RX_DESC >_<
+        fr d-_-b desc_addr ~> NET_RX_DESC_BASE +_+ (check_idx *_* 16) >_<
+
+        ~//~ Check DD (Descriptor Done) status bit
+        fr d-_-b status ~> hr_memory_read_u32 (desc_addr +_+ 12) // >_<
+        vibe (status &> E1000_RXD_STAT_DD) =_= 0 {uwu}
+            cooked 0 >_< ~//~ No packet available
+        {owo}
+
+        fr d-_-b raw_len ~> hr_memory_read_u32 (desc_addr +_+ 8) // >_<
+        fr d-_-b pkt_len ~> raw_len &> 65535 >_<
+        fr d-_-b buf_addr ~> NET_RX_BUF_BASE +_+ (check_idx *_* NET_PKT_BUF_SIZE) >_<
+
+        ~//~ Copy packet data safely with slice bounds protection
+        jk d-_-b i ~> 0 >_<
+        doomscroll i <3 pkt_len {uwu}
+            fr d-_-b b ~> hr_memory_read_u8 (buf_addr +_+ i) // >_<
+            dest_slice@i ~> b >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+
+        ~//~ Clear status and update hardware tail
+        hr_memory_write_u32 (desc_addr +_+ 12) / 0 // >_<
+        hr_memory_write_u32 (my mmio_base +_+ E1000_RDT) / check_idx // >_<
+        my rx_tail ~> check_idx >_<
+        my rx_pkts_count ~> my rx_pkts_count +_+ 1 >_<
+
+        cooked pkt_len >_<
+    {owo}
+
+    cook poll_rx |&jk me| ~> vibes {uwu}
+        fr d-_-b cur_tail ~> my rx_tail >_<
+        fr d-_-b check_idx ~> (cur_tail +_+ 1) %_% NET_NUM_RX_DESC >_<
+        fr d-_-b desc_addr ~> NET_RX_DESC_BASE +_+ (check_idx *_* 16) >_<
+        fr d-_-b status ~> hr_memory_read_u32 (desc_addr +_+ 12) // >_<
+        vibe (status &> E1000_RXD_STAT_DD) !_= 0 {uwu}
+            cooked love >_<
+        {owo}
+        cooked nah >_<
+    {owo}
+
+    cook get_tx_count |&jk me| ~> d-_-b {uwu}
+        cooked my tx_pkts_count >_<
+    {owo}
+
+    cook get_rx_count |&jk me| ~> d-_-b {uwu}
+        cooked my rx_pkts_count >_<
+    {owo}
+{owo}
+

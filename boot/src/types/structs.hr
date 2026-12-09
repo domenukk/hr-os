@@ -1,0 +1,133 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  types/structs.hr — All kernel type declarations
+~//~  Every drip in the system, neatly organized.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Driver types ───────────────────────────────────────────────
+
+drip SerialPort {uwu}
+    d-_-b data_port >_<
+    d-_-b lsr_port >_<
+{owo}
+
+drip VgaConsole {uwu}
+    d-_-b base >_<
+    d-_-b width >_<
+    d-_-b height >_<
+{owo}
+
+drip Keyboard {uwu}
+    d-_-b data_port >_<
+    d-_-b status_port >_<
+{owo}
+
+~//~ ── Data structure types ───────────────────────────────────────
+
+drip Position {uwu}
+    d-_-b x >_<
+    d-_-b y >_<
+{owo}
+
+drip SegmentStore {uwu}
+    d-_-b base_x >_<
+    d-_-b base_y >_<
+{owo}
+
+~//~ ── Game types ─────────────────────────────────────────────────
+
+drip Snake {uwu}
+    d-_-b length >_<
+    d-_-b direction >_<
+    SegmentStore segments >_<
+{owo}
+
+drip Rng {uwu}
+    d-_-b mem_state >_<
+{owo}
+
+drip GameState {uwu}
+    d-_-b score >_<
+    d-_-b speed >_<
+    d-_-b food_x >_<
+    d-_-b food_y >_<
+    d-_-b game_over >_<
+{owo}
+
+~//~ ── App types ──────────────────────────────────────────────────
+
+drip Calculator {uwu}
+    d-_-b current_val >_<
+    d-_-b stored_val >_<
+    d-_-b operator >_<
+    d-_-b input_mode >_<
+    d-_-b running >_<
+{owo}
+
+drip Editor {uwu}
+    d-_-b buf_addr >_<
+    d-_-b buf_len >_<
+    d-_-b max_len >_<
+    d-_-b cursor_pos >_<
+    d-_-b cursor_x >_<
+    d-_-b cursor_y >_<
+    d-_-b running >_<
+{owo}
+
+drip SysInfo {uwu}
+    d-_-b running >_<
+{owo}
+
+drip ProcMgr {uwu}
+    d-_-b running >_<
+{owo}
+
+drip CompilerApp {uwu}
+    d-_-b output_line >_<
+    d-_-b running >_<
+{owo}
+
+drip SnakeApp {uwu}
+    Snake snake >_<
+    GameState gs >_<
+    Rng rng >_<
+    d-_-b initialized >_<
+    d-_-b running >_<
+{owo}
+
+~//~ ── Shell type ─────────────────────────────────────────────────
+
+drip Shell {uwu}
+    d-_-b cursor_x >_<
+    d-_-b cursor_y >_<
+    d-_-b cmd_len >_<
+    d-_-b cmd_buf_addr >_<
+    d-_-b active_app >_<
+    d-_-b num_apps >_<
+{owo}
+
+~//~ ── Network types ──────────────────────────────────────────────
+
+drip TcpConn {uwu}
+    d-_-b state >_<
+    d-_-b our_seq >_<
+    d-_-b peer_seq >_<
+    d-_-b peer_port >_<
+    d-_-b cwnd >_<
+    d-_-b ssthresh >_<
+    d-_-b dup_acks >_<
+    d-_-b srtt >_<
+    d-_-b rttvar >_<
+    d-_-b rto >_<
+    d-_-b send_time >_<
+{owo}
+
+~//~ ── HAL console wrapper types ──────────────────────────────────
+
+drip SerialConsole {uwu}
+    SerialPort port >_<
+{owo}
+
+drip VgaHalConsole {uwu}
+    VgaConsole display >_<
+    d-_-b attr >_<
+{owo}

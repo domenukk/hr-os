@@ -1,0 +1,194 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/exec.hr — Hardened Ring 3 process execution for HR-OS
+~//~  Maps validated W^X user code + zero-initialized stack + guard page.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ Guard page sits directly below stack bottom (0x3FFF_A000)
+og d-_-b USER_GUARD_VADDR ~> 1073717248 >_<
+og d-_-b EXEC_MAX_CODE_BYTES ~> 16777216 >_< ~//~ 16 MiB max user executable image
+
+~//~ Combined W^X page table flag shortcuts (PTE_NX enforced on RO/RW data & stack)
+og d-_-b PTE_NX      ~> (1 <<> 63) >_<
+og d-_-b PTE_USER_RX ~> 5 >_<
+og d-_-b PTE_USER_RO ~> (5 |> PTE_NX) >_<
+og d-_-b PTE_USER_RW ~> (7 |> PTE_NX) >_<
+
+cook exec_rollback_pages |d-_-b pml4, d-_-b slot, d-_-b pid, d-_-b mapped_pages| {uwu}
+    jk d-_-b ri ~> 0 >_<
+    doomscroll ri <3 mapped_pages {uwu}
+        fr d-_-b rva ~> USER_CODE_BASE +_+ (ri *_* PAGE_SIZE_4K) >_<
+        fr d-_-b rpte ~> hr_page_get_pte pml4 / rva // >_<
+        hr_page_unmap pml4 / rva // >_<
+        fr d-_-b rpa ~> rpte &> PTE_PHYS_ADDR_MASK >_<
+        vibe rpa !_= 0 {uwu}
+            frame_refcount_dec rpa // >_<
+            hr_buddy_free MEM_BUDDY_METADATA / rpa / 0 // >_<
+        {owo}
+        ri ~> ri +_+ 1 >_<
+    {owo}
+    vma_destroy_all pid // >_<
+    hr_pml4_destroy pml4 / MEM_BUDDY_METADATA // >_<
+    pml4_free_slot slot // >_<
+    proc_set_pml4_slot pid / NO_PML4_SLOT_U32 // >_<
+{owo}
+
+~//~ Execute a program at physical address `code_phys` of `code_size` bytes in Ring 3.
+cook exec_program |d-_-b pid, d-_-b code_phys, d-_-b code_size, SerialPort serial| {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) ||> (code_phys <3 PAGE_SIZE_4K) {uwu}
+        serial's println {{[EXEC] FATAL: Invalid pid or code_phys}} // >_<
+        cooked >_<
+    {owo}
+    fr d-_-b max_span ~> USER_GUARD_VADDR -_- USER_CODE_BASE >_<
+    vibe (code_size <=3 0) ||> (code_size </3 EXEC_MAX_CODE_BYTES) ||> (code_size </3 max_span) {uwu}
+        serial's println {{[EXEC] FATAL: Invalid or oversized executable image}} // >_<
+        cooked >_<
+    {owo}
+
+    serial's print {{[EXEC] Setting up Ring 3 for PID }} // >_<
+    serial's print_num pid // >_<
+    serial's newline // >_<
+
+    fr d-_-b slot ~> pml4_alloc_slot // >_<
+    vibe slot =_= (0 -_- 1) {uwu}
+        serial's println {{[EXEC] FATAL: Failed to allocate PML4 slot}} // >_<
+        cooked >_<
+    {owo}
+    proc_set_pml4_slot pid / slot // >_<
+    fr d-_-b pml4 ~> hr_pml4_create MEM_USER_PML4_POOL / slot // >_<
+    vibe pml4 =_= 0 {uwu}
+        pml4_free_slot slot // >_<
+        proc_set_pml4_slot pid / NO_PML4_SLOT_U32 // >_<
+        serial's println {{[EXEC] FATAL: Failed to create PML4}} // >_<
+        cooked >_<
+    {owo}
+
+    ~//~ Exact ceiling division ((code_size + 4095) / 4096) with strict user VA check
+    fr d-_-b code_pages ~> (code_size +_+ 4095) /_/ PAGE_SIZE_4K >_<
+    fr d-_-b code_map_bytes ~> code_pages *_* PAGE_SIZE_4K >_<
+    vibe (userslice_is_allowed_user_va_range USER_CODE_BASE / code_map_bytes //) =_= 0 {uwu}
+        exec_rollback_pages pml4 / slot / pid / 0 // >_<
+        serial's println {{[EXEC] FATAL: Code VMA outside user space}} // >_<
+        cooked >_<
+    {owo}
+
+    vma_create pid / USER_CODE_BASE / (USER_CODE_BASE +_+ code_map_bytes) / VMA_TYPE_CODE / (VMA_READ |> VMA_EXEC) / 0 // >_<
+
+    jk d-_-b ci ~> 0 >_<
+    doomscroll ci <3 code_pages {uwu}
+        fr d-_-b virt ~> USER_CODE_BASE +_+ (ci *_* PAGE_SIZE_4K) >_<
+        fr d-_-b phys ~> hr_buddy_alloc MEM_BUDDY_METADATA / 0 // >_<
+        vibe phys =_= 0 {uwu}
+            exec_rollback_pages pml4 / slot / pid / ci // >_<
+            serial's println {{[EXEC] FATAL: Out of physical memory}} // >_<
+            cooked >_<
+        {owo}
+        ~//~ Zero full frame first so trailing bytes beyond code_size never leak kernel data
+        hr_memset phys / 0 / PAGE_SIZE_4K // >_<
+        fr d-_-b copy_offset ~> ci *_* PAGE_SIZE_4K >_<
+        jk d-_-b copy_len ~> code_size -_- copy_offset >_<
+        vibe copy_len </3 PAGE_SIZE_4K {uwu}
+            copy_len ~> PAGE_SIZE_4K >_<
+        {owo}
+        vibe copy_len </3 0 {uwu}
+            hr_memcpy phys / (code_phys +_+ copy_offset) / copy_len // >_<
+        {owo}
+        frame_refcount_set phys / 1 // >_<
+        page_map_with_rmap pml4 / virt / phys / PTE_USER_RX / MEM_BUDDY_METADATA / pid // >_<
+        ci ~> ci +_+ 1 >_<
+    {owo}
+
+    ~//~ Register Stack VMA and map zeroed top stack page (W^X: RW + NX)
+    fr d-_-b stack_bottom ~> USER_STACK_TOP -_- (USER_STACK_PAGES *_* PAGE_SIZE_4K) >_<
+    vma_create pid / stack_bottom / USER_STACK_TOP / VMA_TYPE_STACK / (VMA_READ |> VMA_WRITE |> VMA_LAZY) / 0 // >_<
+
+    fr d-_-b top_stack_virt ~> USER_STACK_TOP -_- PAGE_SIZE_4K >_<
+    fr d-_-b top_stack_phys ~> hr_buddy_alloc MEM_BUDDY_METADATA / 0 // >_<
+    vibe top_stack_phys =_= 0 {uwu}
+        exec_rollback_pages pml4 / slot / pid / code_pages // >_<
+        serial's println {{[EXEC] FATAL: Out of stack memory}} // >_<
+        cooked >_<
+    {owo}
+    hr_memset top_stack_phys / 0 / PAGE_SIZE_4K // >_<
+    frame_refcount_set top_stack_phys / 1 // >_<
+    page_map_with_rmap pml4 / top_stack_virt / top_stack_phys / PTE_USER_RW / MEM_BUDDY_METADATA / pid // >_<
+
+    ~//~ Unmapped stack guard page + safe user brk base
+    hr_guard_page_set pml4 / USER_GUARD_VADDR // >_<
+    fr d-_-b pbase ~> proc_find_base pid // >_<
+    vibe pbase !_= 0 {uwu}
+        hr_memory_write_u32 (pbase +_+ PROC_OFF_BRK_BASE) / USER_BRK_DEFAULT_BASE // >_<
+        hr_memory_write_u32 (pbase +_+ PROC_OFF_BRK_CUR) / USER_BRK_DEFAULT_BASE // >_<
+    {owo}
+
+    hr_set_current_pid pid // >_<
+    hr_switch_cr3 pml4 // >_<
+    serial's println {{[RING3] Entering usermode at CPL=3}} // >_<
+    hr_enter_ring3 USER_CODE_BASE / (USER_STACK_TOP -_- 16) // >_<
+    serial's println {{[EXEC] ERROR: Ring 3 returned!}} // >_<
+{owo}
+
+~//~ SYS_EXEC (5): loads validated ramfs binary into PTE_USER_RX code + PTE_USER_RW stack with rollback
+cook sys_exec_impl |d-_-b current_pid, d-_-b path_uaddr| ~> d-_-b {uwu}
+    vibe (userslice_check_string current_pid / path_uaddr / 256 //) <3 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    fr d-_-b ex_inode ~> ramfs_lookup path_uaddr // >_<
+    vibe ex_inode <3 0 {uwu} cooked ERR_ENOENT >_< {owo}
+    vibe (ramfs_stat ex_inode //) !_= INODE_TYPE_FILE {uwu} cooked ERR_EACCES >_< {owo}
+    fr d-_-b ex_sz ~> ramfs_size ex_inode // >_<
+    vibe (ex_sz <=3 0) ||> (ex_sz </3 FS_BLOCK_SIZE) {uwu} cooked ERR_EINVAL >_< {owo}
+    vibe (userslice_is_allowed_user_va_range USER_CODE_BASE / PAGE_SIZE_4K //) =_= 0 {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b code_pa ~> hr_buddy_alloc MEM_BUDDY_METADATA / 0 // >_<
+    vibe code_pa =_= 0 {uwu} cooked ERR_ENOMEM >_< {owo}
+    fr d-_-b stack_pa ~> hr_buddy_alloc MEM_BUDDY_METADATA / 0 // >_<
+    vibe stack_pa =_= 0 {uwu}
+        hr_buddy_free MEM_BUDDY_METADATA / code_pa / 0 // >_<
+        cooked ERR_ENOMEM >_<
+    {owo}
+    hr_memset code_pa / 0 / PAGE_SIZE_4K // >_<
+    vibe (ramfs_read ex_inode / 0 / code_pa / ex_sz //) !_= ex_sz {uwu}
+        hr_buddy_free MEM_BUDDY_METADATA / stack_pa / 0 // >_<
+        hr_buddy_free MEM_BUDDY_METADATA / code_pa / 0 // >_<
+        cooked ERR_EINVAL >_<
+    {owo}
+    hr_memset stack_pa / 0 / PAGE_SIZE_4K // >_<
+    fr d-_-b ex_slot ~> proc_alloc_pml4_slot current_pid // >_<
+    vibe (ex_slot <3 0) ||> (ex_slot <=/3 MAX_USER_PML4) {uwu}
+        hr_buddy_free MEM_BUDDY_METADATA / stack_pa / 0 // >_<
+        hr_buddy_free MEM_BUDDY_METADATA / code_pa / 0 // >_<
+        cooked ERR_ENOMEM >_<
+    {owo}
+    fr d-_-b ex_pml4 ~> MEM_USER_PML4_POOL +_+ (ex_slot *_* PAGE_SIZE_4K) >_<
+    fr d-_-b stack_va ~> USER_STACK_TOP -_- PAGE_SIZE_4K >_<
+    vma_destroy_all current_pid // >_<
+    frame_refcount_set code_pa / 1 // >_<
+    page_map_with_rmap ex_pml4 / USER_CODE_BASE / code_pa / PTE_USER_RX / MEM_BUDDY_METADATA / current_pid // >_<
+    vibe ((hr_page_get_pte ex_pml4 / USER_CODE_BASE //) &> PTE_PRESENT) =_= 0 {uwu}
+        vibe (frame_refcount_dec code_pa //) =_= 0 {uwu} hr_buddy_free MEM_BUDDY_METADATA / code_pa / 0 // >_< {owo}
+        hr_buddy_free MEM_BUDDY_METADATA / stack_pa / 0 // >_<
+        cooked ERR_ENOMEM >_<
+    {owo}
+    frame_refcount_set stack_pa / 1 // >_<
+    page_map_with_rmap ex_pml4 / stack_va / stack_pa / PTE_USER_RW / MEM_BUDDY_METADATA / current_pid // >_<
+    vibe ((hr_page_get_pte ex_pml4 / stack_va //) &> PTE_PRESENT) =_= 0 {uwu}
+        hr_page_unmap ex_pml4 / USER_CODE_BASE // >_<
+        vibe (frame_refcount_dec code_pa //) =_= 0 {uwu} hr_buddy_free MEM_BUDDY_METADATA / code_pa / 0 // >_< {owo}
+        vibe (frame_refcount_dec stack_pa //) =_= 0 {uwu} hr_buddy_free MEM_BUDDY_METADATA / stack_pa / 0 // >_< {owo}
+        cooked ERR_ENOMEM >_<
+    {owo}
+    hr_guard_page_set ex_pml4 / USER_GUARD_VADDR // >_<
+    vma_create current_pid / USER_CODE_BASE / (USER_CODE_BASE +_+ PAGE_SIZE_4K) / VMA_TYPE_CODE / (VMA_READ |> VMA_EXEC) / 0 // >_<
+    vma_create current_pid / USER_STACK_BOTTOM / USER_STACK_TOP / VMA_TYPE_STACK / (VMA_READ |> VMA_WRITE |> VMA_LAZY) / 0 // >_<
+    fr d-_-b ex_pbase ~> proc_find_base current_pid // >_<
+    vibe ex_pbase !_= 0 {uwu}
+        hr_memory_write_u32 (ex_pbase +_+ PROC_OFF_BRK_BASE) / USER_BRK_DEFAULT_BASE // >_<
+        hr_memory_write_u32 (ex_pbase +_+ PROC_OFF_BRK_CUR) / USER_BRK_DEFAULT_BASE // >_<
+    {owo}
+    hr_tlb_flush_range USER_CODE_BASE / PAGE_SIZE_4K // >_<
+    hr_tlb_flush_range stack_va / PAGE_SIZE_4K // >_<
+    trapframe_set_reg current_pid / TF_OFF_RIP / USER_CODE_BASE // >_<
+    trapframe_set_reg current_pid / TF_OFF_RSP / (USER_STACK_TOP -_- 16) // >_<
+    cooked SYSCALL_OK >_<
+{owo}

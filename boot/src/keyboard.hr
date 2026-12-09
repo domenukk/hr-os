@@ -1,0 +1,40 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  keyboard.hr — PS/2 keyboard driver (OOP via satisfy)
+~//~  Asks for your input, then judges you.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax constants >_<
+
+~//~ Factory function
+cook keyboard_create || ~> Keyboard {uwu}
+    cooked Keyboard {| data_port: KB_DATA, status_port: KB_STATUS |} >_<
+{owo}
+
+lock_in Keyboard {uwu}
+    ~//~ Non-blocking poll: returns scancode or -1 if no key
+    cook poll |me| ~> d-_-b {uwu}
+        jk d-_-b status ~> can_haz_mem8 (my status_port) // &> 1 >_<
+        vibe status =_= 0 {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+        cooked can_haz_mem8 (my data_port) // >_<
+    {owo}
+
+    ~//~ Convert a scancode to a direction constant, or -1 if not a direction
+    cook to_direction |me, d-_-b sc| ~> d-_-b {uwu}
+        vibe sc =_= SC_W   ||> sc =_= SC_UP    {uwu} cooked DIR_UP    >_< {owo}
+        vibe sc =_= SC_S   ||> sc =_= SC_DOWN  {uwu} cooked DIR_DOWN  >_< {owo}
+        vibe sc =_= SC_A   ||> sc =_= SC_LEFT  {uwu} cooked DIR_LEFT  >_< {owo}
+        vibe sc =_= SC_D   ||> sc =_= SC_RIGHT {uwu} cooked DIR_RIGHT >_< {owo}
+        cooked (0 -_- 1) >_<
+    {owo}
+{owo}
+
+~//~ Direction helper — check if two directions are opposites
+cook dir_opposite |d-_-b a, d-_-b b| ~> vibes {uwu}
+    vibe a =_= DIR_UP    &&> b =_= DIR_DOWN  {uwu} cooked love >_< {owo}
+    vibe a =_= DIR_DOWN  &&> b =_= DIR_UP    {uwu} cooked love >_< {owo}
+    vibe a =_= DIR_LEFT  &&> b =_= DIR_RIGHT {uwu} cooked love >_< {owo}
+    vibe a =_= DIR_RIGHT &&> b =_= DIR_LEFT  {uwu} cooked love >_< {owo}
+    cooked nah >_<
+{owo}

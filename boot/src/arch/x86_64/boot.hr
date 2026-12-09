@@ -1,0 +1,13 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  arch/x86_64/boot.hr — x86-specific boot helpers
+~//~  Platform-specific utilities for x86_64.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+tax hal's canvas >_<
+tax kernel's ffi >_<
+
+~//~ (Currently empty — x86_64-specific boot helpers will go here
+~//~  when we add arch-specific initialization beyond what the
+~//~  Rust runtime_nostd already handles.)

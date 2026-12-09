@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ES2020",
+    "moduleResolution": "node",
+    "lib": ["DOM", "ES2020"],
+    "strict": true,
+    "noImplicitAny": true,
+    "noEmit": true,
+    "sourceMap": false,
+    "removeComments": true
+  },
+  "include": [
+    "desktop.ts",
+    "desktop_shell.ts",
+    "core/**/*.ts",
+    "ui/**/*.ts",
+    "apps/**/*.ts"
+  ]
+}

@@ -1,0 +1,202 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  userspace/net/net_server.hr — Userspace network server
+~//~  Receives packets from the E1000 userspace driver, dispatches
+~//~  to protocol handlers, and exposes a socket-like API via IPC.
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b NET_SRV_CLIENT_TABLE ~> 8889408 >_<
+og d-_-b NET_SRV_CLIENT_SIZE  ~> 16 >_<
+og d-_-b NET_SRV_MAX_CLIENTS  ~> 16 >_<
+
+og d-_-b NETSRV_MSG_PKT_IN   ~> 1 >_<
+og d-_-b NETSRV_MSG_REGISTER ~> 2 >_<
+og d-_-b NETSRV_MSG_SEND     ~> 3 >_<
+
+cook net_srv_init |d-_-b srv_pid, d-_-b drv_port_id| ~> d-_-b {uwu}
+    fr d-_-b port_id ~> port_create srv_pid // >_<
+    vibe port_id <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b drv_cap ~> port_lookup_cap_for_pid drv_port_id / srv_pid / 2 // >_<
+    fr d-_-b srv_cap ~> port_grant port_id / srv_pid // >_<
+    net_drv_register_client port_id / srv_cap // >_<
+
+    hr_memory_write_u32 MEM_NET_SRV_STATE / port_id // >_<
+    hr_memory_write_u32 MEM_NET_SRV_STATE +_+ 4 / srv_pid // >_<
+    hr_memory_write_u32 MEM_NET_SRV_STATE +_+ 8 / drv_port_id // >_<
+    hr_memory_write_u32 MEM_NET_SRV_STATE +_+ 16 / 0 // >_<
+    hr_memory_write_u32 MEM_NET_SRV_STATE +_+ 20 / 0 // >_<
+    hr_memory_write_u64 MEM_NET_SRV_STATE +_+ 24 / drv_cap // >_<
+
+    proc_add_port srv_pid / port_id // >_<
+    hr_memory_write_u32 MEM_NET_SRV_STATE +_+ 12 / 1 // >_<
+
+    cooked port_id >_<
+{owo}
+
+cook net_srv_find_client |d-_-b protocol, d-_-b local_port| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_NET_SRV_STATE +_+ 20 // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll (i <3 count) &&> (i <3 NET_SRV_MAX_CLIENTS) {uwu}
+        fr d-_-b entry ~> NET_SRV_CLIENT_TABLE +_+ i *_* NET_SRV_CLIENT_SIZE >_<
+        fr d-_-b c_proto ~> hr_memory_read_u32 entry +_+ 8 // >_<
+        fr d-_-b c_port ~> hr_memory_read_u32 entry +_+ 12 // >_<
+        vibe (c_proto =_= protocol) &&> (c_port =_= local_port) {uwu}
+            cooked i >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook net_srv_register_client |d-_-b client_port, d-_-b client_pid, d-_-b protocol, d-_-b local_port| ~> d-_-b {uwu}
+    vibe (client_port <=3 0) ||> (client_pid <=3 0) ||> (local_port <=3 0) ||> (local_port </3 65535) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe (protocol !_= IP_PROTO_TCP) &&> (protocol !_= IP_PROTO_UDP) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b existing ~> net_srv_find_client protocol / local_port // >_<
+    vibe existing <=/3 0 {uwu}
+        fr d-_-b ex_entry ~> NET_SRV_CLIENT_TABLE +_+ existing *_* NET_SRV_CLIENT_SIZE >_<
+        fr d-_-b ex_pid ~> hr_memory_read_u32 (ex_entry +_+ 4) // >_<
+        vibe ex_pid =_= client_pid {uwu}
+            hr_memory_write_u32 ex_entry / client_port // >_<
+            cooked 0 >_<
+        {owo}
+        cooked (0 -_- 98) >_<
+    {owo}
+
+    fr d-_-b count ~> hr_memory_read_u32 MEM_NET_SRV_STATE +_+ 20 // >_<
+    vibe count <=/3 NET_SRV_MAX_CLIENTS {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b entry ~> NET_SRV_CLIENT_TABLE +_+ count *_* NET_SRV_CLIENT_SIZE >_<
+    hr_memory_write_u32 entry / client_port // >_<
+    hr_memory_write_u32 entry +_+ 4 / client_pid // >_<
+    hr_memory_write_u32 entry +_+ 8 / protocol // >_<
+    hr_memory_write_u32 entry +_+ 12 / local_port // >_<
+
+    hr_memory_write_u32 MEM_NET_SRV_STATE +_+ 20 / count +_+ 1 // >_<
+    cooked 0 >_<
+{owo}
+
+cook net_srv_forward_to_client |d-_-b client_idx, d-_-b pkt_addr, d-_-b pkt_len| {uwu}
+    vibe (client_idx <3 0) ||> (client_idx <=/3 NET_SRV_MAX_CLIENTS) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b entry ~> NET_SRV_CLIENT_TABLE +_+ client_idx *_* NET_SRV_CLIENT_SIZE >_<
+    fr d-_-b client_port ~> hr_memory_read_u32 entry // >_<
+    fr d-_-b srv_pid ~> hr_memory_read_u32 MEM_NET_SRV_STATE +_+ 4 // >_<
+    fr d-_-b client_cap ~> port_lookup_cap_for_pid client_port / srv_pid / 2 // >_<
+    vibe client_cap !_= 0 {uwu}
+        port_send client_port / srv_pid / client_cap / NETSRV_MSG_PKT_IN / pkt_addr / pkt_len / 0 / 0 // >_<
+    {owo}
+{owo}
+
+cook net_srv_dispatch_pkt |d-_-b pkt_addr, d-_-b pkt_len| {uwu}
+    vibe (pkt_addr <=3 0) ||> (pkt_len <3 ETH_HEADER_SIZE) ||> (pkt_len </3 NET_PKT_BUF_SIZE) {uwu}
+        cooked >_<
+    {owo}
+
+    fr d-_-b ethertype ~> eth_get_ethertype pkt_addr // >_<
+
+    vibe (ethertype =_= ETH_TYPE_IPV4) &&> (pkt_len <=/3 (ETH_HEADER_SIZE +_+ IP_HEADER_SIZE)) {uwu}
+        fr d-_-b ip_buf ~> pkt_addr +_+ ETH_HEADER_SIZE >_<
+        fr d-_-b ver_ihl ~> hr_memory_read_u8 ip_buf // >_<
+        fr d-_-b ip_ver ~> (ver_ihl <>> 4) &> 15 >_<
+        fr d-_-b ihl ~> (ver_ihl &> 15) *_* 4 >_<
+        vibe (ip_ver =_= 4) &&> (ihl <=/3 IP_HEADER_SIZE) &&> ((ETH_HEADER_SIZE +_+ ihl +_+ 4) <=3 pkt_len) {uwu}
+            fr d-_-b protocol ~> ip_get_protocol ip_buf // >_<
+            fr d-_-b l4_buf ~> ip_buf +_+ ihl >_<
+
+            vibe protocol =_= IP_PROTO_TCP {uwu}
+                fr d-_-b dst_port ~> tcp_get_dst_port l4_buf // >_<
+                fr d-_-b tcp_idx ~> net_srv_find_client IP_PROTO_TCP / dst_port // >_<
+                vibe tcp_idx <=/3 0 {uwu}
+                    net_srv_forward_to_client tcp_idx / pkt_addr / pkt_len // >_<
+                    cooked >_<
+                {owo}
+            {owo}
+
+            vibe protocol =_= IP_PROTO_UDP {uwu}
+                fr d-_-b udp_hi ~> hr_memory_read_u8 l4_buf +_+ 2 // >_<
+                fr d-_-b udp_lo ~> hr_memory_read_u8 l4_buf +_+ 3 // >_<
+                fr d-_-b udp_dst ~> (udp_hi <<> 8) |> udp_lo >_<
+                fr d-_-b udp_idx ~> net_srv_find_client IP_PROTO_UDP / udp_dst // >_<
+                vibe udp_idx <=/3 0 {uwu}
+                    net_srv_forward_to_client udp_idx / pkt_addr / pkt_len // >_<
+                    cooked >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+
+    fr d-_-b dispatched ~> hr_memory_read_u32 MEM_NET_SRV_STATE +_+ 16 // >_<
+    hr_memory_write_u32 MEM_NET_SRV_STATE +_+ 16 / dispatched +_+ 1 // >_<
+{owo}
+
+cook net_srv_handle_msg |d-_-b port_id, d-_-b srv_pid| ~> d-_-b {uwu}
+    og d-_-b NET_SRV_MSG_BUF ~> 8889664 >_<
+    fr d-_-b cap ~> port_get_cap port_id // >_<
+    fr d-_-b sender ~> port_recv port_id / srv_pid / cap / NET_SRV_MSG_BUF / NET_SRV_MSG_BUF +_+ 4 / NET_SRV_MSG_BUF +_+ 8 / NET_SRV_MSG_BUF +_+ 12 / NET_SRV_MSG_BUF +_+ 16 // >_<
+    vibe sender <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b msg_type ~> hr_memory_read_u32 NET_SRV_MSG_BUF // >_<
+    fr d-_-b p0 ~> hr_memory_read_u32 NET_SRV_MSG_BUF +_+ 4 // >_<
+    fr d-_-b p1 ~> hr_memory_read_u32 NET_SRV_MSG_BUF +_+ 8 // >_<
+    fr d-_-b p2 ~> hr_memory_read_u32 NET_SRV_MSG_BUF +_+ 12 // >_<
+
+    vibe msg_type =_= NET_MSG_PKT_READY {uwu}
+        fr d-_-b drv_pid ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ 4) // >_<
+        vibe (sender =_= drv_pid) ||> (sender =_= 1) {uwu}
+            vibe (p1 <=/3 ETH_HEADER_SIZE) &&> (p1 <=3 NET_PKT_BUF_SIZE) {uwu}
+                net_srv_dispatch_pkt p0 / p1 // >_<
+            {owo}
+        {owo}
+    {owo}
+
+    vibe msg_type =_= NETSRV_MSG_REGISTER {uwu}
+        net_srv_register_client p0 / sender / p1 / p2 // >_<
+    {owo}
+
+    vibe msg_type =_= NETSRV_MSG_SEND {uwu}
+        vibe (p1 <=/3 ETH_HEADER_SIZE) &&> (p1 <=3 NET_PKT_BUF_SIZE) {uwu}
+            vibe (sender =_= 1) ||> (sender =_= srv_pid) ||> ((userslice_check_read sender / p0 / p1 //) !_= 0) {uwu}
+                fr d-_-b drv_port ~> hr_memory_read_u32 MEM_NET_SRV_STATE +_+ 8 // >_<
+                fr d-_-b drv_cap ~> hr_memory_read_u64 MEM_NET_SRV_STATE +_+ 24 // >_<
+                net_drv_client_send drv_port / srv_pid / drv_cap / p0 / p1 // >_<
+            {owo}
+        {owo}
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+cook net_srv_pkts_dispatched || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_NET_SRV_STATE +_+ 16 // >_<
+{owo}
+
+cook net_srv_client_count || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_NET_SRV_STATE +_+ 20 // >_<
+{owo}
+
+cook net_srv_is_ready || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_NET_SRV_STATE +_+ 12 // >_<
+{owo}
+
+cook net_srv_get_port || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_NET_SRV_STATE // >_<
+{owo}
+
+cook net_srv_client_register |d-_-b srv_port, d-_-b sender_pid, d-_-b cap, d-_-b client_port, d-_-b protocol, d-_-b local_port| ~> d-_-b {uwu}
+    cooked port_send srv_port / sender_pid / cap / NETSRV_MSG_REGISTER / client_port / protocol / local_port / 0 // >_<
+{owo}
+
+cook net_srv_client_send |d-_-b srv_port, d-_-b sender_pid, d-_-b cap, d-_-b pkt_addr, d-_-b pkt_len| ~> d-_-b {uwu}
+    cooked port_send srv_port / sender_pid / cap / NETSRV_MSG_SEND / pkt_addr / pkt_len / 0 / 0 // >_<
+{owo}

@@ -1,0 +1,36 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  segment_store.hr — SegmentStore drip for snake segments
+~//~  Abstracts raw memory access for snake body positions.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax constants >_<
+
+~//~ Factory function — creates a SegmentStore backed by memory regions
+cook segment_store_create |d-_-b base_x, d-_-b base_y| ~> SegmentStore {uwu}
+    cooked SegmentStore {| base_x: base_x, base_y: base_y |} >_<
+{owo}
+
+lock_in SegmentStore {uwu}
+    ~//~ Set position of segment at index i
+    cook set |me, d-_-b i, d-_-b x, d-_-b y| {uwu}
+        (my base_x +_+ i *_* 8) 1337 x >_<
+        (my base_y +_+ i *_* 8) 1337 y >_<
+    {owo}
+
+    ~//~ Get X coordinate of segment at index i
+    cook get_x |me, d-_-b i| ~> d-_-b {uwu}
+        cooked 67 (my base_x +_+ i *_* 8) >_<
+    {owo}
+
+    ~//~ Get Y coordinate of segment at index i
+    cook get_y |me, d-_-b i| ~> d-_-b {uwu}
+        cooked 67 (my base_y +_+ i *_* 8) >_<
+    {owo}
+
+    ~//~ Copy position from one segment to another
+    cook copy |me, d-_-b from, d-_-b to| {uwu}
+        jk d-_-b x ~> my get_x from // >_<
+        jk d-_-b y ~> my get_y from // >_<
+        my set to / x / y // >_<
+    {owo}
+{owo}

@@ -1,0 +1,997 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/constants.hr — Hardware and system constants
+~//~  The magic numbers that make bare metal tick.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── VGA Text Mode ─────────────────────────────────────────────
+og d-_-b VGA_BASE    ~> 753664 >_<
+og d-_-b VGA_WIDTH   ~> 80 >_<
+og d-_-b VGA_HEIGHT  ~> 25 >_<
+og d-_-b VGA_SIZE    ~> 4000 >_<
+
+og d-_-b COLOR_WHITE     ~> 15 >_<
+og d-_-b COLOR_GREEN     ~> 10 >_<
+og d-_-b COLOR_RED       ~> 12 >_<
+og d-_-b ERR_EFAULT      ~> (0 -_- 14) >_<
+og d-_-b ERR_EINVAL      ~> (0 -_- 22) >_<
+og d-_-b COLOR_YELLOW    ~> 14 >_<
+og d-_-b COLOR_CYAN      ~> 11 >_<
+og d-_-b COLOR_DARK_GRAY ~> 8 >_<
+og d-_-b COLOR_BG_BLUE   ~> 16 >_<
+
+~//~ ── Serial Port (COM1: 0x3F8) ────────────────────────────────
+og d-_-b COM1_DATA ~> 1016 >_<
+og d-_-b COM1_IER  ~> 1017 >_<
+og d-_-b COM1_FIFO ~> 1018 >_<
+og d-_-b COM1_LCR  ~> 1019 >_<
+og d-_-b COM1_MCR  ~> 1020 >_<
+og d-_-b COM1_LSR  ~> 1021 >_<
+
+~//~ ── PS/2 Keyboard ────────────────────────────────────────────
+og d-_-b KB_DATA   ~> 96 >_<
+og d-_-b KB_STATUS ~> 100 >_<
+
+~//~ ── Scancodes ────────────────────────────────────────────────
+og d-_-b SC_ESC   ~> 1 >_<
+og d-_-b SC_1     ~> 2 >_<
+og d-_-b SC_2     ~> 3 >_<
+og d-_-b SC_3     ~> 4 >_<
+og d-_-b SC_4     ~> 5 >_<
+og d-_-b SC_5     ~> 6 >_<
+og d-_-b SC_6     ~> 7 >_<
+og d-_-b SC_7     ~> 8 >_<
+og d-_-b SC_8     ~> 9 >_<
+og d-_-b SC_9     ~> 10 >_<
+og d-_-b SC_0     ~> 11 >_<
+og d-_-b SC_MINUS ~> 12 >_<
+og d-_-b SC_EQUAL ~> 13 >_<
+og d-_-b SC_BKSP  ~> 14 >_<
+og d-_-b SC_Q     ~> 16 >_<
+og d-_-b SC_W     ~> 17 >_<
+og d-_-b SC_E     ~> 18 >_<
+og d-_-b SC_R     ~> 19 >_<
+og d-_-b SC_ENTER ~> 28 >_<
+og d-_-b SC_A     ~> 30 >_<
+og d-_-b SC_S     ~> 31 >_<
+og d-_-b SC_D     ~> 32 >_<
+og d-_-b SC_H     ~> 35 >_<
+og d-_-b SC_J     ~> 36 >_<
+og d-_-b SC_SPACE ~> 57 >_<
+og d-_-b SC_UP    ~> 72 >_<
+og d-_-b SC_LEFT  ~> 75 >_<
+og d-_-b SC_RIGHT ~> 77 >_<
+og d-_-b SC_DOWN  ~> 80 >_<
+
+~//~ ── Direction enum values ────────────────────────────────────
+og d-_-b DIR_UP    ~> 0 >_<
+og d-_-b DIR_DOWN  ~> 1 >_<
+og d-_-b DIR_LEFT  ~> 2 >_<
+og d-_-b DIR_RIGHT ~> 3 >_<
+
+~//~ ── Game tuning ──────────────────────────────────────────────
+og d-_-b PLAY_X    ~> 1 >_<
+og d-_-b PLAY_Y    ~> 2 >_<
+og d-_-b PLAY_W    ~> 78 >_<
+og d-_-b PLAY_H    ~> 21 >_<
+og d-_-b MAX_SNAKE ~> 400 >_<
+
+~//~ ── Memory regions for bare-metal data ───────────────────────
+og d-_-b MEM_SNAKE_X    ~> 8388608 >_<
+og d-_-b MEM_SNAKE_Y    ~> 8389008 >_<
+og d-_-b MEM_RNG_STATE  ~> 8392704 >_<
+og d-_-b MEM_EDITOR_BUF ~> 8396800 >_<
+og d-_-b MAX_EDITOR_LEN ~> 2000 >_<
+
+~//~ ── Shell memory regions ─────────────────────────────────────
+og d-_-b MEM_CMD_BUF    ~> 8400896 >_<
+og d-_-b MAX_CMD_LEN    ~> 64 >_<
+og d-_-b SHELL_PROMPT_Y ~> 24 >_<
+
+~//~ ── Additional scancodes for shell ────────────────────────────
+og d-_-b SC_TAB       ~> 15 >_<
+og d-_-b SC_BACKSPACE ~> 14 >_<
+og d-_-b SC_LCTRL     ~> 29 >_<
+og d-_-b SC_SLASH     ~> 53 >_<
+
+~//~ ── App IDs ──────────────────────────────────────────────────
+og d-_-b APP_SHELL   ~> 0 >_<
+og d-_-b APP_SNAKE   ~> 1 >_<
+og d-_-b APP_CALC    ~> 2 >_<
+og d-_-b APP_EDITOR  ~> 3 >_<
+og d-_-b APP_SYSINFO  ~> 4 >_<
+og d-_-b APP_PROCMGR  ~> 5 >_<
+og d-_-b APP_COMPILER ~> 6 >_<
+
+~//~ ── Compiler memory region ────────────────────────────────────
+og d-_-b MEM_COMPILER_OUT ~> 8404992 >_<
+og d-_-b MAX_COMPILER_OUT ~> 2000 >_<
+
+~//~ ── Operator constants for calculator ────────────────────────
+og d-_-b OP_NONE ~> 0 >_<
+og d-_-b OP_ADD  ~> 1 >_<
+og d-_-b OP_SUB  ~> 2 >_<
+og d-_-b OP_MUL  ~> 3 >_<
+og d-_-b OP_DIV  ~> 4 >_<
+
+~//~ ── JIT Compiler memory region ─────────────────────────────
+~//~ 64KB buffer for compiled machine code (0x0168A000)
+og d-_-b MEM_JIT_CODE     ~> 23633920 >_<
+og d-_-b MEM_JIT_CODE_MAX ~> 65536 >_<
+
+~//~ ── SMP CPU count ─────────────────────────────────────────
+og d-_-b MEM_CPU_COUNT ~> 10600000 >_<
+
+~//~ ── Shared Memory (SHM) constants ──────────────────────────
+~//~ SHM table (16 * 32 = 512B at 10610000..10610512), metadata after table
+og d-_-b MEM_SHM_TABLE    ~> 10610000 >_<
+og d-_-b MEM_SHM_COUNT    ~> 10610512 >_<
+og d-_-b MEM_NEXT_SHM_ID  ~> 10610516 >_<
+og d-_-b MEM_SHM_POOL     ~> 10620000 >_<
+og d-_-b MAX_SHM_REGIONS  ~> 16 >_<
+og d-_-b SHM_ENTRY_SIZE   ~> 32 >_<
+og d-_-b SHM_PAGE_SIZE    ~> 4096 >_<
+og d-_-b SHM_STATE_FREE   ~> 0 >_<
+og d-_-b SHM_STATE_ACTIVE ~> 1 >_<
+
+~//~ ── Capability table constants (used by process, ipc_port) ────
+og d-_-b MEM_CAP_TABLE   ~> 21500000 >_<
+og d-_-b MEM_CAP_COUNT   ~> 10709000 >_<
+og d-_-b MAX_CAPS        ~> 4096 >_<
+og d-_-b CAP_ENTRY_SIZE  ~> 64 >_<
+og d-_-b MAX_CAP_DEPTH   ~> 16 >_<
+og d-_-b MEM_RCU_GEN_COUNTER  ~> 10709004 >_<
+og d-_-b MEM_RCU_READER_COUNT ~> 10709008 >_<
+
+~//~ ── Capability Entry Field Offsets (64 bytes per entry MK-10) ────
+og d-_-b CAP_OFF_ID             ~> 0 >_<
+og d-_-b CAP_OFF_PORT_ID        ~> 4 >_<
+og d-_-b CAP_OFF_TOKEN          ~> 8 >_<
+og d-_-b CAP_OFF_PARENT_ID       ~> 16 >_<
+og d-_-b CAP_OFF_FIRST_CHILD_ID  ~> 20 >_<
+og d-_-b CAP_OFF_NEXT_SIBLING_ID ~> 24 >_<
+og d-_-b CAP_OFF_PREV_SIBLING_ID ~> 28 >_<
+og d-_-b CAP_OFF_PID             ~> 32 >_<
+og d-_-b CAP_OFF_RIGHTS          ~> 36 >_<
+og d-_-b CAP_OFF_DEPTH          ~> 40 >_<
+og d-_-b CAP_OFF_FLAGS          ~> 44 >_<
+og d-_-b CAP_OFF_BADGE          ~> 48 >_<
+og d-_-b CAP_OFF_BADGE_FLAGS    ~> 56 >_<
+og d-_-b CAP_OFF_HASH_NEXT      ~> 60 >_<
+og d-_-b MEM_CAP_HASH_TABLE     ~> 21786624 >_<
+og d-_-b CAP_HASH_BUCKETS       ~> 4096 >_<
+og d-_-b CAP_HASH_MASK          ~> 4095 >_<
+og d-_-b CAP_HASH_NONE          ~> 4294967295 >_<
+
+~//~ ── IPC Port Table Constants (MK-05) ───────────────────────────
+og d-_-b MEM_PORT_TABLE        ~> 11837440 >_<
+og d-_-b MEM_PORT_COUNT        ~> 11841536 >_<
+og d-_-b MAX_PORTS             ~> 32 >_<
+og d-_-b PORT_ENTRY_SIZE       ~> 48 >_<
+og d-_-b PORT_STATE_FREE       ~> 0 >_<
+og d-_-b PORT_STATE_OPEN       ~> 1 >_<
+og d-_-b PORT_STATE_CLOSED     ~> 2 >_<
+
+~//~ ── Capability Rights Constants (MK-07): Endpoint (0..31) vs System (>=256) ──
+og d-_-b RIGHT_NONE          ~> 0 >_<
+og d-_-b RIGHT_READ          ~> 1 >_<
+og d-_-b RIGHT_WRITE         ~> 2 >_<
+og d-_-b RIGHT_GRANT         ~> 4 >_<
+og d-_-b RIGHT_REVOKE        ~> 8 >_<
+og d-_-b RIGHT_TRANSFER      ~> 16 >_<
+og d-_-b RIGHT_ALL           ~> 31 >_<
+og d-_-b CAP_RIGHT_NONE      ~> 0 >_<
+og d-_-b CAP_RIGHT_READ      ~> 1 >_<
+og d-_-b CAP_RIGHT_WRITE     ~> 2 >_<
+og d-_-b CAP_RIGHT_GRANT     ~> 4 >_<
+og d-_-b CAP_RIGHT_VFS_READ  ~> 256 >_<
+og d-_-b CAP_RIGHT_VFS_WRITE ~> 512 >_<
+og d-_-b CAP_RIGHT_NET_RAW   ~> 1024 >_<
+og d-_-b CAP_RIGHT_SHMAT     ~> 2048 >_<
+og d-_-b CAP_RIGHT_KILL      ~> 4096 >_<
+og d-_-b CAP_RIGHT_IRQ       ~> 8192 >_<
+og d-_-b RIGHT_KILL          ~> 4096 >_<
+
+~//~ ── Signal queue constants (used by process, syscall) ────────
+og d-_-b MEM_SIGNAL_QUEUE_TABLE ~> 10615000 >_<
+og d-_-b SIG_QUEUE_CAPACITY     ~> 16 >_<
+og d-_-b SIG_QUEUE_ENTRY_SIZE   ~> 72 >_<
+
+~//~ ── Virtual Memory Object (VMO) Table Constants (MK-06) ────────
+og d-_-b MEM_VMO_TABLE        ~> 10750000 >_<
+og d-_-b MEM_VMO_COUNT        ~> 10758208 >_<
+og d-_-b MAX_VMOS             ~> 256 >_<
+og d-_-b VMO_ENTRY_SIZE       ~> 32 >_<
+og d-_-b VMO_FLAG_READABLE    ~> 1 >_<
+og d-_-b VMO_FLAG_WRITABLE    ~> 2 >_<
+og d-_-b VMO_FLAG_SHARED      ~> 4 >_<
+og d-_-b VMO_FLAG_PINNED      ~> 8 >_<
+og d-_-b VMO_FLAG_LOANED      ~> 16 >_<
+og d-_-b VMO_FLAG_COW_CLONE   ~> 32 >_<
+og d-_-b VMO_MAX_SIZE_BYTES   ~> 4194304 >_<
+
+~//~ ── VMO Loan & Mapping Table Constants (MK-06 & M2) ───────────────
+og d-_-b MEM_VMO_MAP_TABLE    ~> 10760000 >_< ~//~ 1024 entries * 16B = 16384B (ends 10776384)
+og d-_-b VMO_MAP_ENTRY_SIZE   ~> 16 >_<
+og d-_-b VMO_MAP_MAX_ENTRIES  ~> 1024 >_<
+og d-_-b MEM_VMO_LOAN_TABLE   ~> 10776576 >_< ~//~ 256 loans * 48B = 12288B (ends 10788864)
+og d-_-b MAX_VMO_LOANS        ~> 256 >_<
+og d-_-b VMO_LOAN_ENTRY_SIZE  ~> 48 >_<
+og d-_-b MEM_VMO_LOAN_COUNT   ~> 10788864 >_<
+og d-_-b MEM_NEXT_LOAN_ID     ~> 10788868 >_<
+og d-_-b VMO_LOAN_VADDR_BASE  ~> 1342177280 >_< ~//~ 0x50000000
+og d-_-b VMO_LOAN_STRIDE      ~> 2097152 >_<    ~//~ 2MB
+
+~//~ ── Virtual Memory Area (VMA) Table Constants (MEM-05) ────────
+og d-_-b MEM_VMA_TABLE        ~> 14200832 >_<
+og d-_-b MEM_VMA_COUNT        ~> 14204928 >_<
+og d-_-b MAX_VMAS             ~> 128 >_<
+og d-_-b VMA_ENTRY_SIZE       ~> 32 >_<
+og d-_-b VMA_TYPE_CODE        ~> 1 >_<
+og d-_-b VMA_TYPE_DATA        ~> 2 >_<
+og d-_-b VMA_TYPE_STACK       ~> 3 >_<
+og d-_-b VMA_TYPE_ANONYMOUS   ~> 4 >_<
+og d-_-b VMA_READ             ~> 1 >_<
+og d-_-b VMA_WRITE            ~> 2 >_<
+og d-_-b VMA_EXEC             ~> 4 >_<
+og d-_-b VMA_COW              ~> 8 >_<
+og d-_-b VMA_LAZY             ~> 16 >_<
+
+~//~ ── Frame Reference Counting Table (MEM-05) ───────────────────
+og d-_-b MEM_FRAME_REFCOUNT         ~> 13107200 >_<
+og d-_-b MEM_FRAME_REFCOUNT_SIZE    ~> 940000 >_<
+og d-_-b FRAME_REFCOUNT_ENTRY_SIZE  ~> 4 >_<
+og d-_-b FRAME_REFCOUNT_MAX_ENTRIES ~> 235000 >_<
+og d-_-b FRAME_REFCOUNT_MIN_PHYS    ~> 1879048192 >_<
+og d-_-b FRAME_REFCOUNT_MAX_PHYS    ~> 2415919104 >_<
+og d-_-b PTE_PRESENT          ~> 1 >_<
+og d-_-b PTE_WRITABLE         ~> 2 >_<
+og d-_-b PTE_USER             ~> 4 >_<
+og d-_-b PTE_NX               ~> (1 <<> 63) >_<
+og d-_-b PTE_USER_RX          ~> 5 >_<
+og d-_-b PTE_USER_RO          ~> (5 |> PTE_NX) >_<
+og d-_-b PTE_USER_RW          ~> (7 |> PTE_NX) >_<
+og d-_-b PTE_PHYS_ADDR_MASK   ~> 4503599627366400 >_<
+og d-_-b PAGER_MIN_USER_PHYS  ~> 1879048192 >_<
+og d-_-b PAGER_MAX_USER_PHYS  ~> 2415919104 >_<
+og d-_-b PTE_ACCESSED         ~> 32 >_<
+og d-_-b PTE_DIRTY            ~> 64 >_<
+og d-_-b PTE_COW              ~> 512 >_<
+
+~//~ ── Physical Page Frame Database (PFNDB) & RMAP (MEM-06) ────────
+og d-_-b MEM_PFNDB_BASE       ~> 21889024 >_<
+og d-_-b PFNDB_MAX_FRAMES     ~> 32768 >_<
+og d-_-b PFN_ENTRY_SIZE       ~> 32 >_<
+og d-_-b PFN_OFF_FLAGS        ~> 0 >_<
+og d-_-b PFN_OFF_REFCOUNT     ~> 4 >_<
+og d-_-b PFN_OFF_AGE          ~> 8 >_<
+og d-_-b PFN_OFF_RMAP_HEAD    ~> 12 >_<
+og d-_-b PFN_OFF_VMO_ID       ~> 16 >_<
+og d-_-b PFN_OFF_VMO_OFFSET   ~> 20 >_<
+og d-_-b PFN_OFF_RESERVED     ~> 24 >_<
+og d-_-b PFN_FREE             ~> 0 >_<
+og d-_-b PFN_ACTIVE           ~> 1 >_<
+og d-_-b PFN_INACTIVE         ~> 2 >_<
+og d-_-b PFN_PINNED           ~> 4 >_<
+og d-_-b PFN_ZEROED           ~> 8 >_<
+og d-_-b PFN_SLAB             ~> 16 >_<
+og d-_-b MEM_RMAP_POOL        ~> 9453568 >_<
+og d-_-b RMAP_MAX_NODES       ~> 65536 >_<
+og d-_-b RMAP_ENTRY_SIZE      ~> 16 >_<
+og d-_-b RMAP_OFF_PID         ~> 0 >_<
+og d-_-b RMAP_OFF_VADDR_LO    ~> 4 >_<
+og d-_-b RMAP_OFF_VADDR_HI    ~> 8 >_<
+og d-_-b RMAP_OFF_NEXT        ~> 12 >_<
+og d-_-b RMAP_NONE            ~> 4294967295 >_<
+og d-_-b MEM_CLOCK_HAND_RECL  ~> 22937600 >_<
+og d-_-b MEM_RMAP_FREE_HEAD   ~> 22937604 >_<
+og d-_-b MEM_CLOCK_HAND_AGE   ~> 22937608 >_<
+og d-_-b MEM_RMAP_BUMP        ~> 22937612 >_<
+og d-_-b RECLAIM_AGE_LIMIT    ~> 3 >_<
+og d-_-b FREE_PAGE_LOW_WATERMARK ~> 256 >_<
+
+
+~//~ ── VMO IPC Message Types (MK-06 & M2) ─────────────────────────
+og d-_-b MSG_TYPE_VMO_GRANT   ~> 4 >_<
+og d-_-b MSG_TYPE_VMO_TRANSFER ~> 5 >_<
+og d-_-b MSG_TYPE_VMO_LOAN     ~> 6 >_<
+og d-_-b MSG_TYPE_VMO_RECLAIM  ~> 7 >_<
+og d-_-b MSG_TYPE_PAGE_FAULT_REQ  ~> 64 >_< ~//~ 0x40
+og d-_-b MSG_TYPE_IRQ             ~> 65 >_< ~//~ 0x41 (non-colliding kernel IRQ delivery)
+og d-_-b MSG_TYPE_PAGE_FAULT_RESP ~> 66 >_< ~//~ 0x42
+
+~//~ ── Unified Syscall Numbers (M2 ABI Harmonization) ───────────────
+og d-_-b SYS_SHMGET           ~> 14 >_<
+og d-_-b SYS_SHMAT            ~> 15 >_<
+og d-_-b SYS_SEEK             ~> 32 >_<
+og d-_-b SYS_SYSINFO          ~> 40 >_<
+og d-_-b SYS_GUI_INFO         ~> 59 >_<
+og d-_-b SYS_THREAD_EXIT      ~> 63 >_<
+og d-_-b SYS_FUTEX            ~> 64 >_<
+og d-_-b SYS_VMO_LOAN         ~> 65 >_<
+og d-_-b SYS_VMO_RECLAIM      ~> 66 >_<
+og d-_-b SYS_VMO_UNMAP        ~> 67 >_<
+og d-_-b SYS_VMO_TRANSFER     ~> 68 >_<
+og d-_-b SYS_EPOLL_CREATE     ~> 0x45 >_<
+og d-_-b SYS_EPOLL_CTL        ~> 70 >_<
+og d-_-b SYS_EPOLL_WAIT       ~> 71 >_<
+og d-_-b SYS_IORING_SETUP     ~> 72 >_<
+og d-_-b SYS_IORING_ENTER     ~> 73 >_<
+og d-_-b SYS_IORING_REGISTER  ~> 74 >_<
+og d-_-b SYS_CALL             ~> 78 >_<
+og d-_-b SYS_REPLY_RECV       ~> 79 >_<
+og d-_-b SYS_PAGER_REGISTER   ~> 83 >_<
+og d-_-b SYS_PAGER_SUPPLY     ~> 84 >_<
+og d-_-b SYS_PAGER_EVICT      ~> 85 >_<
+og d-_-b SYS_JOB_CREATE       ~> 86 >_<
+og d-_-b SYS_JOB_SET_LIMITS   ~> 87 >_<
+og d-_-b SYS_JOB_ATTACH_PID   ~> 88 >_<
+og d-_-b SYS_JOB_KILL         ~> 89 >_<
+og d-_-b SYS_VMO_CLONE        ~> 90 >_<
+og d-_-b SYS_VMO_DESTROY      ~> 91 >_<
+og d-_-b SYS_VMO_CREATE       ~> 80 >_<
+og d-_-b SYS_VMO_MAP          ~> 81 >_<
+og d-_-b SYS_SANDBOX_ENTER    ~> 82 >_<
+og d-_-b SYS_ARCH_PRCTL       ~> 158 >_<
+
+~//~ ── Sandbox & Process Confinement Constants (MK-10, 128-bit) ──────
+og d-_-b MEM_SANDBOX_TABLE     ~> 14217216 >_<
+og d-_-b MAX_SANDBOXES         ~> 64 >_<
+og d-_-b SANDBOX_ENTRY_SIZE    ~> 64 >_<
+og d-_-b SANDBOX_OFF_PID       ~> 0 >_<
+og d-_-b SANDBOX_OFF_MASK_LO   ~> 4 >_<
+og d-_-b SANDBOX_OFF_MASK_HI   ~> 8 >_<
+og d-_-b SANDBOX_OFF_DENIED    ~> 12 >_<
+og d-_-b SANDBOX_OFF_PORTS_LO  ~> 16 >_<
+og d-_-b SANDBOX_OFF_PORTS_HI  ~> 20 >_<
+og d-_-b SANDBOX_OFF_FLAGS     ~> 24 >_<
+og d-_-b SANDBOX_OFF_MASK_W2   ~> 28 >_<
+og d-_-b SANDBOX_OFF_MASK_W3   ~> 32 >_<
+og d-_-b SANDBOX_DENY_EPERM    ~> 0 >_<
+og d-_-b SANDBOX_DENY_SIGSYS   ~> 1 >_<
+og d-_-b SANDBOX_DENY_KILL     ~> 2 >_<
+og d-_-b SIGSYS                ~> 31 >_<
+
+~//~ ── arch_prctl Action Codes (x86_64 ABI) ─────────────────────────
+og d-_-b ARCH_SET_GS          ~> 4097 >_< ~//~ 0x1001
+og d-_-b ARCH_SET_FS          ~> 4098 >_< ~//~ 0x1002
+og d-_-b ARCH_GET_FS          ~> 4099 >_< ~//~ 0x1003
+og d-_-b ARCH_GET_GS          ~> 4100 >_< ~//~ 0x1004
+og d-_-b ARCH_GET_GS_ALT      ~> 4101 >_< ~//~ 0x1005
+
+~//~ ── User-Space Pager Constants (MK-08) ───────────────────────────
+og d-_-b MEM_PAGER_TABLE        ~> 14209024 >_<
+og d-_-b MAX_PAGERS             ~> 64 >_<
+og d-_-b PAGER_ENTRY_SIZE       ~> 64 >_<
+og d-_-b PAGER_OFF_ID           ~> 0 >_<
+og d-_-b PAGER_OFF_CLIENT_PID   ~> 4 >_<
+og d-_-b PAGER_OFF_PORT_ID      ~> 8 >_<
+og d-_-b PAGER_OFF_SERVER_PID   ~> 12 >_<
+og d-_-b PAGER_OFF_VADDR_BASE   ~> 16 >_<
+og d-_-b PAGER_OFF_VADDR_SIZE   ~> 24 >_<
+og d-_-b PAGER_OFF_FAULT_COUNT  ~> 32 >_<
+og d-_-b PAGER_OFF_FLAGS        ~> 36 >_<
+og d-_-b PAGER_OFF_STATE        ~> 40 >_<
+og d-_-b PAGER_OFF_TIMEOUT      ~> 48 >_<
+og d-_-b PAGER_STATE_FREE       ~> 0 >_<
+og d-_-b PAGER_STATE_ACTIVE     ~> 1 >_<
+og d-_-b PAGER_STATE_SUSPENDED  ~> 2 >_<
+og d-_-b THREAD_STATE_BLOCKED_PAGING ~> 11 >_<
+
+~//~ ── Fastpath Direct Switch Rendezvous IPC Constants (MK-11) ──────
+og d-_-b MEM_RENDEZVOUS_TABLE        ~> 14213120 >_<
+og d-_-b MAX_RENDEZVOUS_SLOTS        ~> 64 >_<
+og d-_-b RENDEZVOUS_ENTRY_SIZE       ~> 64 >_<
+og d-_-b RNDV_OFF_PORT_ID            ~> 0 >_<
+og d-_-b RNDV_OFF_STATE              ~> 4 >_<
+og d-_-b RNDV_OFF_SERVER_PID         ~> 8 >_<
+og d-_-b RNDV_OFF_CLIENT_PID         ~> 12 >_<
+og d-_-b RNDV_OFF_MSG_TYPE           ~> 16 >_<
+og d-_-b RNDV_OFF_P0                 ~> 24 >_<
+og d-_-b RNDV_OFF_P1                 ~> 32 >_<
+og d-_-b RNDV_OFF_P2                 ~> 40 >_<
+og d-_-b RNDV_OFF_P3                 ~> 48 >_<
+og d-_-b RNDV_OFF_DONATED_TICKS      ~> 56 >_<
+og d-_-b RNDV_OFF_CALL_COUNT         ~> 60 >_<
+og d-_-b RNDV_STATE_IDLE             ~> 0 >_<
+og d-_-b RNDV_STATE_SERVER_WAITING   ~> 1 >_<
+og d-_-b RNDV_STATE_CLIENT_WAITING   ~> 2 >_<
+og d-_-b RNDV_STATE_ACTIVE_CALL      ~> 3 >_<
+og d-_-b PROC_STATE_BLOCKED_CALL     ~> 9 >_<
+og d-_-b PROC_STATE_BLOCKED_RECV     ~> 10 >_<
+
+~//~ ── Hierarchical Job Capability Trees & Resource Quotas (MK-12) ──
+og d-_-b MEM_JOB_CONTAINER_TABLE     ~> 14221312 >_<
+og d-_-b MAX_JOB_CONTAINERS          ~> 64 >_<
+og d-_-b JOB_CONTAINER_ENTRY_SIZE    ~> 64 >_<
+og d-_-b JCONT_OFF_ID                ~> 0 >_<
+og d-_-b JCONT_OFF_PARENT_ID         ~> 4 >_<
+og d-_-b JCONT_OFF_FIRST_CHILD       ~> 8 >_<
+og d-_-b JCONT_OFF_NEXT_SIBLING      ~> 12 >_<
+og d-_-b JCONT_OFF_OWNER_PID         ~> 16 >_<
+og d-_-b JCONT_OFF_STATE             ~> 20 >_<
+og d-_-b JCONT_OFF_MAX_MEM_BYTES     ~> 24 >_<
+og d-_-b JCONT_OFF_USED_MEM_BYTES    ~> 32 >_<
+og d-_-b JCONT_OFF_MAX_PROCS         ~> 40 >_<
+og d-_-b JCONT_OFF_ACTIVE_PROCS      ~> 44 >_<
+og d-_-b JCONT_OFF_CPU_QUOTA_PCT     ~> 48 >_<
+og d-_-b JCONT_OFF_DEPTH             ~> 52 >_<
+og d-_-b JCONT_OFF_FLAGS             ~> 56 >_<
+og d-_-b JCONT_STATE_FREE            ~> 0 >_<
+og d-_-b JCONT_STATE_ACTIVE          ~> 1 >_<
+og d-_-b JCONT_STATE_KILLED          ~> 2 >_<
+og d-_-b MAX_JOB_TREE_DEPTH          ~> 16 >_<
+og d-_-b MEM_PROC_JOB_MAP            ~> 14225408 >_< ~//~ 64 PIDs * 4B = 256B
+
+~//~ ── Hierarchical CoW VMO Clone Trees & Radix Page Dictionaries (MEM-07) ──
+og d-_-b MEM_VMO_CLONE_TABLE         ~> 14245952 >_< ~//~ 256 VMOs * 24B = 6144B
+og d-_-b VMO_CLONE_ENTRY_SIZE        ~> 24 >_<
+og d-_-b VMO_CLONE_OFF_PARENT_ID     ~> 0 >_<
+og d-_-b VMO_CLONE_OFF_PARENT_OFFSET ~> 8 >_<
+og d-_-b VMO_CLONE_OFF_RADIX_ROOT    ~> 16 >_<
+og d-_-b VMO_CLONE_OFF_CHILD_COUNT   ~> 20 >_<
+og d-_-b MEM_VMO_RADIX_POOL          ~> 14229504 >_< ~//~ 64 nodes * 256B = 16384B
+og d-_-b MEM_VMO_RADIX_COUNT         ~> 14245888 >_<
+og d-_-b MAX_RADIX_NODES             ~> 64 >_<
+og d-_-b RADIX_NODE_SIZE             ~> 256 >_<
+og d-_-b RADIX_FANOUT                ~> 32 >_<
+og d-_-b RADIX_NODE_NONE             ~> 0 >_<
+og d-_-b MAX_VMO_CLONE_DEPTH         ~> 16 >_<
+
+og d-_-b MEM_COMPILE_SRC     ~> 23699456 >_<
+og d-_-b MEM_COMPILE_SRC_MAX ~> 131072 >_<
+
+~//~ ── ELF output buffer (for hr_jit_compile_elf) ────────────
+og d-_-b MEM_ELF_BUF     ~> 23830528 >_<
+og d-_-b MEM_ELF_BUF_MAX ~> 131072 >_<
+
+~//~ ── WASM JIT code region (compiled native code output) ────
+og d-_-b MEM_WASM_CODE     ~> 15007744 >_<
+og d-_-b MEM_WASM_CODE_MAX ~> 4194304 >_<
+
+~//~ ── WASM linear memory region (wasm instance memory, outside [8..26 MiB)) ──
+og d-_-b MEM_WASM_LINEAR     ~> 1853882368 >_<
+og d-_-b MEM_WASM_LINEAR_MAX ~> 16777216 >_<
+
+~//~ ── IOMMU & DMA Translation Table (DTT) Constants (DRV-06) ────────
+og d-_-b MEM_IOMMU_MODE          ~> 10730512 >_<
+og d-_-b MEM_IOMMU_ENABLED       ~> 10730516 >_<
+og d-_-b MEM_IOMMU_BASE_LO       ~> 10730520 >_<
+og d-_-b MEM_IOMMU_BASE_HI       ~> 10730524 >_<
+og d-_-b MEM_IOMMU_RAM_OFFSET_LO ~> 10730528 >_<
+og d-_-b MEM_IOMMU_RAM_OFFSET_HI ~> 10730532 >_<
+og d-_-b MEM_IOMMU_FLAGS         ~> 10730536 >_<
+og d-_-b MEM_DTT_COUNT           ~> 10730540 >_<
+og d-_-b MEM_CACHE_COHERENCE     ~> 10730544 >_<
+
+~//~ ── IPC Transfer Slots & Preemption TrapFrame (MK-02, SCHED-01) ──
+og d-_-b MEM_IPC_QUEUE            ~> 10801152 >_<
+og d-_-b MEM_IPC_HEAD             ~> 10802176 >_<
+og d-_-b MEM_IPC_TAIL             ~> 10802180 >_<
+og d-_-b IPC_MSG_SIZE             ~> 32 >_<
+og d-_-b MAX_IPC_MSGS             ~> 32 >_<
+og d-_-b MEM_IPC_TRANSFER_SLOTS  ~> 14520320 >_<
+og d-_-b IPC_TRANSFER_SLOT_SIZE  ~> 64 >_<
+og d-_-b MEM_USER_PML4_POOL       ~> 12582912 >_< ~//~ 0xC00000 (12MB, 16 slots * 4KB = ends at 12648448)
+og d-_-b MEM_FD_TABLE             ~> 12650000 >_< ~//~ 0xC10790 (64 PIDs * 512B = 32KB, ends at 12682768)
+og d-_-b MEM_TRAPFRAME_TABLE      ~> 12700000 >_< ~//~ 0xC1C9C0 (64 PIDs * 768B = 48KB, 64-byte & 16-byte aligned)
+og d-_-b TRAPFRAME_SIZE           ~> 768 >_<
+og d-_-b MEM_RUNQUEUE_TABLE       ~> 12750000 >_< ~//~ 0xC28D30 (4 priority runqueue heads, 64 bytes)
+og d-_-b MEM_KERNEL_STACK_BASE    ~> 3185573888 >_< ~//~ 0xBDE00000 (64 PIDs * 32768B = 2MB, ends at 0xBE000000)
+og d-_-b KERNEL_STACK_SIZE        ~> 32768 >_<
+
+~//~ ── Priority Scheduler Constants (SCHED-01 / M4) ────────────────
+og d-_-b PRIO_REALTIME            ~> 0 >_<
+og d-_-b PRIO_INTERACTIVE         ~> 1 >_<
+og d-_-b PRIO_NORMAL              ~> 2 >_<
+og d-_-b PRIO_BATCH               ~> 3 >_<
+og d-_-b PRIO_NUM_LEVELS          ~> 4 >_<
+
+og d-_-b QUANTUM_REALTIME         ~> 10 >_<  ~//~ 10 ms (10 ticks at 1000 Hz)
+og d-_-b QUANTUM_INTERACTIVE      ~> 20 >_<  ~//~ 20 ms
+og d-_-b QUANTUM_NORMAL           ~> 50 >_<  ~//~ 50 ms
+og d-_-b QUANTUM_BATCH            ~> 100 >_< ~//~ 100 ms
+og d-_-b STARVATION_THRESHOLD     ~> 100 >_< ~//~ 100 ticks without run -> aging boost
+
+~//~ ── Process States (Complete Lifecycle) ─────────────────────────
+og d-_-b PROC_STATE_UNUSED        ~> 0 >_<
+og d-_-b PROC_STATE_RUNNING       ~> 1 >_<
+og d-_-b PROC_STATE_READY         ~> 2 >_<
+og d-_-b PROC_STATE_DONE          ~> 3 >_<
+og d-_-b PROC_STATE_BLOCKED_IRQ   ~> 4 >_<
+og d-_-b PROC_STATE_BLOCKED_EPOLL ~> 5 >_<
+og d-_-b PROC_STATE_SLEEPING      ~> 6 >_<
+og d-_-b PROC_STATE_BLOCKED_CHAN  ~> 7 >_<
+og d-_-b PROC_STATE_ZOMBIE        ~> 8 >_<
+
+~//~ ── io_uring Subsystem Constants (MK-09 & M2) ──────────────────────
+og d-_-b MEM_IORING_SQ_TABLE     ~> 12108288 >_<
+og d-_-b MEM_IORING_CQ_TABLE     ~> 12181504 >_<
+og d-_-b MAX_IORINGS             ~> 16 >_<
+og d-_-b IORING_SQE_SIZE         ~> 64 >_<
+og d-_-b IORING_CQE_SIZE         ~> 32 >_<
+
+og d-_-b IORING_OP_NOP           ~> 0 >_<
+og d-_-b IORING_OP_READ          ~> 1 >_<
+og d-_-b IORING_OP_WRITE         ~> 2 >_<
+og d-_-b IORING_OP_POLL          ~> 3 >_<
+og d-_-b IORING_OP_VMO_MAP       ~> 4 >_<
+og d-_-b IORING_OP_VMO_LOAN      ~> 5 >_<
+og d-_-b IORING_OP_VMO_RECLAIM   ~> 6 >_<
+og d-_-b IORING_OP_FSYNC         ~> 7 >_<
+og d-_-b IORING_OP_NET_SEND      ~> 8 >_<
+og d-_-b IORING_OP_NET_RECV      ~> 9 >_<
+og d-_-b IORING_OP_BLK_READ      ~> 10 >_<
+og d-_-b IORING_OP_BLK_WRITE     ~> 11 >_<
+og d-_-b IORING_OP_IRQ_WAIT      ~> 12 >_<
+og d-_-b IORING_OP_COMPOSITE_BLIT ~> 16 >_<
+
+og d-_-b IORING_CQE_F_BUFFER     ~> 1 >_<
+og d-_-b IORING_CQE_F_MORE       ~> 2 >_<
+
+og d-_-b IORING_SQ_NEED_WAKEUP   ~> 1 >_<
+og d-_-b IORING_SQ_CQ_OVERFLOW   ~> 2 >_<
+
+og d-_-b IORING_REGISTER_BUFFERS ~> 0 >_<
+og d-_-b IORING_UNREGISTER_BUFFERS ~> 1 >_<
+og d-_-b IORING_REGISTER_IRQ     ~> 2 >_<
+
+og d-_-b IORING_SETUP_SQPOLL     ~> 2 >_<
+og d-_-b IORING_SETUP_MPSC       ~> 4 >_<
+og d-_-b IORING_SETUP_COALESCE   ~> 8 >_<
+
+og d-_-b IORING_ENTER_GETEVENTS  ~> 1 >_<
+og d-_-b IORING_ENTER_SQ_WAKEUP  ~> 2 >_<
+
+~//~ ── Microkernel IRQ Syscall Numbers ──────────────────────────────
+og d-_-b SYS_IRQ_ATTACH          ~> 75 >_<
+og d-_-b SYS_IRQ_WAIT            ~> 76 >_<
+og d-_-b SYS_IRQ_ACK             ~> 77 >_<
+og d-_-b PROC_STATE_BLOCKED_IRQ  ~> 4 >_<
+
+~//~ ── File Descriptor Type Constants ─────────────────────────────
+og d-_-b FD_TYPE_UNUSED          ~> 0 >_<
+og d-_-b FD_TYPE_SERIAL          ~> 1 >_<
+og d-_-b FD_TYPE_FILE            ~> 2 >_<
+og d-_-b FD_TYPE_PIPE            ~> 3 >_<
+og d-_-b FD_TYPE_SOCKET          ~> 4 >_<
+og d-_-b TF_OFF_RAX              ~> 0 >_<
+og d-_-b TF_OFF_RBX              ~> 8 >_<
+og d-_-b TF_OFF_RCX              ~> 16 >_<
+og d-_-b TF_OFF_RDX              ~> 24 >_<
+og d-_-b TF_OFF_RSI              ~> 32 >_<
+og d-_-b TF_OFF_RDI              ~> 40 >_<
+og d-_-b TF_OFF_RBP              ~> 48 >_<
+og d-_-b TF_OFF_RSP              ~> 56 >_<
+og d-_-b TF_OFF_RIP              ~> 64 >_<
+og d-_-b TF_OFF_RFLAGS           ~> 72 >_<
+og d-_-b TF_OFF_CS               ~> 80 >_<
+og d-_-b TF_OFF_SS               ~> 88 >_<
+og d-_-b TF_OFF_R8               ~> 96 >_<
+og d-_-b TF_OFF_R9               ~> 104 >_<
+og d-_-b TF_OFF_R10              ~> 112 >_<
+og d-_-b TF_OFF_R11              ~> 120 >_<
+og d-_-b TF_OFF_R12              ~> 128 >_<
+og d-_-b TF_OFF_R13              ~> 136 >_<
+og d-_-b TF_OFF_R14              ~> 144 >_<
+og d-_-b TF_OFF_R15              ~> 152 >_<
+og d-_-b TF_OFF_FS_BASE          ~> 160 >_<
+og d-_-b TF_OFF_GS_BASE          ~> 168 >_<
+og d-_-b TF_OFF_CR3              ~> 176 >_<
+og d-_-b TF_OFF_ERR_CODE         ~> 184 >_<
+og d-_-b TF_OFF_FXSAVE           ~> 192 >_<
+og d-_-b FXSAVE_SIZE             ~> 512 >_<
+og d-_-b TIMER_FREQ_HZ           ~> 1000 >_<
+
+~//~ TrapFrame Scheduler & Thread Metadata (Offsets 704..768)
+og d-_-b TF_OFF_PRIO_CLASS        ~> 704 >_< ~//~ Base priority class (0..3)
+og d-_-b TF_OFF_PRIO_DYNAMIC      ~> 708 >_< ~//~ Dynamic priority class (boosted on aging)
+og d-_-b TF_OFF_QUANTUM           ~> 712 >_< ~//~ Time slice quantum (ticks)
+og d-_-b TF_OFF_TICKS_LEFT        ~> 716 >_< ~//~ Ticks remaining in current quantum
+og d-_-b TF_OFF_SLEEP_DEADLINE    ~> 720 >_< ~//~ Monotonic tick deadline for sleep (u64)
+og d-_-b TF_OFF_WAIT_CHAN         ~> 728 >_< ~//~ Wait channel address / port (u64)
+og d-_-b TF_OFF_AGE_TICKS         ~> 736 >_< ~//~ Starvation aging tick counter
+og d-_-b TF_OFF_VALID             ~> 740 >_< ~//~ TrapFrame valid flag (1=valid, 0=empty)
+og d-_-b TF_OFF_TOTAL_RUN         ~> 744 >_< ~//~ Cumulative execution ticks (u64)
+og d-_-b TF_OFF_KERNEL_RSP0       ~> 752 >_< ~//~ Per-process private kernel stack top (u64)
+og d-_-b TF_OFF_RESERVED          ~> 760 >_< ~//~ Reserved alignment pad (8 bytes)
+
+
+og d-_-b IOMMU_MODE_BYPASS       ~> 0 >_<
+og d-_-b IOMMU_MODE_VTD          ~> 1 >_<
+og d-_-b IOMMU_MODE_SMMUV3       ~> 2 >_<
+og d-_-b IOMMU_MODE_DTT_ACPI     ~> 3 >_<
+og d-_-b IOMMU_MODE_DTT_DTB      ~> 4 >_<
+
+og d-_-b DTT_FLAG_VALID          ~> 1 >_<
+og d-_-b DTT_FLAG_READ           ~> 2 >_<
+og d-_-b DTT_FLAG_WRITE          ~> 4 >_<
+og d-_-b DTT_FLAG_COHERENT       ~> 8 >_<
+og d-_-b DTT_FLAG_64BIT          ~> 16 >_<
+
+og d-_-b MAX_DTT_ENTRIES         ~> 256 >_<
+og d-_-b DTT_ENTRY_SIZE          ~> 32 >_<
+og d-_-b MEM_DTT_TABLE           ~> 10731000 >_<
+
+og d-_-b CACHE_OP_FLUSH          ~> 1 >_<
+og d-_-b CACHE_OP_INVALIDATE     ~> 2 >_<
+og d-_-b CACHE_OP_CLEAN          ~> 3 >_<
+og d-_-b CACHE_BARRIER_ISH       ~> 4 >_<
+
+og d-_-b DMA_BIDIRECTIONAL       ~> 0 >_<
+og d-_-b DMA_TO_DEVICE           ~> 1 >_<
+og d-_-b DMA_FROM_DEVICE         ~> 2 >_<
+og d-_-b DMA_NONE                ~> 3 >_<
+
+og d-_-b MAX_SG_ELEMENTS         ~> 64 >_<
+og d-_-b SG_ENTRY_SIZE           ~> 32 >_<
+og d-_-b MEM_SG_TABLE            ~> 10741000 >_<
+og d-_-b MEM_SG_COUNT            ~> 10749200 >_<
+
+~//~ ── VirtIO-Block Subsystem Constants (DRV-07) ───────────────────
+og d-_-b VIRTIO_VENDOR_ID         ~> 6900 >_<
+og d-_-b VIRTIO_BLK_DEVICE_ID     ~> 4098 >_<
+og d-_-b VIRTIO_BLK_T_IN          ~> 0 >_<
+og d-_-b VIRTIO_BLK_T_OUT         ~> 1 >_<
+og d-_-b VIRTIO_BLK_T_FLUSH       ~> 4 >_<
+og d-_-b VIRTIO_BLK_T_GET_ID      ~> 8 >_<
+
+og d-_-b VIRTIO_BLK_S_OK          ~> 0 >_<
+og d-_-b VIRTIO_BLK_S_IOERR       ~> 1 >_<
+og d-_-b VIRTIO_BLK_S_UNSUPP      ~> 2 >_<
+
+og d-_-b VIRTIO_BLK_F_SIZE_MAX    ~> 2 >_<
+og d-_-b VIRTIO_BLK_F_SEG_MAX     ~> 4 >_<
+og d-_-b VIRTIO_BLK_F_GEOMETRY    ~> 16 >_<
+og d-_-b VIRTIO_BLK_F_RO          ~> 32 >_<
+og d-_-b VIRTIO_BLK_F_BLK_SIZE    ~> 64 >_<
+og d-_-b VIRTIO_BLK_F_FLUSH       ~> 512 >_<
+og d-_-b VIRTIO_BLK_F_MQ          ~> 4194304 >_<
+
+og d-_-b MEM_VIRTIO_BLK_STATE     ~> 23961600 >_<
+og d-_-b MEM_VIRTIO_BLK_REQUESTQ  ~> 23961728 >_<
+og d-_-b MEM_VIRTIO_BLK_REQUESTQ1 ~> 23966720 >_<
+og d-_-b MEM_VIRTIO_BLK_DESC_POOL ~> 23971840 >_<
+og d-_-b MEM_VIRTIO_BLK_DMA_POOL  ~> 23982080 >_<
+og d-_-b MEM_VIRTIO_BLK_BATCH_QUEUE ~> 24002560 >_<
+og d-_-b MEM_VIRTIO_BLK_SCHEDULER ~> 24023040 >_<
+og d-_-b MEM_VIRTIO_BLK_BUFS      ~> 24064000 >_<
+
+og d-_-b VIRTIO_BLK_NUM_DESC      ~> 64 >_<
+og d-_-b VIRTIO_BLK_SECTOR_SIZE   ~> 512 >_<
+og d-_-b VIRTIO_BLK_HDR_SIZE      ~> 16 >_<
+
+~//~ ── VirtIO-Sound Subsystem Constants (DRV-10) ───────────────────
+og d-_-b VIRTIO_SND_DEVICE_ID     ~> 4185 >_<
+
+og d-_-b VIRTIO_SND_R_PCM_INFO       ~> 256 >_<
+og d-_-b VIRTIO_SND_R_PCM_SET_PARAMS ~> 257 >_<
+og d-_-b VIRTIO_SND_R_PCM_PREPARE    ~> 258 >_<
+og d-_-b VIRTIO_SND_R_PCM_START      ~> 259 >_<
+og d-_-b VIRTIO_SND_R_PCM_STOP       ~> 260 >_<
+og d-_-b VIRTIO_SND_R_PCM_RELEASE    ~> 261 >_<
+
+og d-_-b VIRTIO_SND_S_OK          ~> 0 >_<
+og d-_-b VIRTIO_SND_S_BAD_MSG     ~> 1 >_<
+og d-_-b VIRTIO_SND_S_NOT_SUPP    ~> 2 >_<
+og d-_-b VIRTIO_SND_S_IO_ERR      ~> 3 >_<
+
+og d-_-b VIRTIO_SND_PCM_FMT_S8    ~> 0 >_<
+og d-_-b VIRTIO_SND_PCM_FMT_U8    ~> 1 >_<
+og d-_-b VIRTIO_SND_PCM_FMT_S16   ~> 2 >_<
+og d-_-b VIRTIO_SND_PCM_FMT_U16   ~> 3 >_<
+og d-_-b VIRTIO_SND_PCM_FMT_S24   ~> 4 >_<
+og d-_-b VIRTIO_SND_PCM_FMT_U24   ~> 5 >_<
+og d-_-b VIRTIO_SND_PCM_FMT_S32   ~> 6 >_<
+
+og d-_-b VIRTIO_SND_PCM_RATE_22050 ~> 4 >_<
+og d-_-b VIRTIO_SND_PCM_RATE_44100 ~> 6 >_<
+og d-_-b VIRTIO_SND_PCM_RATE_48000 ~> 7 >_<
+
+og d-_-b MEM_VIRTIO_SND_STATE      ~> 11880000 >_<
+og d-_-b MEM_VIRTIO_SND_CONTROLQ   ~> 11881000 >_<
+og d-_-b MEM_VIRTIO_SND_TXQ        ~> 11885000 >_<
+og d-_-b MEM_VIRTIO_SND_RXQ        ~> 11890000 >_<
+og d-_-b MEM_VIRTIO_SND_DMA_POOL   ~> 11892000 >_<
+og d-_-b MEM_VIRTIO_SND_STREAMS    ~> 11895000 >_<
+og d-_-b MEM_VIRTIO_SND_MIXER      ~> 11898000 >_<
+
+~//~ ── UART Serial Port Driver Memory Constants (DRV-03) ─────────────
+og d-_-b MEM_UART_RX_RING            ~> 10730000 >_<
+og d-_-b MEM_UART_TX_RING            ~> 10730256 >_<
+og d-_-b MEM_UART_STATE              ~> 10730640 >_<
+og d-_-b UART_RING_SIZE              ~> 256 >_<
+og d-_-b UART_RING_MASK              ~> 255 >_<
+og d-_-b UART_OFF_RX_HEAD            ~> 0 >_<
+og d-_-b UART_OFF_RX_TAIL            ~> 4 >_<
+og d-_-b UART_OFF_TX_HEAD            ~> 8 >_<
+og d-_-b UART_OFF_TX_TAIL            ~> 12 >_<
+og d-_-b UART_OFF_IED_ID             ~> 16 >_<
+og d-_-b UART_OFF_INIT               ~> 20 >_<
+og d-_-b UART_OFF_VIRTIO_PORT        ~> 24 >_<
+og d-_-b UART_OFF_RX_COUNT           ~> 28 >_<
+
+~//~ ── VirtIO-RNG Hardware Cryptographic Entropy Subsystem Constants (DRV-11) ──
+og d-_-b VIRTIO_RNG_DEVICE_ID        ~> 4100 >_<
+
+og d-_-b MEM_ENTROPY_POOL            ~> 10740000 >_<
+og d-_-b ENTROPY_POOL_SIZE           ~> 256 >_<
+
+og d-_-b MEM_VIRTIO_RNG_STATE        ~> 11970000 >_<
+og d-_-b MEM_VIRTIO_RNG_REQUESTQ     ~> 11970256 >_<
+og d-_-b MEM_VIRTIO_RNG_DESC_POOL    ~> 11971000 >_<
+og d-_-b MEM_VIRTIO_RNG_DMA_POOL     ~> 11972000 >_<
+og d-_-b MEM_VIRTIO_RNG_BUFS         ~> 11974000 >_<
+
+og d-_-b VIRTIO_RNG_BUF_SIZE         ~> 64 >_<
+og d-_-b VIRTIO_RNG_POOL_CAPACITY    ~> 16 >_<
+
+og d-_-b VRNG_OFF_VQ_BASE            ~> 0 >_<
+og d-_-b VRNG_OFF_DMA_POOL           ~> 4 >_<
+og d-_-b VRNG_OFF_ENTROPY_COUNT      ~> 8 >_<
+og d-_-b VRNG_OFF_CSPRNG_SEEDED      ~> 12 >_<
+og d-_-b VRNG_OFF_REQUEST_ACTIVE     ~> 16 >_<
+og d-_-b VRNG_OFF_BYTES_RETRIEVED    ~> 20 >_<
+
+og d-_-b MEM_CSPRNG_KEY              ~> 10740256 >_<
+og d-_-b MEM_CSPRNG_NONCE            ~> 10740288 >_<
+og d-_-b MEM_CSPRNG_ORIG             ~> 10740320 >_<
+og d-_-b MEM_CSPRNG_STATE            ~> 10740384 >_<
+og d-_-b MEM_CSPRNG_BLOCK            ~> 10740448 >_<
+
+~//~ ── VirtIO-Console Subsystem Constants (DRV-12) ───────────────────
+og d-_-b VIRTIO_CONSOLE_VENDOR_ID      ~> 6900 >_<
+og d-_-b VIRTIO_CONSOLE_DEVICE_ID      ~> 4099 >_<
+
+~//~ VirtIO-Console Feature Bits
+og d-_-b VIRTIO_CONSOLE_F_SIZE         ~> 1 >_<
+og d-_-b VIRTIO_CONSOLE_F_MULTIPORT    ~> 2 >_<
+og d-_-b VIRTIO_CONSOLE_F_EMERG_WRITE  ~> 4 >_<
+
+~//~ VirtIO-Console Control Events
+og d-_-b VIRTIO_CONSOLE_DEVICE_READY   ~> 0 >_<
+og d-_-b VIRTIO_CONSOLE_PORT_ADD       ~> 1 >_<
+og d-_-b VIRTIO_CONSOLE_PORT_REMOVE    ~> 2 >_<
+og d-_-b VIRTIO_CONSOLE_PORT_OPEN      ~> 3 >_<
+og d-_-b VIRTIO_CONSOLE_CONSOLE_PORT   ~> 4 >_<
+og d-_-b VIRTIO_CONSOLE_RESIZE         ~> 5 >_<
+og d-_-b VIRTIO_CONSOLE_PORT_NAME      ~> 6 >_<
+
+~//~ VirtIO-Console Multiplexed Port Assignments
+og d-_-b VIRTIO_CONSOLE_PORT_CONSOLE   ~> 0 >_<
+og d-_-b VIRTIO_CONSOLE_PORT_DEBUG     ~> 1 >_<
+og d-_-b VIRTIO_CONSOLE_PORT_SHELL     ~> 2 >_<
+og d-_-b VIRTIO_CONSOLE_MAX_PORTS      ~> 8 >_<
+
+~//~ VirtIO-Console Ring Buffer & State Memory Regions
+og d-_-b MEM_VIRTIO_CONSOLE_STATE      ~> 21820000 >_<
+og d-_-b MEM_VIRTIO_CONSOLE_RING_BUF   ~> 21825000 >_<
+og d-_-b MEM_VIRTIO_CONSOLE_CONTROL_BUF~> 21835000 >_<
+og d-_-b MEM_VIRTIO_CONSOLE_PORT_TABLE ~> 21840000 >_<
+
+og d-_-b MEM_VIRTIO_CONSOLE_PORT0_RX   ~> 21826048 >_<
+og d-_-b MEM_VIRTIO_CONSOLE_PORT0_TX   ~> 21827072 >_<
+og d-_-b MEM_VIRTIO_CONSOLE_PORT1_RX   ~> 21828096 >_<
+og d-_-b MEM_VIRTIO_CONSOLE_PORT1_TX   ~> 21829120 >_<
+og d-_-b MEM_VIRTIO_CONSOLE_PORT2_RX   ~> 21830144 >_<
+og d-_-b MEM_VIRTIO_CONSOLE_PORT2_TX   ~> 21831168 >_<
+
+~//~ Console Global State Field Offsets (MEM_VIRTIO_CONSOLE_STATE)
+og d-_-b CONSOLE_OFF_MMIO_BASE         ~> 0 >_<
+og d-_-b CONSOLE_OFF_STATUS            ~> 4 >_<
+og d-_-b CONSOLE_OFF_NUM_PORTS         ~> 8 >_<
+og d-_-b CONSOLE_OFF_FEATURES          ~> 12 >_<
+og d-_-b CONSOLE_OFF_CONTROL_IED       ~> 16 >_<
+og d-_-b CONSOLE_OFF_ACTIVE_PORT       ~> 20 >_<
+og d-_-b CONSOLE_OFF_PORTS_OPEN_MASK   ~> 24 >_<
+og d-_-b CONSOLE_OFF_RX_BYTES          ~> 28 >_<
+og d-_-b CONSOLE_OFF_TX_BYTES          ~> 32 >_<
+og d-_-b CONSOLE_OFF_IS_PACKED         ~> 36 >_<
+og d-_-b CONSOLE_OFF_CTRL_EVENTS       ~> 40 >_<
+
+~//~ Console Port Table Offsets (MEM_VIRTIO_CONSOLE_PORT_TABLE, 64 bytes per port)
+og d-_-b CONSOLE_PORT_OFF_ID           ~> 0 >_<
+og d-_-b CONSOLE_PORT_OFF_OPEN         ~> 4 >_<
+og d-_-b CONSOLE_PORT_OFF_CONSOLE      ~> 8 >_<
+og d-_-b CONSOLE_PORT_OFF_RX_HEAD      ~> 12 >_<
+og d-_-b CONSOLE_PORT_OFF_RX_TAIL      ~> 16 >_<
+og d-_-b CONSOLE_PORT_OFF_TX_HEAD      ~> 20 >_<
+og d-_-b CONSOLE_PORT_OFF_TX_TAIL      ~> 24 >_<
+og d-_-b CONSOLE_PORT_OFF_IED_ID       ~> 28 >_<
+og d-_-b CONSOLE_PORT_OFF_FIBER_ID      ~> 32 >_<
+og d-_-b CONSOLE_PORT_OFF_RX_RING_BASE ~> 36 >_<
+og d-_-b CONSOLE_PORT_OFF_TX_RING_BASE ~> 40 >_<
+og d-_-b CONSOLE_PORT_OFF_RX_COUNT     ~> 44 >_<
+og d-_-b CONSOLE_PORT_OFF_TX_COUNT     ~> 48 >_<
+og d-_-b CONSOLE_PORT_OFF_VECTOR       ~> 52 >_<
+og d-_-b CONSOLE_PORT_RING_CAP         ~> 1024 >_<
+
+~//~ ── DRV-14: IOMMU DMA Fault & Emergency Bounce Buffer Pool ────────
+og d-_-b MEM_DMA_BOUNCE_META   ~> 14528512 >_<
+og d-_-b MEM_IOMMU_FAULT_LOG   ~> 14528768 >_<
+og d-_-b MEM_DMA_BOUNCE_POOL   ~> 14532608 >_<
+og d-_-b MAX_DMA_BOUNCE_BUFS   ~> 16 >_<
+og d-_-b DMA_BOUNCE_BUF_SIZE   ~> 4096 >_<
+
+~//~ ── DRV-15: Watchdog, Thermal Zone & ACPI Power State Constants ───
+og d-_-b MEM_WATCHDOG_STATE    ~> 11979512 >_<
+og d-_-b MEM_THERMAL_STATE     ~> 11979576 >_<
+og d-_-b MEM_POWER_STATE       ~> 11979640 >_<
+og d-_-b ACPI_POWER_S0         ~> 0 >_<
+og d-_-b ACPI_POWER_S3         ~> 3 >_<
+og d-_-b ACPI_POWER_S5         ~> 5 >_<
+og d-_-b THERMAL_TRIP_PASSIVE  ~> 80000 >_<
+og d-_-b THERMAL_TRIP_CRITICAL ~> 105000 >_<
+
+~//~ ── DRV-16: VirtIO-GPU Async Fence & DMABUF Surface Registry ──────
+og d-_-b MEM_GPU_FENCE_TABLE   ~> 11982000 >_<
+og d-_-b MAX_GPU_FENCES        ~> 32 >_<
+og d-_-b MEM_GPU_NEXT_FENCE_ID ~> 11983024 >_<
+og d-_-b MEM_GPU_BATCH_QUEUE   ~> 11983040 >_<
+og d-_-b MEM_GPU_DMABUF_TABLE  ~> 11984064 >_<
+og d-_-b MAX_GPU_DMABUFS       ~> 16 >_<
+og d-_-b DMABUF_FD_BASE        ~> 400 >_<
+
+~//~ ── POSIX Pipe Ring Buffers & O(1) Process/Futex Tables ───────────
+og d-_-b MEM_PIPE_TABLE        ~> 11987000 >_<
+og d-_-b MEM_PIPE_BUFFERS      ~> 11988000 >_<
+og d-_-b MAX_PIPES             ~> 16 >_<
+og d-_-b PIPE_ENTRY_SIZE       ~> 32 >_<
+og d-_-b PIPE_BUF_SIZE         ~> 512 >_<
+og d-_-b SIGPIPE               ~> 13 >_<
+og d-_-b ERR_EAGAIN            ~> (0 -_- 11) >_<
+og d-_-b ERR_EBADF             ~> (0 -_- 9) >_<
+og d-_-b ERR_EPIPE             ~> (0 -_- 32) >_<
+og d-_-b ERR_ECHILD            ~> (0 -_- 10) >_<
+og d-_-b ERR_EPERM             ~> (0 -_- 1) >_<
+og d-_-b ERR_ENOENT            ~> (0 -_- 2) >_<
+og d-_-b ERR_ESRCH             ~> (0 -_- 3) >_<
+og d-_-b ERR_ENOMEM            ~> (0 -_- 12) >_<
+og d-_-b ERR_EACCES            ~> (0 -_- 13) >_<
+og d-_-b ERR_EBUSY             ~> (0 -_- 16) >_<
+og d-_-b ERR_EEXIST            ~> (0 -_- 17) >_<
+og d-_-b ERR_ENOTDIR           ~> (0 -_- 20) >_<
+og d-_-b ERR_EISDIR            ~> (0 -_- 21) >_<
+og d-_-b ERR_ENOSPC            ~> (0 -_- 28) >_<
+og d-_-b ERR_ENOSYS            ~> (0 -_- 38) >_<
+og d-_-b ERR_ENOTEMPTY         ~> (0 -_- 39) >_<
+og d-_-b SYSCALL_OK            ~> 0 >_<
+og d-_-b USER_SPACE_LIMIT      ~> 140737488355327 >_<
+og d-_-b USER_STANDALONE_VMA_BASE ~> 805306368 >_<    ~//~ 0x3000_0000
+og d-_-b USER_STANDALONE_VMA_END  ~> 1610612736 >_<   ~//~ 0x6000_0000
+og d-_-b USER_BRK_DEFAULT_BASE    ~> 939524096 >_<    ~//~ 0x3800_0000
+og d-_-b USER_BRK_MAX_SPAN        ~> 67108864 >_<     ~//~ 64 MiB max user heap
+og d-_-b USER_HIGH_SPACE_BASE     ~> 274877906944 >_< ~//~ 0x0000_0040_0000_0000
+og d-_-b KERNEL_LOW_RSVD_END      ~> 1879048192 >_<   ~//~ 0x7000_0000
+og d-_-b KERNEL_BUDDY_MAP_BASE    ~> 1879048192 >_<   ~//~ 0x7000_0000
+og d-_-b KERNEL_BUDDY_MAP_END     ~> 2415919104 >_<   ~//~ 0x9000_0000
+og d-_-b KERNEL_HIGH_ARENA_END    ~> 3170893824 >_<   ~//~ 0xBD00_0000
+og d-_-b KERNEL_MMIO_32_END       ~> 4294967296 >_<   ~//~ 0x1_0000_0000
+
+og d-_-b CPU_SEC_WP             ~> 1 >_<
+og d-_-b CPU_SEC_NXE            ~> 2 >_<
+og d-_-b CPU_SEC_SMEP           ~> 4 >_<
+og d-_-b CPU_SEC_SMAP           ~> 8 >_<
+og d-_-b CPU_SEC_UMIP           ~> 16 >_<
+og d-_-b CPU_SEC_PGE            ~> 32 >_<
+og d-_-b CPU_SEC_IOPB_LOCKED    ~> 64 >_<
+og d-_-b CPU_SEC_SWAPGS_GUARDED ~> 128 >_<
+og d-_-b CPU_SEC_NULL_UNMAPPED  ~> 256 >_<
+og d-_-b CPU_SEC_WX_CLEAN       ~> 512 >_<
+
+og d-_-b MEM_FUTEX_TABLE       ~> 11996500 >_<
+og d-_-b MAX_FUTEX_WAITERS     ~> 64 >_<
+og d-_-b FUTEX_ENTRY_SIZE      ~> 32 >_<
+og d-_-b FUTEX_WAIT            ~> 0 >_<
+og d-_-b FUTEX_WAKE            ~> 1 >_<
+og d-_-b FUTEX_REQUEUE         ~> 3 >_<
+og d-_-b FUTEX_LOCK_PI         ~> 6 >_<
+og d-_-b FUTEX_UNLOCK_PI       ~> 7 >_<
+
+og d-_-b MEM_PID_SLOT_MAP      ~> 11998600 >_<
+og d-_-b MEM_PID_SANDBOX_MAP   ~> 11998900 >_<
+og d-_-b MEM_PID_GEN_TABLE     ~> 11999488 >_<
+
+~//~ ── ARM Nested Virtualization & Shadow Page Tables ────────────────
+og d-_-b MEM_ARM_NV_STATE         ~> 3177250816 >_<
+og d-_-b MEM_ARM_NV_L0_S2_ROOT    ~> 3177254912 >_<
+og d-_-b MEM_ARM_NV_L1_S2_ROOT    ~> 3177259008 >_<
+og d-_-b MEM_ARM_NV_SHADOW_ROOT   ~> 3177263104 >_<
+og d-_-b MEM_ARM_NV_PAGE_POOL     ~> 3177267200 >_<
+og d-_-b ARM_NV_MAX_SHADOW_PAGES  ~> 1536 >_<
+og d-_-b ARM_NV_L1_BASE_PA        ~> 2147483648 >_<  ~//~ 0x80000000
+og d-_-b ARM_NV_L1_LIMIT_PA       ~> 3221225472 >_<  ~//~ 0xC0000000
+og d-_-b ARM_NV_L0_HYP_BASE       ~> 1073741824 >_<  ~//~ 0x40000000
+og d-_-b ARM_NV_L0_HYP_LIMIT      ~> 1342177280 >_<  ~//~ 0x50000000
+og d-_-b ARM_NV_SECURE_MON_BASE   ~> 0 >_<
+og d-_-b ARM_NV_SECURE_MON_LIMIT  ~> 268435456 >_<   ~//~ 0x10000000
+
+~//~ ── x86-64 Nested Virtualization & EPT Page Tables ────────────────
+og d-_-b MEM_X86_NV_STATE         ~> 3170893824 >_<
+og d-_-b MEM_X86_NV_L0_EPT_ROOT   ~> 3170897920 >_<
+og d-_-b MEM_X86_NV_L1_EPT_ROOT   ~> 3170902016 >_<
+og d-_-b MEM_X86_NV_SHADOW_ROOT   ~> 3170906112 >_<
+og d-_-b MEM_X86_NV_PAGE_POOL     ~> 3170910208 >_<
+og d-_-b X86_NV_MAX_SHADOW_PAGES  ~> 1536 >_<
+og d-_-b X86_NV_L1_BASE_PA        ~> 1073741824 >_<  ~//~ 0x40000000
+og d-_-b X86_NV_L1_LIMIT_PA       ~> 2147483648 >_<  ~//~ 0x80000000
+og d-_-b X86_NV_L0_HYP_BASE       ~> 268435456 >_<   ~//~ 0x10000000
+og d-_-b X86_NV_L0_HYP_LIMIT      ~> 285212672 >_<   ~//~ 0x11000000
+og d-_-b X86_NV_SMM_BASE          ~> 655360 >_<      ~//~ 0xA0000
+og d-_-b X86_NV_SMM_LIMIT         ~> 1048576 >_<     ~//~ 0x100000
+
+~//~ ── Shared Nested Virtualization Offsets & Error Codes ────────────
+og d-_-b PAGE_SIZE_4K             ~> 4096 >_<
+og d-_-b PAGE_MASK_4K             ~> (0 -_- 4096) >_<
+og d-_-b NV_OFF_INIT              ~> 0 >_<
+og d-_-b NV_OFF_RESOLVED          ~> 8 >_<
+og d-_-b NV_OFF_FAST_HITS         ~> 16 >_<
+og d-_-b NV_OFF_FAULTS            ~> 24 >_<
+og d-_-b NV_OFF_WP_TRAPS          ~> 32 >_<
+og d-_-b NV_OFF_TLB_INVALS        ~> 40 >_<
+og d-_-b NV_OFF_SHADOW_PAGES      ~> 48 >_<
+og d-_-b NV_OFF_WP_COUNT          ~> 56 >_<
+og d-_-b NV_OFF_WP_FRAMES         ~> 64 >_<
+og d-_-b NV_SUCCESS               ~> 0 >_<
+og d-_-b ERR_NV_ISOLATION         ~> (0 -_- 1) >_<
+og d-_-b ERR_NV_ESCALATION        ~> (0 -_- 2) >_<
+og d-_-b ERR_NV_TRANS_FAULT       ~> (0 -_- 3) >_<
+og d-_-b ERR_NV_WP_TRAP           ~> (0 -_- 4) >_<
+og d-_-b ERR_NV_QUOTA             ~> (0 -_- 5) >_<
+
+~//~ ── NVMe 1.4 PCIe & xHCI USB 3.0 Backing Regions (4 KiB Aligned) ──
+og d-_-b MEM_NVME_BAR0            ~> 23500000 >_<
+og d-_-b MEM_NVME_ASQ             ~> 23511040 >_< ~//~ 0x166C000 (4 KiB aligned)
+og d-_-b MEM_NVME_ACQ             ~> 23515136 >_< ~//~ 0x166D000 (4 KiB aligned)
+og d-_-b MEM_NVME_IOSQ            ~> 23519232 >_< ~//~ 0x166E000 (4 KiB aligned)
+og d-_-b MEM_NVME_IOCQ            ~> 23523328 >_< ~//~ 0x166F000 (4 KiB aligned)
+og d-_-b MEM_NVME_STATE           ~> 23530000 >_<
+og d-_-b MEM_NVME_DISK_BASE       ~> 22941696 >_<
+og d-_-b MEM_XHCI_BAR0            ~> 23600000 >_<
+og d-_-b MEM_XHCI_DCBAA           ~> 23609344 >_< ~//~ 0x1684000 (4 KiB aligned)
+og d-_-b MEM_XHCI_CMD_RING        ~> 23613440 >_< ~//~ 0x1685000 (4 KiB aligned)
+og d-_-b MEM_XHCI_EVT_RING        ~> 23617536 >_< ~//~ 0x1686000 (4 KiB aligned)
+og d-_-b MEM_XHCI_ERST            ~> 23621632 >_< ~//~ 0x1687000 (4 KiB aligned)
+og d-_-b MEM_XHCI_STATE           ~> 23630000 >_<
+og d-_-b MEM_XHCI_HID_REPORT      ~> 23631000 >_<
+
+~//~ ── Canonical Process, Daemon & User Address Layout SSOT (H.3) ───
+og d-_-b KERNEL_TABLE_WINDOW_START ~> 8388608 >_<
+og d-_-b KERNEL_TABLE_WINDOW_END   ~> 27262976 >_<
+og d-_-b PROC_MAX_COUNT           ~> 64 >_<
+og d-_-b PROC_OFF_PID             ~> 0 >_<
+og d-_-b PROC_OFF_STATE           ~> 4 >_<
+og d-_-b PROC_OFF_NAME            ~> 8 >_<
+og d-_-b PROC_OFF_BRK_BASE        ~> 40 >_<
+og d-_-b PROC_OFF_EXIT_CODE       ~> 44 >_<
+og d-_-b PROC_OFF_BRK_CUR         ~> 48 >_<
+og d-_-b PROC_OFF_PML4_SLOT       ~> 52 >_<
+og d-_-b PROC_OFF_PORT_ID         ~> 56 >_<
+og d-_-b PROC_OFF_PARENT_PID      ~> 60 >_<
+og d-_-b MEM_FS_SERVER            ~> 8587264 >_<
+og d-_-b FS_SERVER_OFF_RUNNING    ~> 0 >_<
+og d-_-b FS_SERVER_OFF_PORT       ~> 4 >_<
+og d-_-b FS_SERVER_OFF_CAP        ~> 8 >_<
+og d-_-b FS_SERVER_OFF_PID        ~> 16 >_<
+og d-_-b FS_SERVER_OFF_REQ_COUNT  ~> 20 >_<
+og d-_-b FS_SERVER_OFF_ERR_COUNT  ~> 24 >_<
+og d-_-b MEM_VS6_DBG_STATE        ~> 8488256 >_<
+og d-_-b MEM_VS6_DEBUG_STATE      ~> 8488256 >_<
+og d-_-b MEM_USB_DRV_STATE        ~> 8487500 >_<
+og d-_-b USER_CODE_BASE           ~> 805306368 >_<  ~//~ 0x3000_0000 (standalone user PML4)
+og d-_-b USER_STACK_TOP           ~> 1073737728 >_< ~//~ 0x3FFF_F000
+og d-_-b USER_STACK_PAGES         ~> 4 >_<
+og d-_-b SANDBOX_W3_ARCH_PRCTL    ~> 1073741824 >_< ~//~ dedicated w3 bit 30 for SYS_ARCH_PRCTL
+og d-_-b ADDRSPACE_SLOT_COUNT_ADDR ~> 8600000 >_<
+og d-_-b NO_PML4_SLOT_U32         ~> 4294967295 >_<
+og d-_-b HOST_NET_BUF_SIZE        ~> 2048 >_<
+
+~//~ ── Syscall Service Discovery & FS Capability Badge Bitmasks ──────
+og d-_-b SYS_PORT_LOOKUP          ~> 92 >_<
+og d-_-b SERVICE_ID_FS            ~> 1 >_<
+og d-_-b FS_BADGE_READ            ~> 1 >_<
+og d-_-b FS_BADGE_WRITE           ~> 2 >_<
+og d-_-b FS_BADGE_DELETE          ~> 4 >_<
+og d-_-b FS_BADGE_ADMIN           ~> 8 >_<
+og d-_-b FS_BADGE_RW              ~> 7 >_<
+
+

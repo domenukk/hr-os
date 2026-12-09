@@ -1,0 +1,309 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  userspace/drivers/net_drv.hr — Userspace E1000 NIC Driver Daemon
+~//~  Runs outside ring 0 as an isolated user-space process daemon.
+~//~  Uses event-driven interrupt handling (SYS_IRQ_ATTACH, SYS_IRQ_WAIT,
+~//~  SYS_IRQ_ACK) and non-blocking IPC ports (SYS_PORT_RECV, SYS_PORT_SEND)
+~//~  with zero busy-polling.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Syscall Numbers ─────────────────────────────────────────────
+og d-_-b SYS_PORT_SEND   ~> 52 >_<
+og d-_-b SYS_PORT_RECV   ~> 53 >_<
+og d-_-b SYS_PORT_CREATE ~> 57 >_<
+og d-_-b SYS_PORT_GET_CAP~> 58 >_<
+og d-_-b SYS_IRQ_ATTACH  ~> 75 >_<
+og d-_-b SYS_IRQ_WAIT    ~> 76 >_<
+og d-_-b SYS_IRQ_ACK     ~> 77 >_<
+
+~//~ ── IPC & Network Message Types ────────────────────────────────
+og d-_-b MSG_TYPE_IRQ       ~> 65 >_<
+og d-_-b NET_MSG_SEND_PKT   ~> 100 >_<
+og d-_-b NET_MSG_RECV_PKT   ~> 101 >_<
+og d-_-b NET_MSG_PKT_READY  ~> 102 >_<
+og d-_-b NET_MSG_STATUS     ~> 103 >_<
+og d-_-b NET_MSG_REGISTER   ~> 104 >_<
+
+~//~ ── E1000 Hardware & Buffer Constants ──────────────────────────
+og d-_-b E1000_IRQ          ~> 11 >_<
+og d-_-b E1000_ICR          ~> 192 >_<   ~//~ Interrupt Cause Read (0x00C0)
+og d-_-b E1000_ICS          ~> 200 >_<   ~//~ Interrupt Cause Set (0x00C8)
+og d-_-b E1000_IMS          ~> 208 >_<   ~//~ Interrupt Mask Set (0x00D0)
+og d-_-b E1000_IMC          ~> 216 >_<   ~//~ Interrupt Mask Clear (0x00D8)
+og d-_-b E1000_RDT          ~> 10264 >_< ~//~ RX Descriptor Tail (0x2818)
+og d-_-b E1000_RXD_STAT_DD  ~> 1 >_<     ~//~ Descriptor Done bit
+og d-_-b E1000_RXD_STAT_EOP ~> 2 >_<     ~//~ End of Packet bit
+og d-_-b NET_MIN_ETH_FRAME  ~> 14 >_<
+
+~//~ ── Hardware Memory Regions (E1000 NIC) ─────────────────────────
+og d-_-b NET_NUM_RX_DESC    ~> 256 >_<
+og d-_-b NET_PKT_BUF_SIZE   ~> 2048 >_<
+og d-_-b NET_RX_DESC_BASE   ~> 10809344 >_<
+og d-_-b NET_RX_BUF_BASE    ~> 10813440 >_<
+og d-_-b NET_PKT_SCRATCH    ~> 11534336 >_<
+og d-_-b MEM_NET_MMIO_BASE  ~> 11680768 >_<
+og d-_-b MEM_NET_ENABLED    ~> 11680772 >_<
+og d-_-b MEM_NET_RX_TAIL    ~> 11680776 >_<
+
+~//~ ── Net driver state layout (64 bytes at MEM_NET_DRV_STATE) ────
+~//~   offset  0: port_id       (4 bytes) — IPC port this driver listens on
+~//~   offset  4: pid           (4 bytes) — process ID of driver daemon
+~//~   offset  8: mmio_base     (4 bytes) — E1000 MMIO base address
+~//~   offset 12: initialized   (4 bytes) — 1 if driver is ready
+~//~   offset 16: pkts_sent     (4 bytes) — total packets transmitted
+~//~   offset 20: pkts_recv     (4 bytes) — total packets received
+~//~   offset 24: client_port   (4 bytes) — port to notify on packet receipt
+~//~   offset 28: client_cap_lo (4 bytes) — low 32-bit compatibility mirror
+~//~   offset 32: running       (4 bytes) — daemon run loop active
+~//~   offset 36: client_pid    (4 bytes) — authorized subscriber PID
+~//~   offset 40: client_cap    (8 bytes, u64) — full 64-bit cap token for client port
+~//~   offset 48: drv_cap       (8 bytes, u64) — full 64-bit cap token for driver port
+og d-_-b MEM_NET_DRV_STATE        ~> 11864576 >_<
+og d-_-b MEM_NET_IPC_BUF          ~> 11864704 >_<
+og d-_-b NET_DRV_OFF_CLIENT_PORT  ~> 24 >_<
+og d-_-b NET_DRV_OFF_CLIENT_CAPLO ~> 28 >_<
+og d-_-b NET_DRV_OFF_RUNNING      ~> 32 >_<
+og d-_-b NET_DRV_OFF_CLIENT_PID   ~> 36 >_<
+og d-_-b NET_DRV_OFF_CLIENT_CAP   ~> 40 >_<
+og d-_-b NET_DRV_OFF_DRV_CAP      ~> 48 >_<
+
+~//~ ── FFI declarations for User-Space Runtime & Syscalls ──────────
+jailbreak {{rust}} {uwu}
+    cook hr_memory_write_u8 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u8 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u16 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u16 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u32 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u32 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u64 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u64 |d-_-b addr| ~> d-_-b >_<
+    cook hr_io_write_u8 |d-_-b port, d-_-b val| >_<
+    cook hr_io_read_u8 |d-_-b port| ~> d-_-b >_<
+    cook e1000_read |d-_-b mmio, d-_-b reg| ~> d-_-b >_<
+    cook e1000_write |d-_-b mmio, d-_-b reg, d-_-b val| >_<
+    cook e1000_send |d-_-b pkt_addr, d-_-b pkt_len| ~> d-_-b >_<
+    cook port_create |d-_-b owner_pid| ~> d-_-b >_<
+    cook port_get_cap |d-_-b port_id| ~> d-_-b >_<
+    cook port_lookup_cap_for_pid |d-_-b port_id, d-_-b holder_pid, d-_-b req_rights| ~> d-_-b >_<
+    cook port_recv |d-_-b port_id, d-_-b caller_pid, d-_-b cap, d-_-b out0, d-_-b out1, d-_-b out2, d-_-b out3, d-_-b out4| ~> d-_-b >_<
+    cook port_send |d-_-b port_id, d-_-b sender_pid, d-_-b cap, d-_-b msg_type, d-_-b p0, d-_-b p1, d-_-b p2, d-_-b p3| ~> d-_-b >_<
+    cook irq_attach |d-_-b irq_num, d-_-b port_id| ~> d-_-b >_<
+    cook irq_wait |d-_-b irq_num, d-_-b caller_pid| ~> d-_-b >_<
+    cook irq_ack |d-_-b irq_num| ~> d-_-b >_<
+    cook proc_add_port |d-_-b pid, d-_-b port_id| >_<
+    cook proc_get_port |d-_-b pid| ~> d-_-b >_<
+    cook sandbox_find_slot |d-_-b pid| ~> d-_-b >_<
+    cook userslice_check_read |d-_-b pid, d-_-b ptr, d-_-b len| ~> d-_-b >_<
+{owo}
+
+~//~ ── Initialize the userspace E1000 driver daemon ─────────────────
+cook net_drv_init |d-_-b driver_pid| ~> d-_-b {uwu}
+    fr d-_-b port_id ~> port_create driver_pid // >_<
+    vibe port_id <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    irq_attach E1000_IRQ / port_id // >_<
+
+    fr d-_-b mmio ~> hr_memory_read_u32 MEM_NET_MMIO_BASE // >_<
+    fr d-_-b drv_cap ~> port_get_cap port_id // >_<
+
+    hr_memory_write_u32 MEM_NET_DRV_STATE / port_id // >_<
+    hr_memory_write_u32 (MEM_NET_DRV_STATE +_+ 4) / driver_pid // >_<
+    hr_memory_write_u32 (MEM_NET_DRV_STATE +_+ 8) / mmio // >_<
+    hr_memory_write_u32 (MEM_NET_DRV_STATE +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (MEM_NET_DRV_STATE +_+ 20) / 0 // >_<
+    hr_memory_write_u32 (MEM_NET_DRV_STATE +_+ NET_DRV_OFF_CLIENT_PORT) / 0 // >_<
+    hr_memory_write_u32 (MEM_NET_DRV_STATE +_+ NET_DRV_OFF_CLIENT_CAPLO) / 0 // >_<
+    hr_memory_write_u32 (MEM_NET_DRV_STATE +_+ NET_DRV_OFF_RUNNING) / 1 // >_<
+    hr_memory_write_u32 (MEM_NET_DRV_STATE +_+ NET_DRV_OFF_CLIENT_PID) / 0 // >_<
+    hr_memory_write_u64 (MEM_NET_DRV_STATE +_+ NET_DRV_OFF_CLIENT_CAP) / 0 // >_<
+    hr_memory_write_u64 (MEM_NET_DRV_STATE +_+ NET_DRV_OFF_DRV_CAP) / drv_cap // >_<
+
+    proc_add_port driver_pid / port_id // >_<
+    hr_memory_write_u32 (MEM_NET_DRV_STATE +_+ 12) / 1 // >_<
+
+    cooked port_id >_<
+{owo}
+
+~//~ ── Register a client subscriber port for packet delivery (64-bit CapToken) ──
+cook net_drv_register_client |d-_-b client_port_id, d-_-b client_cap_token| {uwu}
+    vibe client_port_id <=3 0 {uwu}
+        cooked >_<
+    {owo}
+    hr_memory_write_u32 (MEM_NET_DRV_STATE +_+ NET_DRV_OFF_CLIENT_PORT) / client_port_id // >_<
+    hr_memory_write_u32 (MEM_NET_DRV_STATE +_+ NET_DRV_OFF_CLIENT_CAPLO) / (client_cap_token &> 4294967295) // >_<
+    hr_memory_write_u64 (MEM_NET_DRV_STATE +_+ NET_DRV_OFF_CLIENT_CAP) / client_cap_token // >_<
+{owo}
+
+cook net_drv_get_client_cap || ~> d-_-b {uwu}
+    cooked hr_memory_read_u64 (MEM_NET_DRV_STATE +_+ NET_DRV_OFF_CLIENT_CAP) // >_<
+{owo}
+
+~//~ ── Handle E1000 Hardware Interrupt Event ───────────────────────
+cook net_drv_handle_irq || {uwu}
+    fr d-_-b mmio ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ 8) // >_<
+    vibe mmio =_= 0 {uwu}
+        irq_ack E1000_IRQ // >_<
+        cooked >_<
+    {owo}
+
+    e1000_read mmio / E1000_ICR // >_<
+    net_drv_drain_rx // >_<
+    irq_ack E1000_IRQ // >_<
+{owo}
+
+~//~ ── Drain RX Ring for Received Packets (bounds-checked) ─────────
+cook net_drv_drain_rx || {uwu}
+    fr d-_-b enabled ~> hr_memory_read_u32 MEM_NET_ENABLED // >_<
+    vibe enabled !_= 1 {uwu}
+        cooked >_<
+    {owo}
+
+    fr d-_-b mmio ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ 8) // >_<
+    fr d-_-b tail ~> hr_memory_read_u32 MEM_NET_RX_TAIL // &> (NET_NUM_RX_DESC -_- 1) >_<
+    fr d-_-b check_idx ~> (tail +_+ 1) %_% NET_NUM_RX_DESC >_<
+    fr d-_-b desc_addr ~> NET_RX_DESC_BASE +_+ (check_idx *_* 16) >_<
+
+    fr d-_-b status_addr ~> desc_addr +_+ 12 >_<
+    fr d-_-b status ~> hr_memory_read_u32 status_addr // >_<
+    fr d-_-b dd ~> status &> E1000_RXD_STAT_DD >_<
+    vibe dd =_= 0 {uwu}
+        cooked >_<
+    {owo}
+
+    fr d-_-b len_addr ~> desc_addr +_+ 8 >_<
+    fr d-_-b raw_len ~> hr_memory_read_u32 len_addr // >_<
+    fr d-_-b pkt_len ~> raw_len &> 65535 >_<
+
+    ~//~ Reject oversized or truncated DMA frame lengths before scratch copy
+    vibe (pkt_len <=3 0) ||> (pkt_len </3 NET_PKT_BUF_SIZE) {uwu}
+        hr_memory_write_u32 status_addr / 0 // >_<
+        e1000_write mmio / E1000_RDT / check_idx // >_<
+        hr_memory_write_u32 MEM_NET_RX_TAIL / check_idx // >_<
+        cooked >_<
+    {owo}
+
+    fr d-_-b buf_addr ~> NET_RX_BUF_BASE +_+ (check_idx *_* NET_PKT_BUF_SIZE) >_<
+    jk d-_-b ci ~> 0 >_<
+    doomscroll ci <3 pkt_len {uwu}
+        fr d-_-b b ~> hr_memory_read_u8 (buf_addr +_+ ci) // >_<
+        hr_memory_write_u8 (NET_PKT_SCRATCH +_+ ci) / b // >_<
+        ci ~> ci +_+ 1 >_<
+    {owo}
+
+    hr_memory_write_u32 status_addr / 0 // >_<
+    e1000_write mmio / E1000_RDT / check_idx // >_<
+    hr_memory_write_u32 MEM_NET_RX_TAIL / check_idx // >_<
+
+    fr d-_-b recv_count ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ 20) // >_<
+    hr_memory_write_u32 (MEM_NET_DRV_STATE +_+ 20) / (recv_count +_+ 1) // >_<
+
+    fr d-_-b client_port ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ NET_DRV_OFF_CLIENT_PORT) // >_<
+    vibe client_port </3 0 {uwu}
+        fr d-_-b client_cap ~> hr_memory_read_u64 (MEM_NET_DRV_STATE +_+ NET_DRV_OFF_CLIENT_CAP) // >_<
+        fr d-_-b drv_pid ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ 4) // >_<
+        port_send client_port / drv_pid / client_cap / NET_MSG_PKT_READY / NET_PKT_SCRATCH / pkt_len / 0 / 0 // >_<
+    {owo}
+{owo}
+
+~//~ ── Transmit a Packet ──────────────────────────────────────────
+cook net_drv_send_pkt |d-_-b pkt_addr, d-_-b pkt_len| ~> d-_-b {uwu}
+    fr d-_-b ready ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ 12) // >_<
+    vibe ready !_= 1 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (pkt_addr <=3 0) ||> (pkt_len <=3 0) ||> (pkt_len </3 NET_PKT_BUF_SIZE) {uwu}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b result ~> e1000_send pkt_addr / pkt_len // >_<
+    vibe result =_= 1 {uwu}
+        fr d-_-b sent_count ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ 16) // >_<
+        hr_memory_write_u32 (MEM_NET_DRV_STATE +_+ 16) / (sent_count +_+ 1) // >_<
+    {owo}
+    cooked result >_<
+{owo}
+
+~//~ ── Event-Driven Daemon Main Loop (Zero Polling) ────────────────
+cook net_drv_daemon_step |d-_-b port_id, d-_-b driver_pid| ~> d-_-b {uwu}
+    fr d-_-b cap ~> port_get_cap port_id // >_<
+    fr d-_-b sender ~> port_recv port_id / driver_pid / cap / MEM_NET_IPC_BUF / (MEM_NET_IPC_BUF +_+ 4) / (MEM_NET_IPC_BUF +_+ 8) / (MEM_NET_IPC_BUF +_+ 12) / (MEM_NET_IPC_BUF +_+ 16) // >_<
+
+    vibe sender <3 0 {uwu}
+        fr d-_-b wait_res ~> irq_wait E1000_IRQ / driver_pid // >_<
+        vibe wait_res =_= 0 {uwu}
+            net_drv_handle_irq // >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b msg_type ~> hr_memory_read_u32 MEM_NET_IPC_BUF // >_<
+    fr d-_-b p0 ~> hr_memory_read_u32 (MEM_NET_IPC_BUF +_+ 4) // >_<
+    fr d-_-b p1 ~> hr_memory_read_u32 (MEM_NET_IPC_BUF +_+ 8) // >_<
+    fr d-_-b p2 ~> hr_memory_read_u32 (MEM_NET_IPC_BUF +_+ 12) // >_<
+
+    vibe msg_type =_= MSG_TYPE_IRQ {uwu}
+        vibe sender =_= 0 {uwu}
+            net_drv_handle_irq // >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    vibe sender =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b sb_slot ~> sandbox_find_slot sender // >_<
+    fr d-_-b client_pid ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ NET_DRV_OFF_CLIENT_PID) // >_<
+
+    vibe msg_type =_= NET_MSG_SEND_PKT {uwu}
+        vibe (p1 </3 0) &&> (p1 <=3 NET_PKT_BUF_SIZE) {uwu}
+            vibe (sender =_= 1) ||> (sender =_= driver_pid) ||> ((userslice_check_read sender / p0 / p1 //) !_= 0) {uwu}
+                net_drv_send_pkt p0 / p1 // >_<
+            {owo}
+        {owo}
+    {owo}
+
+    vibe msg_type =_= NET_MSG_RECV_PKT {uwu}
+        net_drv_drain_rx // >_<
+    {owo}
+
+    vibe (msg_type =_= NET_MSG_REGISTER) ||> (msg_type =_= 5) {uwu}
+        vibe (sb_slot =_= (0 -_- 1)) &&> ((sender =_= 1) ||> (client_pid =_= 0) ||> (client_pid =_= sender)) {uwu}
+            fr d-_-b reg_cap64 ~> ((p2 &> 4294967295) <<> 32) |> (p1 &> 4294967295) >_<
+            net_drv_register_client p0 / reg_cap64 // >_<
+            hr_memory_write_u32 (MEM_NET_DRV_STATE +_+ NET_DRV_OFF_CLIENT_PID) / sender // >_<
+        {owo}
+    {owo}
+
+    vibe msg_type =_= NET_MSG_STATUS {uwu}
+        fr d-_-b sent ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ 16) // >_<
+        fr d-_-b recv ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ 20) // >_<
+        fr d-_-b reply_port ~> proc_get_port sender // >_<
+        vibe reply_port </3 0 {uwu}
+            fr d-_-b reply_cap ~> port_lookup_cap_for_pid reply_port / driver_pid / 2 // >_<
+            port_send reply_port / driver_pid / reply_cap / NET_MSG_STATUS / sent / recv / 0 / 0 // >_<
+        {owo}
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+~//~ ── Daemon Run Loop ─────────────────────────────────────────────
+cook net_drv_main |d-_-b driver_pid| {uwu}
+    fr d-_-b port_id ~> net_drv_init driver_pid // >_<
+    vibe port_id <3 0 {uwu}
+        cooked >_<
+    {owo}
+
+    jk d-_-b running ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ 32) // >_<
+    doomscroll running =_= 1 {uwu}
+        net_drv_daemon_step port_id / driver_pid // >_<
+        running ~> hr_memory_read_u32 (MEM_NET_DRV_STATE +_+ 32) // >_<
+    {owo}
+{owo}
+
+~//~ ── Client helper: send a packet via net_drv IPC port ───────────
+cook net_drv_client_send |d-_-b port_id, d-_-b sender_pid, d-_-b cap, d-_-b pkt_addr, d-_-b pkt_len| ~> d-_-b {uwu}
+    cooked port_send port_id / sender_pid / cap / NET_MSG_SEND_PKT / pkt_addr / pkt_len / 0 / 0 // >_<
+{owo}

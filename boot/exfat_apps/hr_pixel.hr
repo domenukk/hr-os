@@ -1,0 +1,144 @@
+~//~ ══════════════════════════════════════════════════════════════
+~//~  HR-OS Pixel Art & Sprite Designer (.hrapp)
+~//~  8x8 Sprite Matrix + ExFAT VFS Export
+~//~ ══════════════════════════════════════════════════════════════
+
+app hr_pixel {
+  name: "HR Pixel Studio",
+  subtitle: "8x8 Icon & Sprite Editor",
+  category: "Graphics",
+  icon_bg: "#8b5cf6",
+  permissions: ["ui", "vfs:write"],
+  width: 460,
+  height: 370,
+
+  ui: `
+    <div class="px-root">
+      <div class="px-top">
+        <span class="px-title">HR Pixel Art Studio (8x8 Sprite)</span>
+        <button class="px-btn" id="px-save-btn">Export to VFS</button>
+      </div>
+      <div class="px-palette" id="px-palette">
+        <span class="px-swatch" data-color="#38bdf8" style="background-color:#38bdf8;"></span>
+        <span class="px-swatch" data-color="#4ade80" style="background-color:#4ade80;"></span>
+        <span class="px-swatch" data-color="#facc15" style="background-color:#facc15;"></span>
+        <span class="px-swatch" data-color="#f43f5e" style="background-color:#f43f5e;"></span>
+        <span class="px-swatch" data-color="#a855f7" style="background-color:#a855f7;"></span>
+        <span class="px-swatch" data-color="#ffffff" style="background-color:#ffffff;"></span>
+        <span class="px-swatch" data-color="#0f172a" style="background-color:#0f172a;"></span>
+      </div>
+      <div class="px-board" id="px-board"></div>
+      <div class="px-status" id="hr-app-output">Select a swatch and click cells to paint sprite.</div>
+    </div>
+  `,
+
+  style: `
+    .px-root {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      padding: 12px;
+      background-color: #0b0f19;
+      color: #f8fafc;
+      box-sizing: border-box;
+    }
+    .px-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .px-title { font-size: 14px; font-weight: bold; color: #c084fc; }
+    .px-btn {
+      background-color: #7c3aed;
+      color: #ffffff;
+      border: 1px solid #6d28d9;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    .px-palette {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .px-swatch {
+      width: 22px;
+      height: 18px;
+      border: 2px solid #cbd5e1;
+      cursor: pointer;
+      display: inline-block;
+    }
+    .px-board {
+      display: flex;
+      flex-wrap: wrap;
+      width: 192px;
+      height: 192px;
+      border: 1px solid #475569;
+      margin: 0 auto 10px auto;
+      background-color: #0f172a;
+    }
+    .px-cell {
+      width: 24px;
+      height: 24px;
+      border: 1px solid #1e293b;
+      box-sizing: border-box;
+      cursor: pointer;
+    }
+    .px-status {
+      font-family: monospace;
+      font-size: 10.5px;
+      color: #38bdf8;
+      background-color: #020617;
+      border: 1px solid #1e293b;
+      padding: 5px 8px;
+    }
+  `,
+
+  script: `
+    let activeColor = '#38bdf8';
+    const board = document.getElementById('px-board');
+    const out = document.getElementById('hr-app-output');
+    const cells = [];
+
+    document.querySelectorAll('.px-swatch').forEach(sw => {
+      sw.addEventListener('click', () => {
+        activeColor = sw.getAttribute('data-color') || '#38bdf8';
+        if (out) out.textContent = 'Selected brush color: ' + activeColor;
+      });
+    });
+
+    if (board) {
+      const smiley = [
+        0,0,1,1,1,1,0,0,
+        0,1,0,0,0,0,1,0,
+        1,0,1,0,0,1,0,1,
+        1,0,0,0,0,0,0,1,
+        1,0,1,0,0,1,0,1,
+        1,0,0,1,1,0,0,1,
+        0,1,0,0,0,0,1,0,
+        0,0,1,1,1,1,0,0
+      ];
+      for (let i = 0; i < 64; i++) {
+        const c = document.createElement('div');
+        c.className = 'px-cell';
+        const initCol = smiley[i] ? '#38bdf8' : '#0f172a';
+        c.style.backgroundColor = initCol;
+        c.addEventListener('click', () => {
+          c.style.backgroundColor = activeColor;
+          cells[i] = activeColor;
+        });
+        cells.push(initCol);
+        board.appendChild(c);
+      }
+    }
+
+    document.getElementById('px-save-btn')?.addEventListener('click', async () => {
+      if (window.hrOs && window.hrOs.vfs) {
+        await window.hrOs.vfs.writeFile('sprite_8x8.json', JSON.stringify({ grid: cells }));
+        if (out) out.textContent = '✓ Saved 8x8 sprite matrix to VFS sprite_8x8.json';
+      }
+    });
+  `
+}

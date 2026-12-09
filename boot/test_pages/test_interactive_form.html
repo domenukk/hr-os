@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>HR-OS E2E Test: Interactive Forms &amp; In-DOM Input Dispatch</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #0f172a;
+      color: #f8fafc;
+      font-family: sans-serif;
+      padding: 24px;
+    }
+    .header {
+      border-bottom: 2px solid #3b82f6;
+      padding-bottom: 10px;
+      margin-bottom: 20px;
+    }
+    h1 {
+      color: #60a5fa;
+      font-size: 22px;
+      margin-bottom: 4px;
+    }
+    .token {
+      color: #94a3b8;
+      font-size: 13px;
+    }
+    .form-container {
+      max-width: 680px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 24px;
+    }
+    .form-group {
+      margin-bottom: 16px;
+    }
+    label {
+      display: block;
+      color: #93c5fd;
+      font-size: 14px;
+      font-weight: bold;
+      margin-bottom: 6px;
+    }
+    input[type="text"], input[type="password"], textarea {
+      width: 100%;
+      background: #0f172a;
+      border: 2px solid #475569;
+      color: #f8fafc;
+      padding: 10px 14px;
+      border-radius: 6px;
+      font-size: 14px;
+      font-family: monospace;
+      outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    input[type="text"]:focus, input[type="password"]:focus, textarea:focus {
+      border-color: #38bdf8;
+      box-shadow: 0 0 8px rgba(56, 189, 248, 0.5);
+    }
+    /* CSS :hover and :active states */
+    .btn {
+      background: #2563eb;
+      color: white;
+      border: 2px solid #1d4ed8;
+      padding: 10px 20px;
+      font-size: 14px;
+      font-weight: bold;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.15s, transform 0.1s;
+    }
+    .btn:hover {
+      background: #3b82f6;
+      border-color: #60a5fa;
+    }
+    .btn:active {
+      background: #15803d; /* Changes green on active click */
+      border-color: #22c55e;
+      transform: translateY(2px);
+    }
+    .btn-reset {
+      background: #dc2626;
+      border-color: #b91c1c;
+    }
+    .btn-reset:hover {
+      background: #ef4444;
+      border-color: #f87171;
+    }
+    .btn-reset:active {
+      background: #991b1b;
+    }
+    .hover-target-box {
+      width: 100%;
+      height: 48px;
+      background: #334155;
+      border: 2px solid #64748b;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: bold;
+      color: #cbd5e1;
+      transition: background 0.2s, color 0.2s, border-color 0.2s;
+      cursor: pointer;
+    }
+    .hover-target-box:hover {
+      background: #0284c7;
+      color: #ffffff;
+      border-color: #38bdf8;
+    }
+    .status-panel {
+      margin-top: 20px;
+      background: #020617;
+      border: 1px solid #1e293b;
+      border-radius: 6px;
+      padding: 14px;
+      font-family: monospace;
+      font-size: 13px;
+    }
+    .status-row {
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .status-val {
+      color: #4ade80;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>HR-OS Servo Testbed: In-DOM Interactive Form &amp; Input Handling</h1>
+    <div class="token">Token: FORM_INTERACTION_TOKEN_6624 | Features: Keyboard, Mouse, :hover, :active</div>
+  </div>
+
+  <div class="form-container">
+    <form id="test-form" onsubmit="handleFormSubmit(event)">
+      <div class="form-group">
+        <label for="username-input">1. Text Input Field (`username`):</label>
+        <input type="text" id="username-input" placeholder="Type username here..." oninput="updateLiveText(this.value)">
+      </div>
+
+      <div class="form-group">
+        <label for="feedback-textarea">2. Multiline Textarea (`feedback`):</label>
+        <textarea id="feedback-textarea" rows="3" placeholder="Type multiline feedback..." oninput="updateLiveTextarea(this.value)"></textarea>
+      </div>
+
+      <div class="form-group">
+        <label>3. CSS :hover Pseudo-Class Trigger Box:</label>
+        <div class="hover-target-box" id="hover-box" onmouseover="handleHover(true)" onmouseout="handleHover(false)">
+          HOVER OVER ME (CHANGES BLUE)
+        </div>
+      </div>
+
+      <div class="form-group" style="display: flex; gap: 12px; margin-top: 20px;">
+        <button type="button" class="btn" id="btn-submit" onclick="handleClickSubmit()">Submit Action</button>
+        <button type="button" class="btn btn-reset" id="btn-reset" onclick="handleReset()">Reset Fields</button>
+        <button type="button" class="btn" id="btn-counter" onclick="incrementClickCount()">Clicks: 0</button>
+      </div>
+    </form>
+
+    <div class="status-panel">
+      <div class="status-row">
+        <span>Input Value Echo:</span>
+        <span class="status-val" id="echo-username">&lt;EMPTY&gt;</span>
+      </div>
+      <div class="status-row">
+        <span>Textarea Length:</span>
+        <span class="status-val" id="echo-textarea-len">0 chars</span>
+      </div>
+      <div class="status-row">
+        <span>Total Button Clicks:</span>
+        <span class="status-val" id="echo-click-count">0</span>
+      </div>
+      <div class="status-row">
+        <span>Hover State:</span>
+        <span class="status-val" id="echo-hover-state">OFF</span>
+      </div>
+      <div class="status-row">
+        <span>Form Submit Status:</span>
+        <span class="status-val" id="echo-submit-state">NOT SUBMITTED</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    var clickCount = 0;
+    var submitCount = 0;
+
+    function updateLiveText(val) {
+      var echo = document.getElementById('echo-username');
+      if (echo) echo.textContent = val.length > 0 ? val : "<EMPTY>";
+    }
+
+    function updateLiveTextarea(val) {
+      var echo = document.getElementById('echo-textarea-len');
+      if (echo) echo.textContent = val.length + " chars";
+    }
+
+    function handleHover(isHovered) {
+      var echo = document.getElementById('echo-hover-state');
+      if (echo) echo.textContent = isHovered ? "ACTIVE (HOVERED)" : "OFF";
+    }
+
+    function incrementClickCount() {
+      clickCount++;
+      var btn = document.getElementById('btn-counter');
+      if (btn) btn.textContent = "Clicks: " + clickCount;
+      var echo = document.getElementById('echo-click-count');
+      if (echo) echo.textContent = clickCount;
+    }
+
+    function handleClickSubmit() {
+      submitCount++;
+      var echo = document.getElementById('echo-submit-state');
+      if (echo) {
+        echo.textContent = "SUBMITTED (" + submitCount + "x)";
+        echo.style.color = "#38bdf8";
+      }
+      incrementClickCount();
+    }
+
+    function handleReset() {
+      document.getElementById('username-input').value = "";
+      document.getElementById('feedback-textarea').value = "";
+      updateLiveText("");
+      updateLiveTextarea("");
+      var echo = document.getElementById('echo-submit-state');
+      if (echo) echo.textContent = "RESET";
+    }
+
+    function handleFormSubmit(e) {
+      e.preventDefault();
+      handleClickSubmit();
+    }
+  </script>
+</body>
+</html>

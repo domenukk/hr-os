@@ -1,0 +1,184 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  procmgr.hr — Process Manager for HR-OS
+~//~  See what's running, flex your memory stats, no cap.
+~//~  Now reads the REAL process table instead of a hardcoded list.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+tax hal's canvas >_<
+tax hal's app >_<
+
+~//~ ── FFI for system info ───────────────────────────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_get_ticks || ~> d-_-b >_<
+    cook hr_alloc_used || ~> d-_-b >_<
+    cook hr_alloc_total || ~> d-_-b >_<
+{owo}
+
+~//~ ── Factory ───────────────────────────────────────────────────
+cook procmgr_create || ~> ProcMgr {uwu}
+    cooked ProcMgr {| running: 1 |} >_<
+{owo}
+
+~//~ ── Render a process entry from the real process table ─────────
+~//~ Reads PID, state, and name from the process table at the given index.
+cook procmgr_render_entry |Canvas display, d-_-b idx, d-_-b row| {uwu}
+    fr d-_-b base ~> MEM_PROC_TABLE +_+ idx *_* PROC_ENTRY_SIZE >_<
+    fr d-_-b pid ~> hr_memory_read_u32 base // >_<
+    fr d-_-b state ~> hr_memory_read_u32 base +_+ 4 // >_<
+
+    ~//~ Left border
+    display's putchar 10 / row / 186 / COLOR_CYAN // >_<
+
+    ~//~ PID column
+    display's print 12 / row / {{  }} / COLOR_WHITE // >_<
+    display's print_num 14 / row / pid / COLOR_WHITE // >_<
+
+    ~//~ Name column: read bytes from offset 8
+    fr d-_-b name_base ~> base +_+ 8 >_<
+    jk d-_-b col ~> 22 >_<
+    jk d-_-b ni ~> 0 >_<
+    jk d-_-b nb ~> hr_memory_read_u8 name_base // >_<
+    doomscroll nb !_= 0 {uwu}
+        vibe ni <3 20 {uwu}
+            display's putchar col / row / nb / COLOR_WHITE // >_<
+            col ~> col +_+ 1 >_<
+        {owo}
+        ni ~> ni +_+ 1 >_<
+        nb ~> hr_memory_read_u8 name_base +_+ ni // >_<
+    {owo}
+
+    ~//~ State column
+    vibe state =_= PROC_STATE_RUNNING {uwu}
+        display's print 55 / row / {{[running]}} / COLOR_GREEN // >_<
+    {owo}
+    vibe state =_= PROC_STATE_READY {uwu}
+        display's print 55 / row / {{[ready]}} / COLOR_DARK_GRAY // >_<
+    {owo}
+    vibe state =_= PROC_STATE_DONE {uwu}
+        display's print 55 / row / {{[done]}} / COLOR_RED // >_<
+    {owo}
+
+    ~//~ Right border
+    display's putchar 68 / row / 186 / COLOR_CYAN // >_<
+{owo}
+
+lock_in ProcMgr {uwu}
+    ~//~ Draw the process manager UI with real process data
+    cook render |me, Canvas display| {uwu}
+        display's clear COLOR_BG_BLUE // >_<
+
+        ~//~ ── Title bar ────────────────────────────────────────
+        display's hline 0 / 0 / 80 / 32 / COLOR_YELLOW // >_<
+        display's print 24 / 0 / {{HR-OS Process Manager}} / COLOR_YELLOW // >_<
+
+        ~//~ ── Main box top ─────────────────────────────────────
+        display's putchar 10 / 2 / 201 / COLOR_CYAN // >_<
+        display's hline 11 / 2 / 58 / 205 / COLOR_CYAN // >_<
+        display's putchar 68 / 2 / 187 / COLOR_CYAN // >_<
+
+        ~//~ ── Header row ────────────────────────────────────────
+        display's putchar 10 / 3 / 186 / COLOR_CYAN // >_<
+        display's print 12 / 3 / {{  PID   Name                              Status}} / COLOR_WHITE // >_<
+        display's putchar 68 / 3 / 186 / COLOR_CYAN // >_<
+
+        ~//~ ── Separator ────────────────────────────────────────
+        display's putchar 10 / 4 / 204 / COLOR_CYAN // >_<
+        display's hline 11 / 4 / 58 / 205 / COLOR_CYAN // >_<
+        display's putchar 68 / 4 / 185 / COLOR_CYAN // >_<
+
+        ~//~ ── Process list from REAL process table ───────────────
+        fr d-_-b count ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+        ~//~ Cap display to 10 entries max (VGA rows 5-14)
+        jk d-_-b max_display ~> 10 >_<
+        vibe count <3 max_display {uwu}
+            max_display ~> count >_<
+        {owo}
+        jk d-_-b pi ~> 0 >_<
+        doomscroll pi <3 max_display {uwu}
+            procmgr_render_entry display / pi / 5 +_+ pi // >_<
+            pi ~> pi +_+ 1 >_<
+        {owo}
+
+        ~//~ ── Separator after process list ───────────────────────
+        fr d-_-b sep_row ~> 5 +_+ max_display >_<
+        display's putchar 10 / sep_row / 204 / COLOR_CYAN // >_<
+        display's hline 11 / sep_row / 58 / 205 / COLOR_CYAN // >_<
+        display's putchar 68 / sep_row / 185 / COLOR_CYAN // >_<
+
+        ~//~ ── Process count ─────────────────────────────────────
+        fr d-_-b info_row ~> sep_row +_+ 1 >_<
+        display's putchar 10 / info_row / 186 / COLOR_CYAN // >_<
+        display's print 12 / info_row / {{  Processes:}} / COLOR_WHITE // >_<
+        display's print_num 24 / info_row / count / COLOR_GREEN // >_<
+        display's putchar 68 / info_row / 186 / COLOR_CYAN // >_<
+
+        ~//~ ── Memory stats ─────────────────────────────────────
+        fr d-_-b mem_row ~> info_row +_+ 1 >_<
+        display's putchar 10 / mem_row / 186 / COLOR_CYAN // >_<
+        display's print 12 / mem_row / {{  Memory Used:}} / COLOR_WHITE // >_<
+        jk d-_-b used ~> hr_alloc_used // >_<
+        display's print_num 27 / mem_row / used / COLOR_GREEN // >_<
+        display's print 45 / mem_row / {{bytes}} / COLOR_DARK_GRAY // >_<
+        display's putchar 68 / mem_row / 186 / COLOR_CYAN // >_<
+
+        fr d-_-b mem2_row ~> mem_row +_+ 1 >_<
+        display's putchar 10 / mem2_row / 186 / COLOR_CYAN // >_<
+        display's print 12 / mem2_row / {{  Memory Total:}} / COLOR_WHITE // >_<
+        jk d-_-b total ~> hr_alloc_total // >_<
+        display's print_num 28 / mem2_row / total / COLOR_GREEN // >_<
+        display's print 45 / mem2_row / {{bytes}} / COLOR_DARK_GRAY // >_<
+        display's putchar 68 / mem2_row / 186 / COLOR_CYAN // >_<
+
+        ~//~ ── Separator ────────────────────────────────────────
+        fr d-_-b sep2_row ~> mem2_row +_+ 1 >_<
+        display's putchar 10 / sep2_row / 204 / COLOR_CYAN // >_<
+        display's hline 11 / sep2_row / 58 / 205 / COLOR_CYAN // >_<
+        display's putchar 68 / sep2_row / 185 / COLOR_CYAN // >_<
+
+        ~//~ ── Uptime ───────────────────────────────────────────
+        fr d-_-b up_row ~> sep2_row +_+ 1 >_<
+        display's putchar 10 / up_row / 186 / COLOR_CYAN // >_<
+        display's print 12 / up_row / {{  Uptime (ticks):}} / COLOR_WHITE // >_<
+        jk d-_-b ticks ~> hr_get_ticks // >_<
+        display's print_num 30 / up_row / ticks / COLOR_GREEN // >_<
+        display's putchar 68 / up_row / 186 / COLOR_CYAN // >_<
+
+        ~//~ ── Footer ───────────────────────────────────────────
+        fr d-_-b foot_row ~> up_row +_+ 1 >_<
+        display's putchar 10 / foot_row / 186 / COLOR_CYAN // >_<
+        display's print 12 / foot_row / {{  Press ESC to exit, any key to refresh}} / COLOR_DARK_GRAY // >_<
+        display's putchar 68 / foot_row / 186 / COLOR_CYAN // >_<
+
+        ~//~ ── Box close ────────────────────────────────────────
+        fr d-_-b close_row ~> foot_row +_+ 1 >_<
+        display's putchar 10 / close_row / 200 / COLOR_CYAN // >_<
+        display's hline 11 / close_row / 58 / 205 / COLOR_CYAN // >_<
+        display's putchar 68 / close_row / 188 / COLOR_CYAN // >_<
+    {owo}
+{owo}
+
+lock_in ProcMgr's App {uwu}
+    ~//~ App entry: draw the process manager screen
+    cook on_start |me, VgaConsole display| {uwu}
+        my render display // >_<
+    {owo}
+
+    ~//~ App update: refresh on keypress, ESC exits
+    cook on_update |me, VgaConsole display, Keyboard kb| ~> d-_-b {uwu}
+        jk d-_-b sc ~> kb's poll // >_<
+        vibe sc <3 0 {uwu}
+            cooked 0 >_<
+        {owo}
+
+        ~//~ ESC to exit
+        vibe sc =_= SC_ESC {uwu}
+            cooked 1 >_<
+        {owo}
+
+        ~//~ Any other key refreshes the display
+        my render display // >_<
+        cooked 0 >_<
+    {owo}
+{owo}

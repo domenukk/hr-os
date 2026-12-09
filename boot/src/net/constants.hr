@@ -1,0 +1,452 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  net/constants.hr — Network stack constants for HR-OS
+~//~  Everything the network needs to know about itself.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Our network identity ──────────────────────────────────────
+og d-_-b OUR_MAC_0 ~> 82 >_<
+og d-_-b OUR_MAC_1 ~> 84 >_<
+og d-_-b OUR_MAC_2 ~> 0 >_<
+og d-_-b OUR_MAC_3 ~> 18 >_<
+og d-_-b OUR_MAC_4 ~> 52 >_<
+og d-_-b OUR_MAC_5 ~> 86 >_<
+
+og d-_-b OUR_IP_0 ~> 10 >_<
+og d-_-b OUR_IP_1 ~> 0 >_<
+og d-_-b OUR_IP_2 ~> 2 >_<
+og d-_-b OUR_IP_3 ~> 15 >_<
+
+~//~ ── Ethernet constants ────────────────────────────────────────
+og d-_-b ETH_HEADER_SIZE ~> 14 >_<
+og d-_-b ETH_TYPE_IPV4   ~> 2048 >_<
+og d-_-b ETH_TYPE_ARP    ~> 2054 >_<
+
+~//~ ── IP constants ──────────────────────────────────────────────
+og d-_-b IP_HEADER_SIZE ~> 20 >_<
+og d-_-b IP_PROTO_ICMP  ~> 1 >_<
+og d-_-b IP_PROTO_TCP   ~> 6 >_<
+og d-_-b IP_PROTO_UDP   ~> 17 >_<
+
+~//~ ── TCP constants ─────────────────────────────────────────────
+og d-_-b TCP_HEADER_SIZE ~> 20 >_<
+og d-_-b TCP_MSS         ~> 1440 >_<
+og d-_-b TCP_FIN ~> 1 >_<
+og d-_-b TCP_SYN ~> 2 >_<
+og d-_-b TCP_RST ~> 4 >_<
+og d-_-b TCP_PSH ~> 8 >_<
+og d-_-b TCP_ACK ~> 16 >_<
+
+~//~ ── ARP constants ─────────────────────────────────────────────
+og d-_-b ARP_OP_REQUEST ~> 1 >_<
+og d-_-b ARP_OP_REPLY   ~> 2 >_<
+
+~//~ ── PCI I/O port constants ──────────────────────────────────
+og d-_-b PCI_CONFIG_ADDR ~> 3320 >_<
+og d-_-b PCI_CONFIG_DATA ~> 3324 >_<
+
+~//~ ── E1000 PCI identity ──────────────────────────────────────
+og d-_-b E1000_VENDOR ~> 32902 >_<
+og d-_-b E1000_DEVICE ~> 4110  >_<
+
+~//~ ── E1000 NIC registers ───────────────────────────────────────
+og d-_-b E1000_CTRL   ~> 0 >_<
+og d-_-b E1000_STATUS ~> 8 >_<
+og d-_-b E1000_RCTL   ~> 256 >_<
+og d-_-b E1000_RDBAL  ~> 10240 >_<
+og d-_-b E1000_RDLEN  ~> 10248 >_<
+og d-_-b E1000_RDH    ~> 10256 >_<
+og d-_-b E1000_RDT    ~> 10264 >_<
+og d-_-b E1000_TCTL   ~> 1024 >_<
+og d-_-b E1000_TDBAL  ~> 14336 >_<
+og d-_-b E1000_TDLEN  ~> 14344 >_<
+og d-_-b E1000_TDH    ~> 14352 >_<
+og d-_-b E1000_TDT    ~> 14360 >_<
+og d-_-b E1000_RAL    ~> 21504 >_<
+og d-_-b E1000_RAH    ~> 21508 >_<
+
+~//~ ── E1000 control bits ────────────────────────────────────────
+og d-_-b E1000_CTRL_RST ~> 67108864 >_<
+og d-_-b E1000_CTRL_SLU ~> 64 >_<
+og d-_-b E1000_RCTL_EN  ~> 2 >_<
+og d-_-b E1000_RCTL_BAM ~> 32768 >_<
+og d-_-b E1000_TCTL_EN  ~> 2 >_<
+og d-_-b E1000_TCTL_PSP ~> 8 >_<
+
+~//~ ── E1000 descriptor bits ─────────────────────────────────────
+og d-_-b E1000_RXD_STAT_DD  ~> 1 >_<
+og d-_-b E1000_TXD_CMD_EOP  ~> 1 >_<
+og d-_-b E1000_TXD_CMD_RS   ~> 8 >_<
+
+~//~ ── Network buffer memory layout ──────────────────────────────
+~//~ Starting at 3MB (0x300000 = 3145728)
+og d-_-b NET_PKT_SCRATCH  ~> 11534336 >_<
+og d-_-b NET_PKT_BUF_SIZE ~> 2048 >_<
+og d-_-b NET_NUM_RX_DESC  ~> 256 >_<
+og d-_-b NET_NUM_TX_DESC  ~> 32 >_<
+
+~//~ RX descriptor ring at 10.3MB (NET-07 scaled 256 descriptors)
+og d-_-b NET_RX_DESC_BASE ~> 10809344 >_<
+~//~ RX buffers at 10.3MB + 4K (256 * 2048 = 512K)
+og d-_-b NET_RX_BUF_BASE  ~> 10813440 >_<
+~//~ TX descriptor ring at 3MB + 72K
+og d-_-b NET_TX_DESC_BASE ~> 11608064 >_<
+~//~ TX buffers at 3MB + 76K
+og d-_-b NET_TX_BUF_BASE  ~> 11612160 >_<
+
+~//~ ── Network driver state ──────────────────────────────────────
+og d-_-b MEM_NET_MMIO_BASE ~> 11680768 >_<
+og d-_-b MEM_NET_ENABLED   ~> 11680772 >_<
+og d-_-b MEM_NET_RX_TAIL   ~> 11680776 >_<
+og d-_-b MEM_NET_TX_TAIL   ~> 11680780 >_<
+og d-_-b MEM_NET_TX_COUNT  ~> 11680784 >_<
+og d-_-b MEM_NET_RX_COUNT  ~> 11680788 >_<
+og d-_-b MEM_NET_ACTIVE_DRIVER ~> 11680792 >_<
+
+~//~ ── Network Driver Types (HOST-02 / DRV-01) ─────────────────────
+og d-_-b NET_DRIVER_E1000  ~> 0 >_<
+og d-_-b NET_DRIVER_VIRTIO ~> 1 >_<
+og d-_-b NET_DRIVER_HOST   ~> 2 >_<
+
+~//~ ── HostNet Driver State Layout (HOST-02) ──────────────────────
+og d-_-b MEM_HOST_NET_STATE     ~> 11680800 >_<
+og d-_-b HOST_NET_OFF_ENABLED   ~> 0 >_<
+og d-_-b HOST_NET_OFF_PORT      ~> 4 >_<
+og d-_-b HOST_NET_OFF_PEER_PORT ~> 8 >_<
+og d-_-b HOST_NET_OFF_TX_PKTS   ~> 12 >_<
+og d-_-b HOST_NET_OFF_RX_PKTS   ~> 16 >_<
+og d-_-b HOST_NET_OFF_TX_BYTES  ~> 20 >_<
+og d-_-b HOST_NET_OFF_RX_BYTES  ~> 24 >_<
+og d-_-b HOST_NET_OFF_MAC_BASE  ~> 28 >_<
+og d-_-b HOST_NET_BUF_SIZE      ~> 2048 >_<
+og d-_-b HOST_NET_MTU           ~> 1500 >_<
+
+~//~ ── HTTP response buffer ──────────────────────────────────────
+og d-_-b HTTP_RESP_BUF ~> 11681792 >_<
+og d-_-b UDP_RESP_BUF  ~> 11685888 >_<
+
+~//~ ── Process table constants ───────────────────────────────────
+og d-_-b MEM_PROC_TABLE   ~> 10506240 >_<
+og d-_-b MEM_PROC_COUNT   ~> 10510336 >_<
+og d-_-b MEM_NEXT_PID     ~> 10510340 >_<
+og d-_-b PROC_ENTRY_SIZE  ~> 64 >_<
+og d-_-b MAX_PROCS        ~> 64 >_<
+og d-_-b PROC_STATE_RUNNING ~> 1 >_<
+og d-_-b PROC_STATE_READY   ~> 2 >_<
+og d-_-b PROC_STATE_DONE    ~> 3 >_<
+og d-_-b PROC_STATE_BLOCKED_IRQ ~> 4 >_<
+
+~//~ ── File descriptor table constants ───────────────────────────
+og d-_-b MEM_FD_TABLE    ~> 12650000 >_<
+og d-_-b FD_ENTRY_SIZE   ~> 32 >_<
+og d-_-b FD_TABLE_SIZE   ~> 512 >_<
+og d-_-b MAX_FDS         ~> 16 >_<
+og d-_-b FD_TYPE_UNUSED  ~> 0 >_<
+og d-_-b FD_TYPE_SERIAL  ~> 1 >_<
+og d-_-b FD_TYPE_FILE    ~> 2 >_<
+og d-_-b FD_TYPE_PIPE    ~> 3 >_<
+og d-_-b FD_TYPE_SOCKET  ~> 4 >_<
+
+~//~ ── RAM filesystem constants ──────────────────────────────────
+og d-_-b MEM_INODE_TABLE  ~> 10530816 >_<
+og d-_-b MEM_INODE_COUNT  ~> 10534912 >_<
+og d-_-b INODE_SIZE       ~> 64 >_<
+og d-_-b MAX_INODES       ~> 64 >_<
+og d-_-b INODE_TYPE_UNUSED ~> 0 >_<
+og d-_-b INODE_TYPE_FILE   ~> 1 >_<
+og d-_-b INODE_TYPE_DIR    ~> 2 >_<
+og d-_-b MEM_FS_DATA      ~> 8892416 >_<
+og d-_-b FS_BLOCK_SIZE    ~> 4096 >_<
+
+~//~ ── IPC queue constants ───────────────────────────────────────
+og d-_-b MEM_IPC_QUEUE ~> 10801152 >_<
+og d-_-b MEM_IPC_HEAD  ~> 10802176 >_<
+og d-_-b MEM_IPC_TAIL  ~> 10802180 >_<
+og d-_-b IPC_MSG_SIZE  ~> 32 >_<
+og d-_-b MAX_IPC_MSGS  ~> 32 >_<
+
+~//~ ── Serial shell constants ────────────────────────────────────
+og d-_-b MEM_SERIAL_CMD_BUF  ~> 10805248 >_<
+og d-_-b SERIAL_CMD_BUF_MAX  ~> 128 >_<
+
+~//~ ── Loader memory layout ─────────────────────────────────────
+og d-_-b LOADER_CODE_BASE   ~> 1845493760 >_<
+og d-_-b LOADER_STACK_SIZE  ~> 65536 >_<
+og d-_-b LOADER_MAX_PROCS   ~> 16 >_<
+og d-_-b LOADER_PROC_SPACE  ~> 131072 >_<
+og d-_-b LOADER_MAGIC        ~> 1213071360 >_<
+
+~//~ ── Socket table constants ────────────────────────────────────
+~//~ Socket table at 3.3MB region
+~//~ Entry layout (16 bytes):
+~//~   offset 0: state (4 bytes) — CREATED/BOUND/LISTEN/ESTABLISHED
+~//~   offset 4: domain (4 bytes) — AF_INET etc.
+~//~   offset 8: port (4 bytes)   — bound port
+~//~   offset 12: reserved (4 bytes)
+og d-_-b MEM_SOCKET_TABLE ~> 11796480 >_<
+og d-_-b MEM_SOCKET_COUNT ~> 11797504 >_<
+og d-_-b SOCKET_ENTRY_SIZE ~> 16 >_<
+og d-_-b MAX_SOCKETS       ~> 16 >_<
+og d-_-b SOCKET_FD_BASE    ~> 100 >_<
+
+og d-_-b SOCK_STATE_CREATED     ~> 1 >_<
+og d-_-b SOCK_STATE_BOUND       ~> 2 >_<
+og d-_-b SOCK_STATE_LISTEN      ~> 3 >_<
+og d-_-b SOCK_STATE_ESTABLISHED ~> 4 >_<
+og d-_-b SOCK_STATE_CLOSED      ~> 0 >_<
+
+~//~ ── Per-socket TcpConn state storage ──────────────────────────
+~//~ 11 fields * 4 bytes = 44 bytes per socket (stride 48 bytes), 16 sockets = 768 bytes
+~//~ Layout per socket (48 bytes):
+~//~   offset 0: state       (4 bytes)
+~//~   offset 4: our_seq     (4 bytes)
+~//~   offset 8: peer_seq    (4 bytes)
+~//~   offset 12: peer_port  (4 bytes)
+~//~   offset 16: cwnd       (4 bytes)
+~//~   offset 20: ssthresh   (4 bytes)
+~//~   offset 24: dup_acks   (4 bytes)
+~//~   offset 28: srtt       (4 bytes)
+~//~   offset 32: rttvar     (4 bytes)
+~//~   offset 36: rto        (4 bytes)
+~//~   offset 40: send_time  (4 bytes)
+og d-_-b MEM_SOCKET_CONN_STATE ~> 11798528 >_<
+og d-_-b SOCKET_CONN_SIZE      ~> 48 >_<
+
+~//~ ── Per-socket receive buffer ─────────────────────────────────
+~//~ 2048 bytes per socket, 16 sockets = 32KB
+og d-_-b MEM_SOCKET_RX_BUF  ~> 11800576 >_<
+og d-_-b SOCKET_RX_BUF_SIZE ~> 2048 >_<
+
+~//~ ── Per-socket received length ────────────────────────────────
+~//~ 4 bytes per socket, 16 sockets = 64 bytes
+og d-_-b MEM_SOCKET_RX_LEN ~> 11833344 >_<
+
+~//~ ── Per-socket saved packet header ────────────────────────────
+~//~ Save incoming packet header for building replies
+~//~ 128 bytes per socket (enough for ETH+IP+TCP headers)
+og d-_-b MEM_SOCKET_PKT_HDR     ~> 11833408 >_<
+og d-_-b SOCKET_PKT_HDR_SIZE    ~> 128 >_<
+
+~//~ ── IPC port table constants ──────────────────────────────────
+og d-_-b MEM_PORT_DIRECTORY     ~> 11837440 >_<
+og d-_-b MEM_PORT_TABLE         ~> 11837440 >_<
+og d-_-b MEM_PORT_SUBTABLE_LOCKS ~> 11839488 >_<
+og d-_-b MEM_PORT_COUNT         ~> 11841536 >_<
+og d-_-b MEM_NEXT_PORT_ID       ~> 11841540 >_<
+og d-_-b MEM_NEXT_CAP           ~> 11841544 >_<
+og d-_-b MEM_CAP_SECRET         ~> 11841552 >_<
+og d-_-b MEM_CAP_NONCE_SEQ      ~> 11841560 >_<
+og d-_-b MEM_PORT_SUBTABLE_POOL ~> 24117248 >_<
+og d-_-b MEM_PORT_MSG_POOL      ~> 14602240 >_< ~//~ 32 ports * 16 msgs * 48B = 24576B (64-bit payloads)
+og d-_-b PORT_ENTRY_SIZE        ~> 48 >_<
+og d-_-b PORT_MSG_SIZE          ~> 48 >_<
+og d-_-b PORT_MSG_CAPACITY      ~> 16 >_<
+og d-_-b PORT_MSG_POOL_STRIDE   ~> 768 >_<
+og d-_-b MAX_PORTS              ~> 32 >_<
+og d-_-b PORT_SUBTABLE_COUNT    ~> 256 >_<
+og d-_-b PORT_SUBTABLE_SIZE     ~> 256 >_<
+
+
+og d-_-b PORT_STATE_FREE   ~> 0 >_<
+og d-_-b PORT_STATE_OPEN   ~> 1 >_<
+og d-_-b PORT_STATE_CLOSED ~> 2 >_<
+og d-_-b PORT_FLAG_NONE    ~> 0 >_<
+og d-_-b CAP_TOKEN_NONE    ~> 0 >_<
+
+~//~ ── SMP constants ──────────────────────────────────────────────
+~//~ Per-CPU local storage table (at 0x380000, 64 bytes/entry)
+~//~ Each entry: [cpu_id(4)] [lapic_id(4)] [active(4)] [pad(4)]
+~//~             [gs_base(8)] [current_pid(8)] [pad(32)]
+og d-_-b MEM_CPU_LOCAL_TABLE   ~> 12058624 >_<
+og d-_-b CPU_LOCAL_ENTRY_SIZE  ~> 64 >_<
+og d-_-b AP_TRAMPOLINE_ADDR   ~> 32768 >_<
+
+~//~ AP per-CPU boot stack base (at 0x00E00000, 16KB per CPU, 16 CPUs = 256KB -> ends 0x00E40000 < MEM_WASM_CODE 0x00E50000, disjoint from MEM_BUDDY_METADATA)
+og d-_-b MEM_AP_STACK_BASE    ~> 14680064 >_<
+og d-_-b AP_STACK_SIZE        ~> 16384 >_<
+
+~//~ ── Buddy allocator constants ──────────────────────────────────
+~//~ Metadata region for physical page frame allocator (at 0x3D0000)
+og d-_-b MEM_BUDDY_METADATA   ~> 12386304 >_<
+
+~//~ ── User address space constants ───────────────────────────────
+~//~ PML4 pool for user processes (at 0x400000, 4KB per PML4)
+og d-_-b MEM_USER_PML4_POOL   ~> 12582912 >_<
+og d-_-b MAX_USER_PML4        ~> 16 >_<
+
+~//~ ── IRQ routing table ──────────────────────────────────────────
+~//~ Maps hardware IRQs to IPC ports and owning driver PIDs.
+~//~ Entry layout (24 bytes): [irq_num(4)] [port_id(4)] [flags(4)] [count(4)] [owner_pid(4)] [active(4)]
+og d-_-b MEM_IRQ_ROUTE_TABLE  ~> 11862016 >_<
+og d-_-b MEM_IRQ_ROUTE_COUNT  ~> 11862400 >_<
+og d-_-b IRQ_ROUTE_ENTRY_SIZE ~> 24 >_<
+og d-_-b MAX_IRQ_ROUTES       ~> 16 >_<
+
+~//~ ── E1000 interrupt constants ──────────────────────────────────
+~//~ E1000_ICR: Interrupt Cause Read register (offset 0xC0 = 192)
+~//~ E1000_IRQ: PCI IRQ line for E1000 (typically IRQ 11 in QEMU)
+og d-_-b E1000_ICR ~> 192 >_<
+og d-_-b E1000_IRQ ~> 11 >_<
+
+~//~ ── IPC message type constants ─────────────────────────────────
+~//~ Used by kernel and userspace for typed IPC messages.
+og d-_-b MSG_TYPE_IRQ         ~> 65 >_<
+og d-_-b MSG_TYPE_PROC_DEATH  ~> 2 >_<
+
+~//~ ── Net driver IPC message types ───────────────────────────────
+og d-_-b NET_MSG_SEND_PKT  ~> 100 >_<
+og d-_-b NET_MSG_RECV_PKT  ~> 101 >_<
+og d-_-b NET_MSG_PKT_READY ~> 102 >_<
+og d-_-b NET_MSG_STATUS    ~> 103 >_<
+
+~//~ ── Supervisor state constants ─────────────────────────────────
+~//~ Supervisor state at 0x350000 (3473920), 64 bytes
+~//~ Policy table starts right after at 0x350040 (3473984)
+og d-_-b MEM_SUPERVISOR_STATE  ~> 11862528 >_<
+og d-_-b MEM_SUPERVISOR_POLICY ~> 11862592 >_<
+og d-_-b SUPERVISOR_POLICY_SIZE ~> 32 >_<
+og d-_-b MAX_SUPERVISED_PROCS   ~> 32 >_<
+
+~//~ ── Net driver state constants ─────────────────────────────────
+~//~ Userspace network driver state at 0x350800 (3475968), 64 bytes
+og d-_-b MEM_NET_DRV_STATE ~> 11864576 >_<
+
+~//~ ── Net server state constants ─────────────────────────────────
+~//~ Network server state at 0x350840 (3476032), 64 bytes
+og d-_-b MEM_NET_SRV_STATE ~> 11864640 >_<
+
+~//~ ── TLS 1.3 session table & protocol constants (NET-13) ─────────
+~//~ 16 sessions * 256 bytes = 4096 bytes at 8671232 (0x845000)
+og d-_-b MEM_TLS_SESSION_TABLE ~> 8671232 >_<
+og d-_-b TLS_SESSION_SIZE      ~> 256 >_<
+og d-_-b MAX_TLS_SESSIONS      ~> 16 >_<
+
+~//~ TLS Record Layer content types
+og d-_-b TLS_RECORD_CHANGE_CIPHER_SPEC ~> 20 >_<
+og d-_-b TLS_RECORD_ALERT              ~> 21 >_<
+og d-_-b TLS_RECORD_HANDSHAKE          ~> 22 >_<
+og d-_-b TLS_RECORD_APPLICATION_DATA   ~> 23 >_<
+
+~//~ TLS Handshake message types
+og d-_-b TLS_HANDSHAKE_CLIENT_HELLO         ~> 1 >_<
+og d-_-b TLS_HANDSHAKE_SERVER_HELLO         ~> 2 >_<
+og d-_-b TLS_HANDSHAKE_ENCRYPTED_EXTENSIONS ~> 8 >_<
+og d-_-b TLS_HANDSHAKE_CERTIFICATE          ~> 11 >_<
+og d-_-b TLS_HANDSHAKE_CERTIFICATE_VERIFY   ~> 15 >_<
+og d-_-b TLS_HANDSHAKE_FINISHED             ~> 20 >_<
+
+~//~ TLS Session state constants
+og d-_-b TLS_STATE_CLOSED              ~> 0 >_<
+og d-_-b TLS_STATE_CLIENT_HELLO_RCVD   ~> 1 >_<
+og d-_-b TLS_STATE_HANDSHAKE_KEYS_SET  ~> 2 >_<
+og d-_-b TLS_STATE_CONNECTED          ~> 3 >_<
+
+~//~ TLS Cipher Suite
+og d-_-b TLS_CIPHER_AES_128_GCM_SHA256 ~> 4865 >_<
+
+~//~ ── Async Epoll constants (NET-14) ────────────────────────────────
+~//~ Epoll Table at 8675328 (0x846000), 16 instances * 1024 bytes = 16384 bytes
+og d-_-b SYS_EPOLL_CREATE ~> 0x45 >_<
+og d-_-b SYS_EPOLL_CTL    ~> 70 >_<
+og d-_-b SYS_EPOLL_WAIT   ~> 71 >_<
+
+og d-_-b MEM_EPOLL_TABLE       ~> 8675328 >_<
+og d-_-b MAX_EPOLL_INSTANCES   ~> 16 >_<
+og d-_-b EPOLL_INSTANCE_SIZE   ~> 1024 >_<
+og d-_-b EPOLL_MAX_INTERESTS   ~> 30 >_<
+og d-_-b EPOLL_FD_BASE         ~> 300 >_<
+
+og d-_-b EPOLL_CTL_ADD ~> 1 >_<
+og d-_-b EPOLL_CTL_DEL ~> 2 >_<
+og d-_-b EPOLL_CTL_MOD ~> 3 >_<
+
+og d-_-b EPOLLIN      ~> 1 >_<
+og d-_-b EPOLLOUT     ~> 4 >_<
+og d-_-b EPOLLERR     ~> 8 >_<
+og d-_-b EPOLLHUP     ~> 16 >_<
+og d-_-b EPOLLET      ~> 2147483648 >_<
+og d-_-b EPOLLONESHOT ~> 1073741824 >_<
+
+og d-_-b PROC_STATE_BLOCKED_EPOLL ~> 5 >_<
+
+~//~ ── HTTP/2 Multiplexed Frame Protocol constants (NET-15) ──────────
+~//~ 16 connections * 2048 bytes = 32768 bytes at 8691712 (0x84A000)
+og d-_-b MEM_H2_CONN_TABLE ~> 8691712 >_<
+og d-_-b MAX_H2_CONNS      ~> 16 >_<
+og d-_-b H2_CONN_SIZE      ~> 2048 >_<
+og d-_-b MAX_H2_STREAMS    ~> 24 >_<
+
+og d-_-b H2_STATE_PREFACE_WAIT ~> 0 >_<
+og d-_-b H2_STATE_OPEN         ~> 1 >_<
+og d-_-b H2_STATE_GOAWAY       ~> 2 >_<
+
+og d-_-b H2_FRAME_DATA          ~> 0 >_<
+og d-_-b H2_FRAME_HEADERS       ~> 1 >_<
+og d-_-b H2_FRAME_PRIORITY      ~> 2 >_<
+og d-_-b H2_FRAME_RST_STREAM    ~> 3 >_<
+og d-_-b H2_FRAME_SETTINGS      ~> 4 >_<
+og d-_-b H2_FRAME_PUSH_PROMISE  ~> 5 >_<
+og d-_-b H2_FRAME_PING          ~> 6 >_<
+og d-_-b H2_FRAME_GOAWAY        ~> 7 >_<
+og d-_-b H2_FRAME_WINDOW_UPDATE ~> 8 >_<
+og d-_-b H2_FRAME_CONTINUATION  ~> 9 >_<
+
+og d-_-b H2_FLAG_END_STREAM  ~> 1 >_<
+og d-_-b H2_FLAG_ACK         ~> 1 >_<
+og d-_-b H2_FLAG_END_HEADERS ~> 4 >_<
+og d-_-b H2_FLAG_PADDED      ~> 8 >_<
+og d-_-b H2_FLAG_PRIORITY    ~> 32 >_<
+
+og d-_-b H2_STREAM_IDLE               ~> 0 >_<
+og d-_-b H2_STREAM_RESERVED_LOCAL     ~> 1 >_<
+og d-_-b H2_STREAM_RESERVED_REMOTE    ~> 2 >_<
+og d-_-b H2_STREAM_OPEN               ~> 3 >_<
+og d-_-b H2_STREAM_HALF_CLOSED_LOCAL  ~> 4 >_<
+og d-_-b H2_STREAM_HALF_CLOSED_REMOTE ~> 5 >_<
+og d-_-b H2_STREAM_CLOSED             ~> 6 >_<
+
+og d-_-b H2_ERROR_NO_ERROR            ~> 0 >_<
+og d-_-b H2_ERROR_PROTOCOL_ERROR      ~> 1 >_<
+og d-_-b H2_ERROR_INTERNAL_ERROR      ~> 2 >_<
+og d-_-b H2_ERROR_FLOW_CONTROL_ERROR  ~> 3 >_<
+og d-_-b H2_ERROR_SETTINGS_TIMEOUT    ~> 4 >_<
+og d-_-b H2_ERROR_STREAM_CLOSED       ~> 5 >_<
+
+~//~ ── QUIC Protocol constants (NET-09) ────────────────────────────────
+og d-_-b UDP_PORT_QUIC               ~> 443 >_<
+
+~//~ QUIC Header Flags & Mask constants
+og d-_-b QUIC_HEADER_FORM_LONG       ~> 128 >_<
+og d-_-b QUIC_FIXED_BIT              ~> 64 >_<
+og d-_-b QUIC_LONG_HEADER_TYPE_MASK  ~> 48 >_<
+og d-_-b QUIC_PACKET_INITIAL         ~> 0 >_<
+og d-_-b QUIC_PACKET_0RTT            ~> 16 >_<
+og d-_-b QUIC_PACKET_HANDSHAKE       ~> 32 >_<
+og d-_-b QUIC_PACKET_RETRY           ~> 48 >_<
+og d-_-b QUIC_VERSION_1              ~> 1 >_<
+
+~//~ QUIC Frame Types
+og d-_-b QUIC_FRAME_PADDING          ~> 0 >_<
+og d-_-b QUIC_FRAME_PING             ~> 1 >_<
+og d-_-b QUIC_FRAME_ACK              ~> 2 >_<
+og d-_-b QUIC_FRAME_CRYPTO           ~> 6 >_<
+og d-_-b QUIC_FRAME_STREAM           ~> 8 >_<
+
+~//~ QUIC Session Table & Connection Layout
+og d-_-b MEM_QUIC_CONN_TABLE         ~> 11950000 >_<
+og d-_-b MAX_QUIC_CONNS              ~> 16 >_<
+og d-_-b QUIC_CONN_SIZE              ~> 1024 >_<
+og d-_-b QUIC_DEFAULT_CID_LEN        ~> 8 >_<
+
+og d-_-b QUIC_STATE_CLOSED           ~> 0 >_<
+og d-_-b QUIC_STATE_INITIAL          ~> 1 >_<
+og d-_-b QUIC_STATE_HANDSHAKE        ~> 2 >_<
+og d-_-b QUIC_STATE_CONNECTED        ~> 3 >_<
+
+~//~ ── Zero-Copy SKB Descriptor Ring (NET-17) ─────────────────────────
+og d-_-b MEM_SKB_TABLE               ~> 11967000 >_<
+og d-_-b MAX_SKB_ENTRIES             ~> 64 >_<
+og d-_-b SKB_ENTRY_SIZE              ~> 32 >_<
+
+
+
+

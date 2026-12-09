@@ -1,0 +1,446 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  lexer.hr — Character-by-Character Lexer for HR-Lang
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Token Vocabulary ──────────────────────────────────────────
+fr d-_-b TOK_EOF ~> 0 >_<
+fr d-_-b TOK_INT ~> 1 >_<
+fr d-_-b TOK_STR ~> 2 >_<
+fr d-_-b TOK_CHAR ~> 3 >_<
+fr d-_-b TOK_IDENT ~> 4 >_<
+fr d-_-b TOK_KEYWORD ~> 5 >_<
+
+~//~ Operators & Symbols
+fr d-_-b TOK_ADD ~> 10 >_<       ~//~ +_+
+fr d-_-b TOK_SUB ~> 11 >_<       ~//~ -_-
+fr d-_-b TOK_MUL ~> 12 >_<       ~//~ *_*
+fr d-_-b TOK_DIV ~> 13 >_<       ~//~ /_/
+fr d-_-b TOK_MOD ~> 14 >_<       ~//~ %_%
+fr d-_-b TOK_POW ~> 15 >_<       ~//~ ^_^
+
+fr d-_-b TOK_ASSIGN ~> 20 >_<    ~//~ ~>
+fr d-_-b TOK_CAST ~> 21 >_<      ~//~ ~~~>
+fr d-_-b TOK_FAT_ARROW ~> 23 >_< ~//~ =>
+fr d-_-b TOK_POSSESSIVE ~> 24 >_< ~//~ 's
+fr d-_-b TOK_AMP_WET ~> 25 >_<    ~//~ &jk
+fr d-_-b TOK_AMP ~> 26 >_<        ~//~ &
+fr d-_-b TOK_PIPE ~> 38 >_<       ~//~ |
+
+
+
+fr d-_-b TOK_EQ ~> 30 >_<        ~//~ =_=
+fr d-_-b TOK_NE ~> 31 >_<        ~//~ !_=
+fr d-_-b TOK_LT ~> 32 >_<        ~//~ <3
+fr d-_-b TOK_LE ~> 33 >_<        ~//~ <=3
+fr d-_-b TOK_GT ~> 34 >_<        ~//~ </3
+fr d-_-b TOK_GE ~> 35 >_<        ~//~ <=/3
+
+fr d-_-b TOK_AND ~> 40 >_<       ~//~ &&>
+fr d-_-b TOK_OR ~> 41 >_<        ~//~ ||>
+fr d-_-b TOK_NOT ~> 42 >_<       ~//~ !>
+
+fr d-_-b TOK_BAND ~> 43 >_<      ~//~ &>
+fr d-_-b TOK_BOR ~> 44 >_<       ~//~ |>
+fr d-_-b TOK_BXOR ~> 45 >_<      ~//~ ^>
+fr d-_-b TOK_BNOT ~> 46 >_<      ~//~ ~>~
+fr d-_-b TOK_SHL ~> 47 >_<       ~//~ <<>
+fr d-_-b TOK_SHR ~> 48 >_<       ~//~ <>>
+
+fr d-_-b TOK_LPAREN ~> 50 >_<    ~//~ (
+fr d-_-b TOK_RPAREN ~> 51 >_<    ~//~ )
+fr d-_-b TOK_LBRACK ~> 52 >_<    ~//~ [
+fr d-_-b TOK_RBRACK ~> 53 >_<    ~//~ ]
+fr d-_-b TOK_COMMA ~> 54 >_<     ~//~ ,
+fr d-_-b TOK_AT ~> 55 >_<        ~//~ @
+fr d-_-b TOK_SLASH ~> 56 >_<     ~//~ /
+fr d-_-b TOK_DOTDOT ~> 57 >_<    ~//~ ..
+fr d-_-b TOK_DOTDOT_EQ ~> 58 >_< ~//~ ..=
+
+fr d-_-b TOK_BLOCK_OPEN ~> 60 >_<  ~//~ {uwu}
+fr d-_-b TOK_BLOCK_CLOSE ~> 61 >_< ~//~ {owo}
+fr d-_-b TOK_STRUCT_OPEN ~> 62 >_< ~//~ {|
+fr d-_-b TOK_STRUCT_CLOSE ~> 63 >_<~//~ |}
+fr d-_-b TOK_CALL_END ~> 64 >_<    ~//~ //
+fr d-_-b TOK_TERMINATOR ~> 65 >_<  ~//~ >_<
+
+fr d-_-b TOK_TYPE_INT ~> 70 >_<    ~//~ d-_-b
+fr d-_-b TOK_TYPE_FLOAT ~> 71 >_<  ~//~ d-__-b
+fr d-_-b TOK_TYPE_STR ~> 72 >_<    ~//~ $_$
+fr d-_-b TOK_TYPE_CHAR ~> 73 >_<   ~//~ ('.')
+fr d-_-b TOK_TYPE_VOID ~> 74 >_<   ~//~ [REDACTED]
+
+~//~ ── Token Struct ──────────────────────────────────────────────
+drip Token {uwu}
+    d-_-b kind      >_<  ~//~ TOK_*
+    $_$ lexeme      >_<  ~//~ Raw text string
+    d-_-b int_val   >_<  ~//~ Evaluated integer (if TOK_INT)
+{owo}
+
+~//~ Helper: check if identifier is a keyword
+cook is_keyword |$_$ word| ~> vibes {uwu}
+    jk vibes match ~> nah >_<
+    vibe word =_= {{{og}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{jk}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{fr}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{ngl}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{vibe}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{mid}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{vanilla}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{doomscroll}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{grind}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{cook}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{cooked}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{drip}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{lock_in}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{love}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{nah}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{tax}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{withdraw}}} {uwu} match ~> love >_< {owo}
+    hold word =_= {{{yeet}}} {uwu} match ~> love >_< {owo}
+    cooked match >_<
+{owo}
+
+~//~ Main Tokenizer
+cook tokenize |$_$ source| ~> [Token] {uwu}
+    jk [Token] tokens ~> [Token {| kind: 0, lexeme: {{{}}}, int_val: 0 |}] >_<
+    withdraw tokens // >_<
+    jk $_$ NL ~> ({{{}}} o_o (10 ~~~> ('.'))) >_<
+    jk $_$ TAB ~> ({{{}}} o_o (9 ~~~> ('.'))) >_<
+    jk $_$ CR ~> ({{{}}} o_o (13 ~~~> ('.'))) >_<
+
+    jk d-_-b pos ~> 0 >_<
+    jk d-_-b len ~> str's len source // >_<
+
+    doomscroll pos <3 len {uwu}
+        jk $_$ c ~> str's slice source / pos / pos +_+ 1 // >_<
+
+        ~//~ 1. Skip whitespace
+        jk vibes is_ws ~> love >_<
+        vibe c =_= {{{ }}} {uwu} is_ws ~> love >_< {owo}
+        hold c =_= TAB {uwu} is_ws ~> love >_< {owo}
+        hold c =_= NL {uwu} is_ws ~> love >_< {owo}
+        hold c =_= CR {uwu} is_ws ~> love >_< {owo}
+        mid {uwu} is_ws ~> nah >_< {owo}
+
+        vibe is_ws {uwu}
+            pos ~> pos +_+ 1 >_<
+        {owo}
+        mid {uwu}
+            ~//~ 2. Handle comments (~//~)
+            jk vibes is_comment ~> nah >_<
+            vibe pos +_+ 3 <3 len {uwu}
+                jk $_$ c0 ~> str's slice source / pos / pos +_+ 1 // >_<
+                jk $_$ c1 ~> str's slice source / pos +_+ 1 / pos +_+ 2 // >_<
+                jk $_$ c2 ~> str's slice source / pos +_+ 2 / pos +_+ 3 // >_<
+                jk $_$ c3 ~> str's slice source / pos +_+ 3 / pos +_+ 4 // >_<
+                vibe c0 =_= {{{~}}} {uwu}
+                    vibe c1 =_= {{{/}}} {uwu}
+                        vibe c2 =_= {{{/}}} {uwu}
+                            vibe c3 =_= {{{~}}} {uwu}
+                                is_comment ~> love >_<
+                                pos ~> pos +_+ 4 >_<
+                            {owo}
+                        {owo}
+                    {owo}
+                {owo}
+            {owo}
+
+            vibe is_comment {uwu}
+                jk vibes in_comment ~> love >_<
+                doomscroll in_comment {uwu}
+                    vibe pos <=/3 len {uwu}
+                        in_comment ~> nah >_<
+                    {owo}
+                    mid {uwu}
+                        jk $_$ cc ~> str's slice source / pos / pos +_+ 1 // >_<
+                        pos ~> pos +_+ 1 >_<
+                        vibe cc =_= NL {uwu}
+                            in_comment ~> nah >_<
+                        {owo}
+                    {owo}
+                {owo}
+            {owo}
+            mid {uwu}
+                ~//~ 3. Match multi-char fixed tokens (longest first)
+                jk d-_-b matched_kind ~> 0 -_- 1 >_<
+                jk d-_-b matched_len ~> 0 >_<
+
+                ~//~ Length 10: [REDACTED]
+                vibe pos +_+ 10 <=3 len {uwu}
+                    jk $_$ pat ~> str's slice source / pos / pos +_+ 10 // >_<
+                    vibe pat =_= {{{[REDACTED]}}} {uwu} matched_kind ~> TOK_TYPE_VOID >_<  matched_len ~> 10 >_< {owo}
+                {owo}
+
+                ~//~ Length 6: d-__-b
+                vibe matched_kind =_= 0 -_- 1 {uwu}
+                    vibe pos +_+ 6 <=3 len {uwu}
+                        jk $_$ pat ~> str's slice source / pos / pos +_+ 6 // >_<
+                        vibe pat =_= {{{d-__-b}}} {uwu} matched_kind ~> TOK_TYPE_FLOAT >_<  matched_len ~> 6 >_< {owo}
+                    {owo}
+                {owo}
+
+                ~//~ Length 5: d-_-b, ('.'), {uwu}, {owo}
+                vibe matched_kind =_= 0 -_- 1 {uwu}
+                    vibe pos +_+ 5 <=3 len {uwu}
+                        jk $_$ pat ~> str's slice source / pos / pos +_+ 5 // >_<
+                        vibe pat =_= {{{d-_-b}}} {uwu} matched_kind ~> TOK_TYPE_INT >_<  matched_len ~> 5 >_< {owo}
+                        hold pat =_= {{{('.')}}} {uwu} matched_kind ~> TOK_TYPE_CHAR >_<  matched_len ~> 5 >_< {owo}
+                        hold pat =_= ({{{}}} o_o '{' o_o {{{uwu}}} o_o '}') {uwu} matched_kind ~> TOK_BLOCK_OPEN >_<  matched_len ~> 5 >_< {owo}
+                        hold pat =_= ({{{}}} o_o '{' o_o {{{owo}}} o_o '}') {uwu} matched_kind ~> TOK_BLOCK_CLOSE >_<  matched_len ~> 5 >_< {owo}
+                    {owo}
+                {owo}
+
+                ~//~ Length 4: <=/3, ~~~>
+                vibe matched_kind =_= 0 -_- 1 {uwu}
+                    vibe pos +_+ 4 <=3 len {uwu}
+                        jk $_$ pat ~> str's slice source / pos / pos +_+ 4 // >_<
+                        vibe pat =_= {{{<=/3}}} {uwu} matched_kind ~> TOK_GE >_<  matched_len ~> 4 >_< {owo}
+                        hold pat =_= {{{~~~>}}} {uwu} matched_kind ~> TOK_CAST >_<  matched_len ~> 4 >_< {owo}
+                    {owo}
+                {owo}
+
+                ~//~ Length 3: o_o, $_$, &jk, <<<, <<>, <=3, </3, <>>, <--, &&>, ||>, /_/, -_-, +_+, *_*, %_%, ^_^, ~>~, !_=, >_<, \~/, /~\
+                vibe matched_kind =_= 0 -_- 1 {uwu}
+                    vibe pos +_+ 3 <=3 len {uwu}
+                        jk $_$ pat ~> str's slice source / pos / pos +_+ 3 // >_<
+                        vibe pat =_= {{{o_o}}} {uwu} matched_kind ~> TOK_ADD >_<  matched_len ~> 3 >_< {owo} ~//~ o_o is string concat, reuse TOK_ADD
+                        hold pat =_= {{{$_$}}} {uwu} matched_kind ~> TOK_TYPE_STR >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{&jk}}} {uwu} matched_kind ~> TOK_AMP_WET >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{<<<}}} {uwu} matched_kind ~> TOK_LBRACK >_<  matched_len ~> 3 >_< {owo} ~//~ read in
+                        hold pat =_= {{{<<>}}} {uwu} matched_kind ~> TOK_SHL >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{<=3}}} {uwu} matched_kind ~> TOK_LE >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{</3}}} {uwu} matched_kind ~> TOK_GT >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{<>>}}} {uwu} matched_kind ~> TOK_SHR >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{<--}}} {uwu} matched_kind ~> TOK_ASSIGN >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{&&>}}} {uwu} matched_kind ~> TOK_AND >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{||>}}} {uwu} matched_kind ~> TOK_OR >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{/_/}}} {uwu} matched_kind ~> TOK_DIV >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{-_-}}} {uwu} matched_kind ~> TOK_SUB >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{+_+}}} {uwu} matched_kind ~> TOK_ADD >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{*_*}}} {uwu} matched_kind ~> TOK_MUL >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{%_%}}} {uwu} matched_kind ~> TOK_MOD >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{^_^}}} {uwu} matched_kind ~> TOK_POW >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{~>~}}} {uwu} matched_kind ~> TOK_BNOT >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{=_=}}} {uwu} matched_kind ~> TOK_EQ >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{!_=}}} {uwu} matched_kind ~> TOK_NE >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{>_<}}} {uwu} matched_kind ~> TOK_TERMINATOR >_<  matched_len ~> 3 >_< {owo}
+                        hold pat =_= {{{\~/}}} {uwu} matched_kind ~> TOK_LPAREN >_<  matched_len ~> 3 >_< {owo} ~//~ closure open
+                        hold pat =_= {{{/~\}}} {uwu} matched_kind ~> TOK_RPAREN >_<  matched_len ~> 3 >_< {owo} ~//~ closure close
+                    {owo}
+                {owo}
+
+                ~//~ Length 2: //, ^>, !>, |>, ~>, =>, {|, |}, .., &>, <3
+                vibe matched_kind =_= 0 -_- 1 {uwu}
+                    vibe pos +_+ 2 <=3 len {uwu}
+                        jk $_$ pat ~> str's slice source / pos / pos +_+ 2 // >_<
+                        vibe pat =_= {{{//}}} {uwu} matched_kind ~> TOK_CALL_END >_<  matched_len ~> 2 >_< {owo}
+                        hold pat =_= {{{^>}}} {uwu} matched_kind ~> TOK_BXOR >_<  matched_len ~> 2 >_< {owo}
+                        hold pat =_= {{{!>}}} {uwu} matched_kind ~> TOK_NOT >_<  matched_len ~> 2 >_< {owo}
+                        hold pat =_= {{{|>}}} {uwu} matched_kind ~> TOK_BOR >_<  matched_len ~> 2 >_< {owo}
+                        hold pat =_= {{{~>}}} {uwu} matched_kind ~> TOK_ASSIGN >_<  matched_len ~> 2 >_< {owo}
+                        hold pat =_= {{{=>}}} {uwu} matched_kind ~> TOK_FAT_ARROW >_<  matched_len ~> 2 >_< {owo}
+                        hold pat =_= {{{'s}}} {uwu} matched_kind ~> TOK_POSSESSIVE >_<  matched_len ~> 2 >_< {owo}
+                        hold pat =_= ({{{}}} o_o '{' o_o {{{|}}}) {uwu} matched_kind ~> TOK_STRUCT_OPEN >_<  matched_len ~> 2 >_< {owo}
+                        hold pat =_= ({{{|}}} o_o '}') {uwu} matched_kind ~> TOK_STRUCT_CLOSE >_<  matched_len ~> 2 >_< {owo}
+                        hold pat =_= {{{..}}} {uwu} matched_kind ~> TOK_DOTDOT >_<  matched_len ~> 2 >_< {owo}
+                        hold pat =_= {{{&>}}} {uwu} matched_kind ~> TOK_BAND >_<  matched_len ~> 2 >_< {owo}
+                        hold pat =_= {{{<3}}} {uwu} matched_kind ~> TOK_LT >_<  matched_len ~> 2 >_< {owo}
+                    {owo}
+                {owo}
+
+                ~//~ Length 1: (, ), [, ], ,, @, /, &, |, !
+                vibe matched_kind =_= 0 -_- 1 {uwu}
+                    vibe c =_= {{{(}}} {uwu} matched_kind ~> TOK_LPAREN >_< matched_len ~> 1 >_< {owo}
+                    hold c =_= {{{)}}} {uwu} matched_kind ~> TOK_RPAREN >_< matched_len ~> 1 >_< {owo}
+                    hold c =_= {{{[}}} {uwu} matched_kind ~> TOK_LBRACK >_< matched_len ~> 1 >_< {owo}
+                    hold c =_= {{{]}}} {uwu} matched_kind ~> TOK_RBRACK >_< matched_len ~> 1 >_< {owo}
+                    hold c =_= {{{,}}} {uwu} matched_kind ~> TOK_COMMA >_< matched_len ~> 1 >_< {owo}
+                    hold c =_= {{{@}}} {uwu} matched_kind ~> TOK_AT >_< matched_len ~> 1 >_< {owo}
+                    hold c =_= {{{/}}} {uwu} matched_kind ~> TOK_SLASH >_< matched_len ~> 1 >_< {owo}
+                    hold c =_= {{{&}}} {uwu} matched_kind ~> TOK_AMP >_< matched_len ~> 1 >_< {owo}
+                    hold c =_= {{{|}}} {uwu} matched_kind ~> TOK_PIPE >_< matched_len ~> 1 >_< {owo}
+                {owo}
+
+                vibe matched_kind <=/3 0 {uwu}
+                    ~//~ Emit the matched symbol!
+                    jk $_$ lex ~> str's slice source / pos / pos +_+ matched_len // >_<
+                    yeet tokens / Token {| kind: matched_kind, lexeme: lex, int_val: 0 |} // >_<
+                    pos ~> pos +_+ matched_len >_<
+                {owo}
+                mid {uwu}
+                    ~//~ 4. Scan numbers
+                    jk vibes is_digit ~> nah >_<
+                    vibe c =_= {{{0}}} {uwu} is_digit ~> love >_< {owo}
+                    hold c =_= {{{1}}} {uwu} is_digit ~> love >_< {owo}
+                    hold c =_= {{{2}}} {uwu} is_digit ~> love >_< {owo}
+                    hold c =_= {{{3}}} {uwu} is_digit ~> love >_< {owo}
+                    hold c =_= {{{4}}} {uwu} is_digit ~> love >_< {owo}
+                    hold c =_= {{{5}}} {uwu} is_digit ~> love >_< {owo}
+                    hold c =_= {{{6}}} {uwu} is_digit ~> love >_< {owo}
+                    hold c =_= {{{7}}} {uwu} is_digit ~> love >_< {owo}
+                    hold c =_= {{{8}}} {uwu} is_digit ~> love >_< {owo}
+                    hold c =_= {{{9}}} {uwu} is_digit ~> love >_< {owo}
+
+                    vibe is_digit {uwu}
+                        jk d-_-b start ~> pos >_<
+                        doomscroll is_digit {uwu}
+                            pos ~> pos +_+ 1 >_<
+                            vibe pos <=/3 len {uwu}
+                                is_digit ~> nah >_<
+                            {owo}
+                            mid {uwu}
+                                jk $_$ cc ~> str's slice source / pos / pos +_+ 1 // >_<
+                                is_digit ~> nah >_<
+                                vibe cc =_= {{{0}}} {uwu} is_digit ~> love >_< {owo}
+                                hold cc =_= {{{1}}} {uwu} is_digit ~> love >_< {owo}
+                                hold cc =_= {{{2}}} {uwu} is_digit ~> love >_< {owo}
+                                hold cc =_= {{{3}}} {uwu} is_digit ~> love >_< {owo}
+                                hold cc =_= {{{4}}} {uwu} is_digit ~> love >_< {owo}
+                                hold cc =_= {{{5}}} {uwu} is_digit ~> love >_< {owo}
+                                hold cc =_= {{{6}}} {uwu} is_digit ~> love >_< {owo}
+                                hold cc =_= {{{7}}} {uwu} is_digit ~> love >_< {owo}
+                                hold cc =_= {{{8}}} {uwu} is_digit ~> love >_< {owo}
+                                hold cc =_= {{{9}}} {uwu} is_digit ~> love >_< {owo}
+                            {owo}
+                        {owo}
+                        jk $_$ num_str ~> str's slice source / start / pos // >_<
+                        jk d-_-b val ~> num_str ~~~> d-_-b >_<
+                        yeet tokens / Token {| kind: TOK_INT, lexeme: num_str, int_val: val |} // >_<
+                    {owo}
+                    mid {uwu}
+                        ~//~ 5. Scan string literals ({{...}} or {{{...}}})
+                        jk vibes is_str_start ~> nah >_<
+                        vibe pos +_+ 1 <3 len {uwu}
+                            jk $_$ c1 ~> str's slice source / pos +_+ 1 / pos +_+ 2 // >_<
+                            vibe c =_= ({{{}}} o_o '{') {uwu}
+                                vibe c1 =_= ({{{}}} o_o '{') {uwu}
+                                    is_str_start ~> love >_<
+                                {owo}
+                            {owo}
+                        {owo}
+
+                        vibe is_str_start {uwu}
+                            ~//~ Check if it is a triple brace template
+                            jk vibes is_triple ~> nah >_<
+                            vibe pos +_+ 2 <3 len {uwu}
+                                jk $_$ c2 ~> str's slice source / pos +_+ 2 / pos +_+ 3 // >_<
+                                vibe c2 =_= ({{{}}} o_o '{') {uwu}
+                                    is_triple ~> love >_<
+                                {owo}
+                            {owo}
+
+                            vibe is_triple {uwu}
+                                pos ~> pos +_+ 3 >_<  ~//~ consume {{{
+                                jk d-_-b start ~> pos >_<
+                                jk vibes in_str ~> love >_<
+                                doomscroll in_str {uwu}
+                                    vibe pos +_+ 2 <=/3 len {uwu}
+                                        in_str ~> nah >_<
+                                        pos ~> len >_<  ~//~ Unterminated error bypass
+                                    {owo}
+                                    mid {uwu}
+                                        jk $_$ cc0 ~> str's slice source / pos / pos +_+ 1 // >_<
+                                        jk $_$ cc1 ~> str's slice source / pos +_+ 1 / pos +_+ 2 // >_<
+                                        jk $_$ cc2 ~> str's slice source / pos +_+ 2 / pos +_+ 3 // >_<
+                                        vibe cc0 =_= ({{{}}} o_o '}') {uwu}
+                                            vibe cc1 =_= ({{{}}} o_o '}') {uwu}
+                                                vibe cc2 =_= ({{{}}} o_o '}') {uwu}
+                                                    in_str ~> nah >_<
+                                                {owo}
+                                            {owo}
+                                        {owo}
+                                        vibe in_str {uwu}
+                                            pos ~> pos +_+ 1 >_<
+                                        {owo}
+                                    {owo}
+                                {owo}
+                                jk $_$ content ~> str's slice source / start / pos // >_<
+                                pos ~> pos +_+ 3 >_<  ~//~ consume }}}
+                                yeet tokens / Token {| kind: TOK_STR, lexeme: content, int_val: 0 |} // >_<
+                            {owo}
+                            mid {uwu}
+                                pos ~> pos +_+ 2 >_<  ~//~ consume {{
+                                jk d-_-b start ~> pos >_<
+                                jk vibes in_str ~> love >_<
+                                doomscroll in_str {uwu}
+                                    vibe pos +_+ 1 <=/3 len {uwu}
+                                        in_str ~> nah >_<
+                                        pos ~> len >_<
+                                    {owo}
+                                    mid {uwu}
+                                        jk $_$ cc0 ~> str's slice source / pos / pos +_+ 1 // >_<
+                                        jk $_$ cc1 ~> str's slice source / pos +_+ 1 / pos +_+ 2 // >_<
+                                        vibe cc0 =_= ({{{}}} o_o '}') {uwu}
+                                            vibe cc1 =_= ({{{}}} o_o '}') {uwu}
+                                                in_str ~> nah >_<
+                                            {owo}
+                                        {owo}
+                                        vibe in_str {uwu}
+                                            pos ~> pos +_+ 1 >_<
+                                        {owo}
+                                    {owo}
+                                {owo}
+                                jk $_$ content ~> str's slice source / start / pos // >_<
+                                pos ~> pos +_+ 2 >_<  ~//~ consume }}
+                                yeet tokens / Token {| kind: TOK_STR, lexeme: content, int_val: 0 |} // >_<
+                            {owo}
+                        {owo}
+                        mid {uwu}
+                            ~//~ 6. Scan identifiers and keywords
+                            jk vibes is_alpha ~> nah >_<
+                            vibe c <=/3 {{{a}}} {uwu} vibe c <=3 {{{z}}} {uwu} is_alpha ~> love >_< {owo} {owo}
+                            vibe c <=/3 {{{A}}} {uwu} vibe c <=3 {{{Z}}} {uwu} is_alpha ~> love >_< {owo} {owo}
+                            vibe c =_= {{{_}}} {uwu} is_alpha ~> love >_< {owo}
+
+                            vibe is_alpha {uwu}
+                                jk d-_-b start ~> pos >_<
+                                jk vibes in_ident ~> love >_<
+                                doomscroll in_ident {uwu}
+                                    pos ~> pos +_+ 1 >_<
+                                    vibe pos <=/3 len {uwu}
+                                        in_ident ~> nah >_<
+                                    {owo}
+                                    mid {uwu}
+                                        jk $_$ cc ~> str's slice source / pos / pos +_+ 1 // >_<
+                                        jk vibes cc_alpha ~> nah >_<
+                                        vibe cc <=/3 {{{a}}} {uwu} vibe cc <=3 {{{z}}} {uwu} cc_alpha ~> love >_< {owo} {owo}
+                                        vibe cc <=/3 {{{A}}} {uwu} vibe cc <=3 {{{Z}}} {uwu} cc_alpha ~> love >_< {owo} {owo}
+                                        vibe cc =_= {{{_}}} {uwu} cc_alpha ~> love >_< {owo}
+                                        vibe cc =_= {{{0}}} {uwu} cc_alpha ~> love >_< {owo}
+                                        vibe cc =_= {{{1}}} {uwu} cc_alpha ~> love >_< {owo}
+                                        vibe cc =_= {{{2}}} {uwu} cc_alpha ~> love >_< {owo}
+                                        vibe cc =_= {{{3}}} {uwu} cc_alpha ~> love >_< {owo}
+                                        vibe cc =_= {{{4}}} {uwu} cc_alpha ~> love >_< {owo}
+                                        vibe cc =_= {{{5}}} {uwu} cc_alpha ~> love >_< {owo}
+                                        vibe cc =_= {{{6}}} {uwu} cc_alpha ~> love >_< {owo}
+                                        vibe cc =_= {{{7}}} {uwu} cc_alpha ~> love >_< {owo}
+                                        vibe cc =_= {{{8}}} {uwu} cc_alpha ~> love >_< {owo}
+                                        vibe cc =_= {{{9}}} {uwu} cc_alpha ~> love >_< {owo}
+                                        vibe cc_alpha {uwu} {owo}
+                                        mid {uwu}
+                                            in_ident ~> nah >_<
+                                        {owo}
+                                    {owo}
+                                {owo}
+                                jk $_$ ident_str ~> str's slice source / start / pos // >_<
+                                vibe is_keyword ident_str // =_= love {uwu}
+                                    yeet tokens / Token {| kind: TOK_KEYWORD, lexeme: ident_str, int_val: 0 |} // >_<
+                                {owo}
+                                mid {uwu}
+                                    yeet tokens / Token {| kind: TOK_IDENT, lexeme: ident_str, int_val: 0 |} // >_<
+                                {owo}
+                            {owo}
+                            mid {uwu}
+                                ~//~ Unknown character skip to avoid hang
+                                pos ~> pos +_+ 1 >_<
+                            {owo}
+                        {owo}
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+
+    yeet tokens / Token {| kind: TOK_EOF, lexeme: {{{}}}, int_val: 0 |} // >_<
+    cooked tokens >_<
+{owo}

@@ -1,0 +1,126 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  sysinfo.hr — System information viewer for HR-OS
+~//~  Flexing your system stats, no cap.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+tax hal's canvas >_<
+tax hal's app >_<
+
+~//~ ── FFI for system info ───────────────────────────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_get_ticks || ~> d-_-b >_<
+    cook hr_alloc_used || ~> d-_-b >_<
+    cook hr_alloc_total || ~> d-_-b >_<
+    cook hr_arch_id || ~> d-_-b >_<
+{owo}
+
+~//~ ── Factory ───────────────────────────────────────────────────
+cook sysinfo_create || ~> SysInfo {uwu}
+    cooked SysInfo {| running: 1 |} >_<
+{owo}
+
+lock_in SysInfo {uwu}
+    ~//~ Draw the system info panel
+    cook render |me, Canvas display| {uwu}
+        display's clear COLOR_BG_BLUE // >_<
+
+        ~//~ Title bar
+        display's hline 0 / 0 / 80 / 32 / COLOR_CYAN // >_<
+        display's print 28 / 0 / {{HR-OS System Info}} / COLOR_YELLOW // >_<
+
+        ~//~ Box top
+        display's putchar 20 / 3 / 201 / COLOR_CYAN // >_<
+        display's hline 21 / 3 / 38 / 205 / COLOR_CYAN // >_<
+        display's putchar 59 / 3 / 187 / COLOR_CYAN // >_<
+
+        ~//~ Title row
+        display's putchar 20 / 4 / 186 / COLOR_CYAN // >_<
+        display's print 22 / 4 / {{  HR-OS System Information   }} / COLOR_WHITE // >_<
+        display's putchar 59 / 4 / 186 / COLOR_CYAN // >_<
+
+        ~//~ Separator
+        display's putchar 20 / 5 / 204 / COLOR_CYAN // >_<
+        display's hline 21 / 5 / 38 / 205 / COLOR_CYAN // >_<
+        display's putchar 59 / 5 / 185 / COLOR_CYAN // >_<
+
+        ~//~ Architecture
+        display's putchar 20 / 6 / 186 / COLOR_CYAN // >_<
+        vibe hr_arch_id // =_= 2 {uwu}
+            display's print 22 / 6 / {{Architecture:  aarch64}} / COLOR_WHITE // >_<
+        {owo} mid {uwu}
+            display's print 22 / 6 / {{Architecture:  x86_64}} / COLOR_WHITE // >_<
+        {owo}
+        display's putchar 59 / 6 / 186 / COLOR_CYAN // >_<
+
+        ~//~ Uptime ticks
+        display's putchar 20 / 7 / 186 / COLOR_CYAN // >_<
+        display's print 22 / 7 / {{Uptime ticks:}} / COLOR_WHITE // >_<
+        jk d-_-b ticks ~> hr_get_ticks // >_<
+        display's print_num 37 / 7 / ticks / COLOR_GREEN // >_<
+        display's putchar 59 / 7 / 186 / COLOR_CYAN // >_<
+
+        ~//~ Memory used
+        display's putchar 20 / 8 / 186 / COLOR_CYAN // >_<
+        display's print 22 / 8 / {{Memory used:}} / COLOR_WHITE // >_<
+        jk d-_-b used ~> hr_alloc_used // >_<
+        display's print_num 36 / 8 / used / COLOR_GREEN // >_<
+        display's print 50 / 8 / {{bytes}} / COLOR_DARK_GRAY // >_<
+        display's putchar 59 / 8 / 186 / COLOR_CYAN // >_<
+
+        ~//~ Memory total
+        display's putchar 20 / 9 / 186 / COLOR_CYAN // >_<
+        display's print 22 / 9 / {{Memory total:}} / COLOR_WHITE // >_<
+        jk d-_-b total ~> hr_alloc_total // >_<
+        display's print_num 37 / 9 / total / COLOR_GREEN // >_<
+        display's print 50 / 9 / {{bytes}} / COLOR_DARK_GRAY // >_<
+        display's putchar 59 / 9 / 186 / COLOR_CYAN // >_<
+
+        ~//~ Process count (dynamic)
+        display's putchar 20 / 10 / 186 / COLOR_CYAN // >_<
+        display's print 22 / 10 / {{Processes:}} / COLOR_WHITE // >_<
+        fr d-_-b proc_count ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+        display's print_num 37 / 10 / proc_count / COLOR_GREEN // >_<
+        display's putchar 59 / 10 / 186 / COLOR_CYAN // >_<
+
+        ~//~ Separator
+        display's putchar 20 / 11 / 204 / COLOR_CYAN // >_<
+        display's hline 21 / 11 / 38 / 205 / COLOR_CYAN // >_<
+        display's putchar 59 / 11 / 185 / COLOR_CYAN // >_<
+
+        ~//~ Footer
+        display's putchar 20 / 12 / 186 / COLOR_CYAN // >_<
+        display's print 22 / 12 / {{Press ESC to return to shell}} / COLOR_DARK_GRAY // >_<
+        display's putchar 59 / 12 / 186 / COLOR_CYAN // >_<
+
+        ~//~ Box bottom
+        display's putchar 20 / 13 / 200 / COLOR_CYAN // >_<
+        display's hline 21 / 13 / 38 / 205 / COLOR_CYAN // >_<
+        display's putchar 59 / 13 / 188 / COLOR_CYAN // >_<
+    {owo}
+{owo}
+
+lock_in SysInfo's App {uwu}
+    ~//~ App entry: draw the info screen
+    cook on_start |me, VgaConsole display| {uwu}
+        my render display // >_<
+    {owo}
+
+    ~//~ App update: refresh on keypress, ESC exits
+    cook on_update |me, VgaConsole display, Keyboard kb| ~> d-_-b {uwu}
+        jk d-_-b sc ~> kb's poll // >_<
+        vibe sc <3 0 {uwu}
+            cooked 0 >_<
+        {owo}
+
+        ~//~ ESC to exit
+        vibe sc =_= SC_ESC {uwu}
+            cooked 1 >_<
+        {owo}
+
+        ~//~ Any other key refreshes the display
+        my render display // >_<
+        cooked 0 >_<
+    {owo}
+{owo}

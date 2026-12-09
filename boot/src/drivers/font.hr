@@ -1,0 +1,446 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/font.hr — 8x16 bitmap font for HR-OS graphics
+~//~  Because pixels need to spell things too, bestie.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Font metrics ──────────────────────────────────────────────
+og d-_-b FONT_W    ~> 8 >_<
+og d-_-b FONT_H    ~> 16 >_<
+og d-_-b FONT_FIRST ~> 32 >_<
+og d-_-b FONT_LAST  ~> 126 >_<
+og d-_-b FONT_COUNT ~> 95 >_<
+
+~//~ ── Font data location ────────────────────────────────────────
+~//~ We store 95 glyphs * 16 bytes = 1520 bytes at a fixed memory address.
+~//~ Each glyph is 16 bytes (one per row), each bit = one pixel.
+og d-_-b FONT_DATA_OFF ~> 0 >_<
+
+~//~ ── Initialize the font bitmap data ───────────────────────────
+~//~ This writes a compact 8x16 font into memory for ASCII 32-126.
+~//~ Derived from the classic VGA/PC BIOS font.
+cook font_init || {uwu}
+    jk d-_-b addr ~> hr_gui_mem_base // +_+ FONT_DATA_OFF >_<
+
+    ~//~ Space (32) — all zeros
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 16 {uwu}
+        hr_memory_write_u8 addr +_+ i / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ ! (33)
+    font_write_glyph addr / 0 / 0 / 24 / 24 / 24 / 24 / 24 / 24 / 24 / 0 / 24 / 24 / 0 / 0 / 0 / 0 // >_<
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ " (34)
+    font_write_glyph addr / 0 / 54 / 54 / 54 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_<
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ # (35)
+    font_write_glyph addr / 0 / 0 / 54 / 54 / 127 / 54 / 127 / 54 / 54 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_<
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ $ (36)
+    font_write_glyph addr / 0 / 8 / 62 / 73 / 72 / 62 / 9 / 73 / 62 / 8 / 0 / 0 / 0 / 0 / 0 / 0 // >_<
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ % (37)
+    font_write_glyph addr / 0 / 0 / 97 / 98 / 4 / 8 / 16 / 35 / 67 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_<
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ & (38)
+    font_write_glyph addr / 0 / 0 / 28 / 34 / 20 / 56 / (68 +_+ 1) / 66 / 61 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_<
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ ' (39)
+    font_write_glyph addr / 0 / 12 / 12 / 24 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_<
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ ( (40)
+    font_write_glyph addr / 0 / 4 / 8 / 16 / 16 / 16 / 16 / 16 / 8 / 4 / 0 / 0 / 0 / 0 / 0 / 0 // >_<
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ ) (41)
+    font_write_glyph addr / 0 / 32 / 16 / 8 / 8 / 8 / 8 / 8 / 16 / 32 / 0 / 0 / 0 / 0 / 0 / 0 // >_<
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ * (42)
+    font_write_glyph addr / 0 / 0 / 0 / 36 / 24 / 126 / 24 / 36 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_<
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ + (43)
+    font_write_glyph addr / 0 / 0 / 0 / 8 / 8 / 62 / 8 / 8 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_<
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ , (44)
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 12 / 12 / 24 / 0 / 0 / 0 / 0 / 0 // >_<
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ - (45)
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 0 / 62 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_<
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ . (46)
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 12 / 12 / 0 / 0 / 0 / 0 / 0 / 0 // >_<
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ / (47)
+    font_write_glyph addr / 0 / 2 / 2 / 4 / 8 / 16 / 32 / 64 / 64 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_<
+    addr ~> addr +_+ 16 >_<
+
+    ~//~ 0-9 (48-57)
+    font_write_glyph addr / 0 / 0 / 28 / 34 / 38 / 42 / 50 / 34 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 8 / 24 / 8 / 8 / 8 / 8 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 28 / 34 / 2 / 4 / 8 / 16 / 62 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 28 / 34 / 2 / 12 / 2 / 34 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 4 / 12 / 20 / 36 / 62 / 4 / 4 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 62 / 32 / 60 / 2 / 2 / 34 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 12 / 16 / 32 / 60 / 34 / 34 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 62 / 2 / 4 / 8 / 16 / 16 / 16 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 28 / 34 / 34 / 28 / 34 / 34 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 28 / 34 / 34 / 30 / 2 / 4 / 24 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ : (58)
+    font_write_glyph addr / 0 / 0 / 0 / 12 / 12 / 0 / 0 / 12 / 12 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ ; (59)
+    font_write_glyph addr / 0 / 0 / 0 / 12 / 12 / 0 / 0 / 12 / 12 / 24 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ < (60)
+    font_write_glyph addr / 0 / 0 / 4 / 8 / 16 / 32 / 16 / 8 / 4 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ = (61)
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 62 / 0 / 62 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ > (62)
+    font_write_glyph addr / 0 / 0 / 32 / 16 / 8 / 4 / 8 / 16 / 32 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ ? (63)
+    font_write_glyph addr / 0 / 0 / 28 / 34 / 2 / 4 / 8 / 0 / 8 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ @ (64)
+    font_write_glyph addr / 0 / 0 / 28 / 34 / 46 / 42 / 46 / 32 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ A-Z (65-90)
+    font_write_glyph addr / 0 / 0 / 8 / 20 / 34 / 34 / 62 / 34 / 34 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 60 / 34 / 34 / 60 / 34 / 34 / 60 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 28 / 34 / 32 / 32 / 32 / 34 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 56 / 36 / 34 / 34 / 34 / 36 / 56 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 62 / 32 / 32 / 60 / 32 / 32 / 62 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 62 / 32 / 32 / 60 / 32 / 32 / 32 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 28 / 34 / 32 / 38 / 34 / 34 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 34 / 34 / 34 / 62 / 34 / 34 / 34 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 28 / 8 / 8 / 8 / 8 / 8 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 14 / 4 / 4 / 4 / 4 / 36 / 24 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 34 / 36 / 40 / 48 / 40 / 36 / 34 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 32 / 32 / 32 / 32 / 32 / 32 / 62 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 34 / 54 / 42 / 42 / 34 / 34 / 34 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 34 / 50 / 42 / 38 / 34 / 34 / 34 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 28 / 34 / 34 / 34 / 34 / 34 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 60 / 34 / 34 / 60 / 32 / 32 / 32 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 28 / 34 / 34 / 34 / 42 / 36 / 26 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 60 / 34 / 34 / 60 / 40 / 36 / 34 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 28 / 34 / 32 / 28 / 2 / 34 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 62 / 8 / 8 / 8 / 8 / 8 / 8 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 34 / 34 / 34 / 34 / 34 / 34 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 34 / 34 / 34 / 34 / 20 / 20 / 8 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 34 / 34 / 34 / 42 / 42 / 54 / 34 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 34 / 34 / 20 / 8 / 20 / 34 / 34 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 34 / 34 / 20 / 8 / 8 / 8 / 8 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 62 / 2 / 4 / 8 / 16 / 32 / 62 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ [ (91)
+    font_write_glyph addr / 0 / 28 / 16 / 16 / 16 / 16 / 16 / 16 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ \ (92)
+    font_write_glyph addr / 0 / 64 / 64 / 32 / 16 / 8 / 4 / 2 / 2 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ ] (93)
+    font_write_glyph addr / 0 / 28 / 4 / 4 / 4 / 4 / 4 / 4 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ ^ (94)
+    font_write_glyph addr / 0 / 8 / 20 / 34 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ _ (95)
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 62 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ ` (96)
+    font_write_glyph addr / 0 / 16 / 8 / 4 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ a-z (97-122)
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 28 / 2 / 30 / 34 / 30 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 32 / 32 / 60 / 34 / 34 / 34 / 60 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 28 / 32 / 32 / 32 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 2 / 2 / 30 / 34 / 34 / 34 / 30 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 28 / 34 / 62 / 32 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 12 / 16 / 56 / 16 / 16 / 16 / 16 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 30 / 34 / 34 / 30 / 2 / 28 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 32 / 32 / 44 / 50 / 34 / 34 / 34 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 8 / 0 / 24 / 8 / 8 / 8 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 4 / 0 / 12 / 4 / 4 / 4 / 36 / 24 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 32 / 32 / 36 / 40 / 48 / 40 / 36 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 24 / 8 / 8 / 8 / 8 / 8 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 52 / 42 / 42 / 42 / 34 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 44 / 50 / 34 / 34 / 34 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 28 / 34 / 34 / 34 / 28 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 60 / 34 / 34 / 60 / 32 / 32 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 30 / 34 / 34 / 30 / 2 / 2 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 44 / 50 / 32 / 32 / 32 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 30 / 32 / 28 / 2 / 60 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 16 / 16 / 56 / 16 / 16 / 16 / 12 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 34 / 34 / 34 / 38 / 26 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 34 / 34 / 34 / 20 / 8 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 34 / 34 / 42 / 42 / 20 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 34 / 20 / 8 / 20 / 34 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 34 / 34 / 30 / 2 / 2 / 28 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+    font_write_glyph addr / 0 / 0 / 0 / 0 / 62 / 4 / 8 / 16 / 62 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ { (123)
+    font_write_glyph addr / 0 / 4 / 8 / 8 / 8 / 16 / 8 / 8 / 8 / 4 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ | (124)
+    font_write_glyph addr / 0 / 8 / 8 / 8 / 8 / 8 / 8 / 8 / 8 / 8 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ } (125)
+    font_write_glyph addr / 0 / 16 / 8 / 8 / 8 / 4 / 8 / 8 / 8 / 16 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+
+    ~//~ ~ (126)
+    font_write_glyph addr / 0 / 0 / 0 / 36 / 42 / 18 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 / 0 // >_< addr ~> addr +_+ 16 >_<
+{owo}
+
+~//~ ── Helper: write 16 bytes of glyph data ──────────────────────
+cook font_write_glyph |d-_-b addr, d-_-b b0, d-_-b b1, d-_-b b2, d-_-b b3, d-_-b b4, d-_-b b5, d-_-b b6, d-_-b b7, d-_-b b8, d-_-b b9, d-_-b b10, d-_-b b11, d-_-b b12, d-_-b b13, d-_-b b14, d-_-b b15| {uwu}
+    hr_memory_write_u8 addr / b0 // >_<
+    hr_memory_write_u8 addr +_+ 1 / b1 // >_<
+    hr_memory_write_u8 addr +_+ 2 / b2 // >_<
+    hr_memory_write_u8 addr +_+ 3 / b3 // >_<
+    hr_memory_write_u8 addr +_+ 4 / b4 // >_<
+    hr_memory_write_u8 addr +_+ 5 / b5 // >_<
+    hr_memory_write_u8 addr +_+ 6 / b6 // >_<
+    hr_memory_write_u8 addr +_+ 7 / b7 // >_<
+    hr_memory_write_u8 addr +_+ 8 / b8 // >_<
+    hr_memory_write_u8 addr +_+ 9 / b9 // >_<
+    hr_memory_write_u8 addr +_+ 10 / b10 // >_<
+    hr_memory_write_u8 addr +_+ 11 / b11 // >_<
+    hr_memory_write_u8 addr +_+ 12 / b12 // >_<
+    hr_memory_write_u8 addr +_+ 13 / b13 // >_<
+    hr_memory_write_u8 addr +_+ 14 / b14 // >_<
+    hr_memory_write_u8 addr +_+ 15 / b15 // >_<
+{owo}
+
+~//~ ── Draw a character at pixel position (x,y) ──────────────────
+cook font_draw_char |Framebuffer fb, d-_-b x, d-_-b y, d-_-b ch, d-_-b fg, d-_-b bg| {uwu}
+    ~//~ Clamp to printable range
+    jk d-_-b c ~> ch >_<
+    vibe c <3 FONT_FIRST {uwu} c ~> FONT_FIRST >_< {owo}
+    vibe c </3 FONT_LAST {uwu} c ~> FONT_FIRST >_< {owo}
+
+    fr d-_-b glyph_addr ~> hr_gui_mem_base // +_+ FONT_DATA_OFF +_+ (c -_- FONT_FIRST) *_* FONT_H >_<
+
+    ~//~ Read active viewport scissor rect from memory (SCISSOR_STACK_BASE = 8192)
+    fr d-_-b sbase ~> hr_gui_mem_base // +_+ 8192 >_<
+    fr d-_-b clip_x ~> hr_memory_read_u32 sbase +_+ 4 // >_<
+    fr d-_-b clip_y ~> hr_memory_read_u32 sbase +_+ 8 // >_<
+    jk d-_-b clip_w ~> hr_memory_read_u32 sbase +_+ 12 // >_<
+    jk d-_-b clip_h ~> hr_memory_read_u32 sbase +_+ 16 // >_<
+    vibe clip_w =_= 0 {uwu} clip_w ~> 800 >_< {owo}
+    vibe clip_h =_= 0 {uwu} clip_h ~> 600 >_< {owo}
+    fr d-_-b clip_r ~> clip_x +_+ clip_w >_<
+    fr d-_-b clip_b ~> clip_y +_+ clip_h >_<
+
+    jk d-_-b row ~> 0 >_<
+    doomscroll row <3 FONT_H {uwu}
+        fr d-_-b py ~> y +_+ row >_<
+        vibe py <=/3 clip_y &&> py <3 clip_b {uwu}
+            fr d-_-b row_bits ~> hr_memory_read_u8 glyph_addr +_+ row // >_<
+            jk d-_-b col ~> 0 >_<
+            doomscroll col <3 FONT_W {uwu}
+                fr d-_-b px ~> x +_+ col >_<
+                vibe px <=/3 clip_x &&> px <3 clip_r {uwu}
+                    ~//~ Check bit (MSB first: bit 7 is leftmost pixel)
+                    fr d-_-b bit ~> row_bits &> (128 <>> col) >_<
+                    vibe bit !_= 0 {uwu}
+                        fb's put_pixel px / py / fg // >_<
+                    {owo} mid {uwu}
+                        ~//~ Only draw background if it's not transparent (-1)
+                        vibe bg !_= (0 -_- 1) {uwu}
+                            fb's put_pixel px / py / bg // >_<
+                        {owo}
+                    {owo}
+                {owo}
+                col ~> col +_+ 1 >_<
+            {owo}
+        {owo}
+        row ~> row +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Draw a null-terminated string ─────────────────────────────
+cook font_draw_string |Framebuffer fb, d-_-b x, d-_-b y, $_$ msg, d-_-b fg, d-_-b bg| {uwu}
+    jk d-_-b addr ~> msg ~~~> d-_-b >_<
+    jk d-_-b c ~> hr_memory_read_u8 addr // >_<
+    jk d-_-b px ~> x >_<
+    doomscroll c !_= 0 {uwu}
+        font_draw_char fb / px / y / c / fg / bg // >_<
+        px ~> px +_+ FONT_W >_<
+        addr ~> addr +_+ 1 >_<
+        c ~> hr_memory_read_u8 addr // >_<
+    {owo}
+{owo}
+
+~//~ ── Draw string from memory buffer address ───────────────────────
+cook font_draw_buf_str |Framebuffer fb, d-_-b x, d-_-b y, d-_-b buf_addr, d-_-b fg, d-_-b bg| {uwu}
+    jk d-_-b addr ~> buf_addr >_<
+    jk d-_-b c ~> hr_memory_read_u8 addr // >_<
+    jk d-_-b px ~> x >_<
+    doomscroll c !_= 0 {uwu}
+        font_draw_char fb / px / y / c / fg / bg // >_<
+        px ~> px +_+ FONT_W >_<
+        addr ~> addr +_+ 1 >_<
+        c ~> hr_memory_read_u8 addr // >_<
+    {owo}
+{owo}
+
+~//~ ── Draw a number as decimal ──────────────────────────────────
+~//~ Returns the width in pixels
+cook font_draw_num |Framebuffer fb, d-_-b x, d-_-b y, d-_-b n, d-_-b fg, d-_-b bg| ~> d-_-b {uwu}
+    jk d-_-b val ~> n >_<
+    jk d-_-b px ~> x >_<
+
+    vibe val <3 0 {uwu}
+        font_draw_char fb / px / y / 45 / fg / bg // >_<
+        px ~> px +_+ FONT_W >_<
+        val ~> 0 -_- val >_<
+    {owo}
+
+    vibe val =_= 0 {uwu}
+        font_draw_char fb / px / y / 48 / fg / bg // >_<
+        cooked FONT_W >_<
+    {owo}
+
+    ~//~ Count digits
+    jk d-_-b temp ~> val >_<
+    jk d-_-b digits ~> 0 >_<
+    doomscroll temp </3 0 {uwu}
+        digits ~> digits +_+ 1 >_<
+        temp ~> temp /_/ 10 >_<
+    {owo}
+
+    ~//~ Print digits right-to-left
+    jk d-_-b pos ~> px +_+ (digits -_- 1) *_* FONT_W >_<
+    temp ~> val >_<
+    doomscroll temp </3 0 {uwu}
+        fr d-_-b digit ~> (temp %_% 10) +_+ 48 >_<
+        font_draw_char fb / pos / y / digit / fg / bg // >_<
+        temp ~> temp /_/ 10 >_<
+        pos ~> pos -_- FONT_W >_<
+    {owo}
+
+    cooked (px -_- x) +_+ digits *_* FONT_W >_<
+{owo}
+
+~//~ ── Draw a character at scaled size with optional bold weight ──
+cook font_draw_char_scaled |Framebuffer fb, d-_-b x, d-_-b y, d-_-b c, d-_-b fg, d-_-b bg, d-_-b scale, d-_-b bold| {uwu}
+    jk d-_-b s ~> scale >_<
+    vibe s <=3 0 {uwu} s ~> 1 >_< {owo}
+    jk d-_-b ch ~> c >_<
+    vibe ch <3 FONT_FIRST ||> ch </3 FONT_LAST {uwu}
+        ch ~> 32 >_<
+    {owo}
+
+    fr d-_-b glyph_addr ~> hr_gui_mem_base // +_+ FONT_DATA_OFF +_+ (ch -_- FONT_FIRST) *_* 16 >_<
+    fr d-_-b sbase ~> hr_gui_mem_base // +_+ 8192 >_<
+    fr d-_-b clip_x ~> hr_memory_read_u32 sbase +_+ 4 // >_<
+    fr d-_-b clip_y ~> hr_memory_read_u32 sbase +_+ 8 // >_<
+    jk d-_-b clip_w ~> hr_memory_read_u32 sbase +_+ 12 // >_<
+    jk d-_-b clip_h ~> hr_memory_read_u32 sbase +_+ 16 // >_<
+    vibe clip_w =_= 0 {uwu} clip_w ~> 800 >_< {owo}
+    vibe clip_h =_= 0 {uwu} clip_h ~> 600 >_< {owo}
+    fr d-_-b clip_r ~> clip_x +_+ clip_w >_<
+    fr d-_-b clip_b ~> clip_y +_+ clip_h >_<
+
+    jk d-_-b row ~> 0 >_<
+    doomscroll row <3 FONT_H {uwu}
+        fr d-_-b row_bits ~> hr_memory_read_u8 glyph_addr +_+ row // >_<
+        jk d-_-b col ~> 0 >_<
+        doomscroll col <3 FONT_W {uwu}
+            fr d-_-b bit ~> row_bits &> (128 <>> col) >_<
+            vibe bit !_= 0 {uwu}
+                jk d-_-b sy ~> 0 >_<
+                doomscroll sy <3 s {uwu}
+                    fr d-_-b py ~> y +_+ row *_* s +_+ sy >_<
+                    vibe py <=/3 clip_y &&> py <3 clip_b {uwu}
+                        jk d-_-b sx ~> 0 >_<
+                        doomscroll sx <3 s {uwu}
+                            fr d-_-b px ~> x +_+ col *_* s +_+ sx >_<
+                            vibe px <=/3 clip_x &&> px <3 clip_r {uwu}
+                                fb's put_pixel px / py / fg // >_<
+                                vibe bold !_= 0 {uwu}
+                                    vibe px +_+ 1 <3 clip_r {uwu}
+                                        fb's put_pixel px +_+ 1 / py / fg // >_<
+                                    {owo}
+                                {owo}
+                            {owo}
+                            sx ~> sx +_+ 1 >_<
+                        {owo}
+                    {owo}
+                    sy ~> sy +_+ 1 >_<
+                {owo}
+            {owo} mid {uwu}
+                vibe bg !_= (0 -_- 1) {uwu}
+                    jk d-_-b sy2 ~> 0 >_<
+                    doomscroll sy2 <3 s {uwu}
+                        fr d-_-b py2 ~> y +_+ row *_* s +_+ sy2 >_<
+                        vibe py2 <=/3 clip_y &&> py2 <3 clip_b {uwu}
+                            jk d-_-b sx2 ~> 0 >_<
+                            doomscroll sx2 <3 s {uwu}
+                                fr d-_-b px2 ~> x +_+ col *_* s +_+ sx2 >_<
+                                vibe px2 <=/3 clip_x &&> px2 <3 clip_r {uwu}
+                                    fb's put_pixel px2 / py2 / bg // >_<
+                                {owo}
+                                sx2 ~> sx2 +_+ 1 >_<
+                            {owo}
+                        {owo}
+                        sy2 ~> sy2 +_+ 1 >_<
+                    {owo}
+                {owo}
+            {owo}
+            col ~> col +_+ 1 >_<
+        {owo}
+        row ~> row +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Draw scaled string from memory buffer ────────────────────────
+cook font_draw_buf_str_scaled |Framebuffer fb, d-_-b x, d-_-b y, d-_-b buf_addr, d-_-b fg, d-_-b bg, d-_-b scale, d-_-b bold| {uwu}
+    jk d-_-b addr ~> buf_addr >_<
+    jk d-_-b c ~> hr_memory_read_u8 addr // >_<
+    jk d-_-b px ~> x >_<
+    jk d-_-b s ~> scale >_<
+    vibe s <=3 0 {uwu} s ~> 1 >_< {owo}
+    fr d-_-b advance ~> FONT_W *_* s >_<
+    doomscroll c !_= 0 {uwu}
+        font_draw_char_scaled fb / px / y / c / fg / bg / s / bold // >_<
+        px ~> px +_+ advance >_<
+        addr ~> addr +_+ 1 >_<
+        c ~> hr_memory_read_u8 addr // >_<
+    {owo}
+{owo}
+
+~//~ ── Draw scaled string constant ───────────────────────────────────
+cook font_draw_string_scaled |Framebuffer fb, d-_-b x, d-_-b y, $_$ msg, d-_-b fg, d-_-b bg, d-_-b scale, d-_-b bold| {uwu}
+    jk d-_-b addr ~> msg ~~~> d-_-b >_<
+    jk d-_-b c ~> hr_memory_read_u8 addr // >_<
+    jk d-_-b px ~> x >_<
+    jk d-_-b s ~> scale >_<
+    vibe s <=3 0 {uwu} s ~> 1 >_< {owo}
+    fr d-_-b advance ~> FONT_W *_* s >_<
+    doomscroll c !_= 0 {uwu}
+        font_draw_char_scaled fb / px / y / c / fg / bg / s / bold // >_<
+        px ~> px +_+ advance >_<
+        addr ~> addr +_+ 1 >_<
+        c ~> hr_memory_read_u8 addr // >_<
+    {owo}
+{owo}
+

@@ -1,0 +1,89 @@
+~//~ ══════════════════════════════════════════════════════════════
+~//~  HR-OS Staff Onboarding & Directory Application
+~//~  HTML5 Table + CSS3 Card Layout + TypeScript Filtering Engine
+~//~ ══════════════════════════════════════════════════════════════
+
+app hr_staff {
+  name: "HR Directory",
+  subtitle: "Personnel & Engineering Team",
+  category: "Business",
+  icon_bg: "#6366f1",
+  permissions: ["ui"],
+  width: 560,
+  height: 400,
+
+  ui: `
+    <div class="dir-root">
+      <div class="dir-header">
+        <div>
+          <h3 class="dir-title">HR-OS Personnel Directory</h3>
+          <span class="dir-subtitle" id="dir-count-label">3 Active Team Members</span>
+        </div>
+        <button class="dir-btn-onboard" id="dir-add-btn">+ Onboard Member</button>
+      </div>
+      <div class="dir-filter-bar">
+        <input type="text" class="dir-search" id="dir-search-input" placeholder="Filter by name or role..." />
+      </div>
+      <div class="dir-table-wrap">
+        <table class="dir-table">
+          <thead><tr><th>ID</th><th>Name</th><th>Role</th><th>Status</th></tr></thead>
+          <tbody id="dir-tbody">
+            <tr><td>001</td><td class="name-cell">Alex Rivera</td><td>Lead Architect</td><td><span class="badge badge-active">Active</span></td></tr>
+            <tr><td>002</td><td class="name-cell">Servo Engine</td><td>Web Compositor</td><td><span class="badge badge-active">Active</span></td></tr>
+            <tr><td>003</td><td class="name-cell">SpiderMonkey</td><td>JIT Execution</td><td><span class="badge badge-active">Active</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="dir-footer" id="hr-app-output">System connected. Search and live table mutation ready.</div>
+    </div>
+  `,
+
+  style: `
+    .dir-root { display: flex; flex-direction: column; height: 100%; padding: 14px; box-sizing: border-box; background: #090d16; color: #f8fafc; }
+    .dir-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .dir-title { margin: 0; font-size: 16px; color: #818cf8; font-weight: 700; }
+    .dir-subtitle { font-size: 11px; color: #94a3b8; }
+    .dir-btn-onboard { background: #6366f1; color: #fff; border: none; padding: 6px 12px; border-radius: 0; font-size: 11px; font-weight: bold; cursor: pointer; }
+    .dir-filter-bar { margin-bottom: 10px; }
+    .dir-search { width: 100%; background: #020617; border: 1px solid #1e293b; padding: 6px 10px; color: #f8fafc; font-size: 11.5px; outline: none; }
+    .dir-table-wrap { flex: 1; overflow-y: auto; border: 1px solid #1e293b; background: #020617; }
+    .dir-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+    .dir-table th { background: #0f172a; color: #94a3b8; padding: 8px 12px; text-align: left; border-bottom: 1px solid #1e293b; }
+    .dir-table td { padding: 8px 12px; border-bottom: 1px solid #1e293b; }
+    .name-cell { font-weight: bold; color: #38bdf8; }
+    .badge { display: inline-block; padding: 2px 8px; font-size: 9.5px; font-weight: bold; }
+    .badge-active { background: #888888; color: #4ade80; border: 1px solid #888888; }
+    .dir-footer { margin-top: 10px; font-size: 11px; font-family: monospace; color: #94a3b8; }
+  `,
+
+  script: `
+    const searchInput = document.getElementById('dir-search-input');
+    const tbody = document.getElementById('dir-tbody');
+    const countLabel = document.getElementById('dir-count-label');
+    const addBtn = document.getElementById('dir-add-btn');
+    const out = document.getElementById('hr-app-output');
+    let members = [
+      { id: '001', name: 'Alex Rivera', role: 'Lead Architect', status: 'Active' },
+      { id: '002', name: 'Servo Engine', role: 'Web Compositor', status: 'Active' },
+      { id: '003', name: 'SpiderMonkey', role: 'JIT Execution', status: 'Active' }
+    ];
+    const render = (items) => {
+      if (!tbody) return;
+      tbody.innerHTML = items.map(m => '<tr><td>' + m.id + '</td><td class="name-cell">' + m.name + '</td><td>' + m.role + '</td><td><span class="badge badge-active">' + m.status + '</span></td></tr>').join('');
+      if (countLabel) countLabel.textContent = items.length + ' Active Team Members';
+    };
+    searchInput?.addEventListener('input', () => {
+      const q = searchInput.value.toLowerCase().trim();
+      const filtered = members.filter(m => m.name.toLowerCase().includes(q) || m.role.toLowerCase().includes(q));
+      render(filtered);
+      if (out) out.textContent = 'Filtered to ' + filtered.length + ' members';
+    });
+    addBtn?.addEventListener('click', () => {
+      const nextId = '00' + (members.length + 1);
+      const newMember = { id: nextId, name: 'Engineer ' + nextId, role: 'Full-Stack Developer', status: 'Active' };
+      members.push(newMember);
+      render(members);
+      if (out) out.textContent = '✓ Onboarded ' + newMember.name + ' successfully';
+    });
+  `
+}

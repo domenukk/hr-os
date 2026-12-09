@@ -1,0 +1,191 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version label for dry-run artifact packaging (not published as a GitHub Release)"
+        required: false
+        default: "v0.1.0"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHONDONTWRITEBYTECODE: "1"
+  RUST_TEST_THREADS: "2"
+  HR_LANG_ROOT: ${{ github.workspace }}/hr-lang
+
+defaults:
+  run:
+    working-directory: hr-os
+
+jobs:
+  resolve-tag:
+    name: Validate Release Tag & HR-OS Manifest Versions
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: hr-os
+      - name: Resolve tag and verify HR-OS crate and Web Shell manifest version consistency
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_FULL: ${{ github.ref }}
+        run: |
+          if [[ "$REF_FULL" == refs/tags/v* ]]; then
+            TAG="$REF_NAME"
+          else
+            TAG="${INPUT_TAG:-v0.1.0}"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag format: $TAG" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if [[ "$REF_FULL" == refs/tags/v* ]]; then
+            EXPECTED_VER="${TAG#v}"
+            python3 -B - "$EXPECTED_VER" <<'PY'
+          import json
+          import pathlib
+          import sys
+          import tomllib
+
+          expected = sys.argv[1]
+          cargo_manifests = [
+              "Cargo.toml",
+              "runtime_nostd/Cargo.toml",
+              "libc_stubs/Cargo.toml",
+              "libhr_user/Cargo.toml",
+              "boot/servo_port/Cargo.toml",
+          ]
+          for path in cargo_manifests:
+              data = tomllib.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+              actual = data["package"]["version"]
+              if actual != expected:
+                  sys.stderr.write(f"Version mismatch in {path}: {actual} != {expected}\n")
+                  sys.exit(1)
+          pkg = json.loads(pathlib.Path("boot/web_shell/package.json").read_text(encoding="utf-8"))
+          if pkg["version"] != expected:
+              sys.stderr.write(
+                  f"Version mismatch in boot/web_shell/package.json: {pkg['version']} != {expected}\n"
+              )
+              sys.exit(1)
+          print(f"Verified version {expected} across all 5 HR-OS crates and Cobalt Web Shell.")
+          PY
+          fi
+
+  build-hros:
+    name: Build, Verify & Package HR-OS (x86_64, OVMF UEFI, AArch64, Cobalt WebShell)
+    needs: resolve-tag
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ needs.resolve-tag.outputs.tag }}
+      LLVM_SYS_180_PREFIX: /usr/lib/llvm-18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: hr-os
+      - uses: ./hr-os/.github/actions/checkout-hr-lang
+      - uses: dtolnay/rust-toolchain@6a52aad76a94a5fbc50d567bb5be24419801c1fb # nightly
+        with:
+          components: rust-src
+          targets: x86_64-unknown-none,aarch64-unknown-none
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            hr-os -> target
+            hr-lang -> target
+      - name: Install LLVM 18, AArch64 binutils, QEMU, OVMF, GRUB EFI, mtools, exfatprogs, and zstd
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            llvm-18 llvm-18-dev libpolly-18-dev lld-18 libzstd-dev zlib1g-dev zstd \
+            binutils-aarch64-linux-gnu qemu-system-x86 qemu-system-arm \
+            ovmf grub-efi-amd64-bin mtools exfatprogs fonts-dejavu-core
+      - name: Build sibling hr-lang, HR-OS x86_64/AArch64 kernels, Cobalt WebShell, and OVMF GPT/UEFI disk
+        run: |
+          (cd "${HR_LANG_ROOT}" && cargo +stable build --locked --release --features codegen --bin hr-lang)
+          mkdir -p target
+          "${HR_LANG_ROOT}/target/release/hr-lang" build --emit-wasm64 -o target/hros_kernel.wasm boot/kernel_full.hr
+          (cd boot/web_shell && npm ci --ignore-scripts --no-audit --no-fund)
+          CARGO_TARGET_DIR="${HR_LANG_ROOT}/hr-frontend/target" cargo +stable rustc --locked --lib --crate-type cdylib \
+            --manifest-path "${HR_LANG_ROOT}/hr-frontend/Cargo.toml" --target wasm32-unknown-unknown --release
+          RUSTUP_TOOLCHAIN=stable python3 -B boot/web_shell/build.py
+          python3 -B boot/build_kernel.py --profile full
+          python3 -B boot/build_kernel.py --profile codegen
+          python3 -B boot/build_kernel.py --profile aarch64
+          python3 -B boot/create_servo_disk.py --gpt-uefi \
+            --kernel boot/kernel_full_mb.elf --size-mb 64 --arch x86_64 boot/hros_uefi.img
+      - name: Verify live QEMU x86_64 Ring-3, AArch64 EL0t, and OVMF UEFI boot
+        run: |
+          HROS_RUN_LIVE_TESTS=1 python3 -B -m unittest boot/test_microkernel_security_live.py
+      - name: Package HR-OS release tarballs and verify SHA256SUMS-hros.txt
+        run: |
+          python3 -B boot/package_os_release.py --tag "${TAG}" --out-dir dist
+          cd dist
+          EXPECTED=(
+            "hr-os-${TAG}-x86_64-microkernel.tar.gz"
+            "hr-os-${TAG}-aarch64-microkernel.tar.gz"
+            "hr-os-${TAG}-cobalt-webshell.tar.gz"
+          )
+          for f in "${EXPECTED[@]}"; do
+            test -s "$f" || { echo "Missing release asset: $f" >&2; exit 1; }
+          done
+          sha256sum "${EXPECTED[@]}" > SHA256SUMS-hros.txt
+          sha256sum -c SHA256SUMS-hros.txt
+          cat SHA256SUMS-hros.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-hros-${{ needs.resolve-tag.outputs.tag }}
+          path: |
+            hr-os/dist/hr-os-*.tar.gz
+            hr-os/dist/SHA256SUMS-hros.txt
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - resolve-tag
+      - build-hros
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified release bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-hros-${{ needs.resolve-tag.outputs.tag }}
+          path: release-assets
+      - name: Create GitHub Release with all HR-OS assets and SHA256SUMS-hros.txt
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ needs.resolve-tag.outputs.tag }}
+          name: "HR-OS ${{ needs.resolve-tag.outputs.tag }}"
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/hr-os-${{ needs.resolve-tag.outputs.tag }}-x86_64-microkernel.tar.gz
+            release-assets/hr-os-${{ needs.resolve-tag.outputs.tag }}-aarch64-microkernel.tar.gz
+            release-assets/hr-os-${{ needs.resolve-tag.outputs.tag }}-cobalt-webshell.tar.gz
+            release-assets/SHA256SUMS-hros.txt

@@ -1,0 +1,72 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  hal/platform_host.hr — Host OS Platform & Timer Abstraction
+~//~  Binds host environment timing, terminal display, and input
+~//~  locking in Platform, HalTimer, and Input auras.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax hal's traits >_<
+
+jailbreak {{rust}} {uwu}
+    cook hr_host_get_ticks || ~> d-_-b >_<
+    cook hr_host_poll_key || ~> d-_-b >_<
+    cook hr_host_key_to_ascii |d-_-b sc| ~> d-_-b >_<
+    cook hr_host_platform_info |d-_-b info_type| ~> d-_-b >_<
+{owo}
+
+drip HostPlatform {uwu}
+    d-_-b platform_id >_<
+    d-_-b display_handle >_<
+    d-_-b input_handle >_<
+{owo}
+
+drip HostTimer {uwu}
+    d-_-b timer_id >_<
+{owo}
+
+drip HostInput {uwu}
+    d-_-b input_id >_<
+{owo}
+
+cook host_platform_create || ~> HostPlatform {uwu}
+    cooked HostPlatform {| platform_id: 1, display_handle: 1, input_handle: 1 |} >_<
+{owo}
+
+cook host_timer_create || ~> HostTimer {uwu}
+    cooked HostTimer {| timer_id: 1 |} >_<
+{owo}
+
+cook host_input_create || ~> HostInput {uwu}
+    cooked HostInput {| input_id: 1 |} >_<
+{owo}
+
+lock_in HostPlatform's Platform {uwu}
+    cook get_display |me| ~> d-_-b {uwu}
+        cooked my display_handle >_<
+    {owo}
+
+    cook get_input |me| ~> d-_-b {uwu}
+        cooked my input_handle >_<
+    {owo}
+{owo}
+
+lock_in HostPlatform's HalTimer {uwu}
+    cook get_ticks |me| ~> d-_-b {uwu}
+        cooked hr_host_get_ticks // >_<
+    {owo}
+{owo}
+
+lock_in HostTimer's HalTimer {uwu}
+    cook get_ticks |me| ~> d-_-b {uwu}
+        cooked hr_host_get_ticks // >_<
+    {owo}
+{owo}
+
+lock_in HostInput's Input {uwu}
+    cook poll_scancode |me| ~> d-_-b {uwu}
+        cooked hr_host_poll_key // >_<
+    {owo}
+
+    cook scancode_to_char |me, d-_-b sc| ~> d-_-b {uwu}
+        cooked hr_host_key_to_ascii sc // >_<
+    {owo}
+{owo}

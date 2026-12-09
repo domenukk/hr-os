@@ -1,0 +1,409 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  parser.hr — Arena-allocated Recursive Descent Parser
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Parser State ───────────────────────────────────────────────
+jk [Token] tokens ~> [Token {| kind: 0, lexeme: {{{}}}, int_val: 0 |}] >_<
+withdraw tokens // >_<
+
+jk d-_-b pos ~> 0 >_<
+jk d-_-b len ~> 0 >_<
+
+cook init_parser |[Token] tks| {uwu}
+    tokens ~> tks >_<
+    pos ~> 0 >_<
+    len ~> #tokens >_<
+{owo}
+
+cook current || ~> Token {uwu}
+    vibe pos <=/3 len {uwu}
+        cooked tokens @ (len -_- 1) >_<
+    {owo}
+    cooked tokens @ pos >_<
+{owo}
+
+cook advance || {uwu}
+    vibe pos <3 len {uwu}
+        pos ~> pos +_+ 1 >_<
+    {owo}
+{owo}
+
+cook check |d-_-b kind| ~> vibes {uwu}
+    jk Token tok ~> current // >_<
+    cooked tok's kind =_= kind >_<
+{owo}
+
+cook match_tok |d-_-b kind| ~> vibes {uwu}
+    vibe check kind // {uwu}
+        advance // >_<
+        cooked love >_<
+    {owo}
+    cooked nah >_<
+{owo}
+
+cook expect |d-_-b kind| ~> Token {uwu}
+    jk Token tok ~> current // >_<
+    vibe tok's kind =_= kind {uwu}
+        advance // >_<
+        cooked tok >_<
+    {owo}
+    ngl {{{💀 Parser Error: Expected token kind }}} >_<
+    ngl kind >_<
+    ngl {{{ but found }}} >_<
+    ngl tok's lexeme >_<
+    process' exit 1 // >_<
+    cooked tok >_<
+{owo}
+
+~//~ ── Type Parsing ───────────────────────────────────────────────
+cook parse_type || ~> $_$ {uwu}
+    jk Token tok ~> current // >_<
+    vibe tok's kind =_= 52 {uwu}  ~//~ TOK_LBRACK [
+        advance // >_<
+        jk $_$ elem_type ~> parse_type // >_<
+        expect 53 // >_<  ~//~ TOK_RBRACK ]
+        cooked ({{{[}}} o_o elem_type o_o {{{]}}}) >_<
+    {owo}
+    
+    vibe tok's kind =_= 70 ||> tok's kind =_= 71 ||> tok's kind =_= 72 ||> tok's kind =_= 73 ||> tok's kind =_= 74 ||> tok's kind =_= 4 {uwu}
+        advance // >_<
+        cooked tok's lexeme >_<
+    {owo}
+    
+    ngl {{{💀 Parser Error: Expected type, found }}} >_<
+    ngl tok's lexeme >_<
+    process' exit 1 // >_<
+    cooked {{{}}} >_<
+{owo}
+
+~//~ ── Expression Parsing ──────────────────────────────────────────
+cook parse_expr || ~> d-_-b {uwu}
+    cooked parse_logical_or // >_<
+{owo}
+
+cook parse_logical_or || ~> d-_-b {uwu}
+    jk d-_-b expr_id ~> parse_logical_and // >_<
+    doomscroll match_tok 41 // {uwu}  ~//~ TOK_OR ||>
+        jk d-_-b right ~> parse_logical_and // >_<
+        expr_id ~> expr_new AST_EXPR_BINOP / 0 / {{{}}} / 41 / expr_id / right / 0 / 0 // >_<
+    {owo}
+    cooked expr_id >_<
+{owo}
+
+cook parse_logical_and || ~> d-_-b {uwu}
+    jk d-_-b expr_id ~> parse_equality // >_<
+    doomscroll match_tok 40 // {uwu}  ~//~ TOK_AND &&>
+        jk d-_-b right ~> parse_equality // >_<
+        expr_id ~> expr_new AST_EXPR_BINOP / 0 / {{{}}} / 40 / expr_id / right / 0 / 0 // >_<
+    {owo}
+    cooked expr_id >_<
+{owo}
+
+cook parse_equality || ~> d-_-b {uwu}
+    jk d-_-b expr_id ~> parse_comparison // >_<
+    jk vibes matching ~> love >_<
+    doomscroll matching {uwu}
+        jk d-_-b op ~> 0 >_<
+        vibe match_tok 30 // {uwu} op ~> 30 >_< {owo}  ~//~ TOK_EQ 69
+        hold match_tok 31 // {uwu} op ~> 31 >_< {owo}  ~//~ TOK_NE !_=
+        vibe op !_= 0 {uwu}
+            jk d-_-b right ~> parse_comparison // >_<
+            expr_id ~> expr_new AST_EXPR_BINOP / 0 / {{{}}} / op / expr_id / right / 0 / 0 // >_<
+        {owo}
+        mid {uwu}
+            matching ~> nah >_<
+        {owo}
+    {owo}
+    cooked expr_id >_<
+{owo}
+
+cook parse_comparison || ~> d-_-b {uwu}
+    jk d-_-b expr_id ~> parse_add_sub // >_<
+    jk vibes matching ~> love >_<
+    doomscroll matching {uwu}
+        jk d-_-b op ~> 0 >_<
+        vibe match_tok 32 // {uwu} op ~> 32 >_< {owo}  ~//~ TOK_LT <3
+        hold match_tok 33 // {uwu} op ~> 33 >_< {owo}  ~//~ TOK_LE <=3
+        hold match_tok 34 // {uwu} op ~> 34 >_< {owo}  ~//~ TOK_GT </3
+        hold match_tok 35 // {uwu} op ~> 35 >_< {owo}  ~//~ TOK_GE <=/3
+        vibe op !_= 0 {uwu}
+            jk d-_-b right ~> parse_add_sub // >_<
+            expr_id ~> expr_new AST_EXPR_BINOP / 0 / {{{}}} / op / expr_id / right / 0 / 0 // >_<
+        {owo}
+        mid {uwu}
+            matching ~> nah >_<
+        {owo}
+    {owo}
+    cooked expr_id >_<
+{owo}
+
+cook parse_add_sub || ~> d-_-b {uwu}
+    jk d-_-b expr_id ~> parse_mul_div // >_<
+    jk vibes matching ~> love >_<
+    doomscroll matching {uwu}
+        jk d-_-b op ~> 0 >_<
+        vibe match_tok 10 // {uwu} op ~> 10 >_< {owo}  ~//~ TOK_ADD +_+
+        hold match_tok 11 // {uwu} op ~> 11 >_< {owo}  ~//~ TOK_SUB -_-
+        vibe op !_= 0 {uwu}
+            jk d-_-b right ~> parse_mul_div // >_<
+            expr_id ~> expr_new AST_EXPR_BINOP / 0 / {{{}}} / op / expr_id / right / 0 / 0 // >_<
+        {owo}
+        mid {uwu}
+            matching ~> nah >_<
+        {owo}
+    {owo}
+    cooked expr_id >_<
+{owo}
+
+cook parse_mul_div || ~> d-_-b {uwu}
+    jk d-_-b expr_id ~> parse_unary // >_<
+    jk vibes matching ~> love >_<
+    doomscroll matching {uwu}
+        jk d-_-b op ~> 0 >_<
+        vibe match_tok 12 // {uwu} op ~> 12 >_< {owo}  ~//~ TOK_MUL *_*
+        hold match_tok 13 // {uwu} op ~> 13 >_< {owo}  ~//~ TOK_DIV /_/
+        hold match_tok 14 // {uwu} op ~> 14 >_< {owo}  ~//~ TOK_MOD %_%
+        vibe op !_= 0 {uwu}
+            jk d-_-b right ~> parse_unary // >_<
+            expr_id ~> expr_new AST_EXPR_BINOP / 0 / {{{}}} / op / expr_id / right / 0 / 0 // >_<
+        {owo}
+        mid {uwu}
+            matching ~> nah >_<
+        {owo}
+    {owo}
+    cooked expr_id >_<
+{owo}
+
+cook parse_unary || ~> d-_-b {uwu}
+    jk d-_-b op ~> 0 >_<
+    vibe match_tok 42 // {uwu} op ~> 42 >_< {owo}  ~//~ TOK_NOT !>
+    hold match_tok 46 // {uwu} op ~> 46 >_< {owo}  ~//~ TOK_BNOT ~>~
+    vibe op !_= 0 {uwu}
+        jk d-_-b right ~> parse_unary // >_<
+        cooked expr_new AST_EXPR_BINOP / 0 / {{{}}} / op / (0 -_- 1) / right / 0 / 0 // >_<
+    {owo}
+    cooked parse_member_or_call // >_<
+{owo}
+
+cook parse_member_or_call || ~> d-_-b {uwu}
+    jk d-_-b expr_id ~> parse_primary // >_<
+    
+    jk vibes matching ~> love >_<
+    doomscroll matching {uwu}
+        jk AstExpr expr ~> expr_pool @ expr_id >_<
+        jk vibes can_call ~> expr's kind =_= AST_EXPR_VAR ||> (expr's kind =_= AST_EXPR_MEMBER ||> expr's kind =_= AST_EXPR_CALL) >_<
+        
+        jk Token cur_tok ~> current // >_<
+        
+        jk vibes is_possessive ~> match_tok 24 // >_<
+        jk vibes is_slash ~> check 56 // >_<
+        jk vibes is_call_end ~> check 64 // >_<
+        
+        vibe is_possessive {uwu}
+            jk Token member_tok ~> expect 4 // >_< ~//~ TOK_IDENT
+            expr_id ~> expr_new AST_EXPR_MEMBER / 0 / member_tok's lexeme / 0 / expr_id / (0 -_- 1) / 0 / 0 // >_<
+        {owo}
+        vibe can_call &&> (!> is_possessive &&> (is_slash ||> is_call_end)) {uwu}
+            jk d-_-b args_start ~> #ast_args >_<
+            vibe match_tok 56 // {uwu}
+                jk vibes parsing_args ~> love >_<
+                doomscroll parsing_args {uwu}
+                    jk d-_-b arg ~> parse_expr // >_<
+                    yeet ast_args / arg // >_<
+                    vibe match_tok 56 // {uwu}
+                        ~//~ continue
+                    {owo}
+                    mid {uwu}
+                        parsing_args ~> nah >_<
+                    {owo}
+                {owo}
+            {owo}
+            expect 64 // >_<  ~//~ TOK_CALL_END //
+            jk d-_-b args_count ~> #ast_args -_- args_start >_<
+            expr_id ~> expr_new AST_EXPR_CALL / 0 / {{{}}} / 0 / expr_id / (0 -_- 1) / args_start / args_count // >_<
+        {owo}
+        vibe !> is_possessive &&> !> (can_call &&> (is_slash ||> is_call_end)) {uwu}
+            matching ~> nah >_<
+        {owo}
+    {owo}
+    
+    cooked expr_id >_<
+{owo}
+
+cook parse_primary || ~> d-_-b {uwu}
+    jk Token tok ~> current // >_<
+    
+    ~//~ Integer literal
+    vibe match_tok 1 // {uwu}  ~//~ TOK_INT
+        cooked expr_new AST_EXPR_INT / tok's int_val / {{{}}} / 0 / (0 -_- 1) / (0 -_- 1) / 0 / 0 // >_<
+    {owo}
+    
+    ~//~ String literal
+    vibe match_tok 2 // {uwu}  ~//~ TOK_STR
+        cooked expr_new AST_EXPR_STR / 0 / tok's lexeme / 0 / (0 -_- 1) / (0 -_- 1) / 0 / 0 // >_<
+    {owo}
+    
+    ~//~ Boolean literal
+    vibe match_tok 5 // {uwu}  ~//~ TOK_KEYWORD
+        vibe tok's lexeme =_= {{{love}}} {uwu}
+            cooked expr_new AST_EXPR_BOOL / 1 / {{{}}} / 0 / (0 -_- 1) / (0 -_- 1) / 0 / 0 // >_<
+        {owo}
+        vibe tok's lexeme =_= {{{nah}}} {uwu}
+            cooked expr_new AST_EXPR_BOOL / 0 / {{{}}} / 0 / (0 -_- 1) / (0 -_- 1) / 0 / 0 // >_<
+        {owo}
+        
+        ngl {{{💀 Parser Error: Unexpected keyword in primary: }}} >_<
+        ngl tok's lexeme >_<
+        process' exit 1 // >_<
+    {owo}
+    
+    ~//~ Identifier / Variable
+    vibe match_tok 4 // {uwu}  ~//~ TOK_IDENT
+        cooked expr_new AST_EXPR_VAR / 0 / tok's lexeme / 0 / (0 -_- 1) / (0 -_- 1) / 0 / 0 // >_<
+    {owo}
+    
+    ~//~ Grouping
+    vibe match_tok 50 // {uwu}  ~//~ TOK_LPAREN (
+        jk d-_-b expr_id ~> parse_expr // >_<
+        expect 51 // >_<  ~//~ TOK_RPAREN )
+        cooked expr_id >_<
+    {owo}
+    
+    ~//~ withdraw expression
+    vibe tok's lexeme =_= {{{withdraw}}} {uwu}
+        advance // >_<
+        jk d-_-b coll_id ~> parse_expr // >_<
+        expect 64 // >_<  ~//~ TOK_CALL_END //
+        cooked expr_new AST_EXPR_WITHDRAW / 0 / {{{}}} / 0 / coll_id / (0 -_- 1) / 0 / 0 // >_<
+    {owo}
+    
+    ngl {{{💀 Parser Error: Unexpected token in primary: }}} >_<
+    ngl tok's lexeme >_<
+    process' exit 1 // >_<
+    cooked 0 -_- 1 >_<
+{owo}
+
+~//~ ── Statement Parsing ───────────────────────────────────────────
+cook parse_stmt || ~> d-_-b {uwu}
+    jk Token tok ~> current // >_<
+    
+    ~//~ 1. Variable Declaration: jk type name ~> expr >_<
+    vibe tok's lexeme =_= {{{jk}}} {uwu}
+        advance // >_<
+        jk $_$ type_name ~> parse_type // >_<
+        jk Token name_tok ~> expect 4 // >_<  ~//~ TOK_IDENT
+        jk d-_-b init_id ~> 0 -_- 1 >_<
+        vibe match_tok 20 // {uwu}  ~//~ TOK_ASSIGN ~>
+            init_id ~> parse_expr // >_<
+        {owo}
+        expect 65 // >_<  ~//~ TOK_TERMINATOR >_<
+        cooked stmt_new AST_STMT_VAR_DECL / name_tok's lexeme / type_name / init_id / (0 -_- 1) / [] / [] / [] // >_<
+    {owo}
+    
+    ~//~ 2. Return Statement: cooked expr >_<
+    vibe tok's lexeme =_= {{{cooked}}} {uwu}
+        advance // >_<
+        jk d-_-b expr_id ~> parse_expr // >_<
+        expect 65 // >_<  ~//~ TOK_TERMINATOR >_<
+        cooked stmt_new AST_STMT_RETURN / {{{}}} / {{{}}} / expr_id / (0 -_- 1) / [] / [] / [] // >_<
+    {owo}
+    
+    ~//~ 3. Conditional: vibe cond {uwu} body {owo} vanilla {uwu} else_body {owo}
+    vibe tok's lexeme =_= {{{vibe}}} {uwu}
+        advance // >_<
+        jk d-_-b cond_id ~> parse_expr // >_<
+        expect 60 // >_<  ~//~ TOK_BLOCK_OPEN {uwu}
+        jk [d-_-b] body ~> [0] >_<
+        withdraw body // >_<
+        doomscroll !> check 61 // {uwu}  ~//~ not TOK_BLOCK_CLOSE {owo}
+            jk d-_-b s ~> parse_stmt // >_<
+            yeet body / s // >_<
+        {owo}
+        expect 61 // >_<  ~//~ TOK_BLOCK_CLOSE {owo}
+        
+        jk [d-_-b] else_body ~> [0] >_<
+        withdraw else_body // >_<
+        jk Token next_tok ~> current // >_<
+        vibe next_tok's lexeme =_= {{{vanilla}}} {uwu}
+            advance // >_<
+            expect 60 // >_<  ~//~ TOK_BLOCK_OPEN {uwu}
+            doomscroll !> check 61 // {uwu}
+                jk d-_-b s ~> parse_stmt // >_<
+                yeet else_body / s // >_<
+            {owo}
+            expect 61 // >_<  ~//~ TOK_BLOCK_CLOSE {owo}
+        {owo}
+        
+        cooked stmt_new AST_STMT_VIBE / {{{}}} / {{{}}} / (0 -_- 1) / cond_id / body / else_body / [] // >_<
+    {owo}
+    
+    ~//~ 4. Loop: brainrot cond {uwu} body {owo}
+    vibe tok's lexeme =_= {{{doomscroll}}} {uwu}
+        advance // >_<
+        jk d-_-b cond_id ~> parse_expr // >_<
+        expect 60 // >_<  ~//~ TOK_BLOCK_OPEN {uwu}
+        jk [d-_-b] body ~> [0] >_<
+        withdraw body // >_<
+        doomscroll !> check 61 // {uwu}
+            jk d-_-b s ~> parse_stmt // >_<
+            yeet body / s // >_<
+        {owo}
+        expect 61 // >_<  ~//~ TOK_BLOCK_CLOSE {owo}
+        cooked stmt_new AST_STMT_BRAINROT / {{{}}} / {{{}}} / (0 -_- 1) / cond_id / body / [] / [] // >_<
+    {owo}
+    
+    ~//~ 5. Function Declaration: perform name |params| ~> ret_type {uwu} body {owo}
+    vibe tok's lexeme =_= {{{cook}}} {uwu}
+        advance // >_<
+        jk Token name_tok ~> expect 4 // >_<  ~//~ TOK_IDENT
+        expect 38 // >_<  ~//~ TOK_PIPE |
+        jk [d-_-b] params ~> [0] >_<
+        withdraw params // >_<
+        doomscroll !> check 38 // {uwu}  ~//~ not TOK_PIPE |
+            jk $_$ p_type ~> parse_type // >_<
+            jk Token p_name ~> expect 4 // >_<
+            jk d-_-b param_id ~> param_new p_name's lexeme / p_type // >_<
+            yeet params / param_id // >_<
+            vibe match_tok 54 // {uwu} {owo}  ~//~ TOK_COMMA ,
+        {owo}
+        expect 38 // >_<  ~//~ TOK_PIPE |
+        
+        jk $_$ ret_type ~> {{{[REDACTED]}}} >_<
+        vibe match_tok 20 // {uwu}  ~//~ TOK_ASSIGN ~>
+            ret_type ~> parse_type // >_<
+        {owo}
+        
+        expect 60 // >_<  ~//~ TOK_BLOCK_OPEN {uwu}
+        jk [d-_-b] body ~> [0] >_<
+        withdraw body // >_<
+        doomscroll !> check 61 // {uwu}
+            jk d-_-b s ~> parse_stmt // >_<
+            yeet body / s // >_<
+        {owo}
+        expect 61 // >_<  ~//~ TOK_BLOCK_CLOSE {owo}
+        cooked stmt_new AST_STMT_PERFORM / name_tok's lexeme / ret_type / (0 -_- 1) / (0 -_- 1) / body / [] / params // >_<
+    {owo}
+    
+    ~//~ 6. Assignment or Expression Statement
+    jk d-_-b lhs_id ~> parse_expr // >_<
+    vibe match_tok 20 // {uwu}  ~//~ TOK_ASSIGN ~>
+        jk d-_-b rhs_id ~> parse_expr // >_<
+        expect 65 // >_<  ~//~ TOK_TERMINATOR >_<
+        cooked stmt_new AST_STMT_ASSIGN / {{{}}} / {{{}}} / rhs_id / lhs_id / [] / [] / [] // >_<
+    {owo}
+    
+    ~//~ Expression statement
+    expect 65 // >_<  ~//~ TOK_TERMINATOR >_<
+    cooked stmt_new AST_STMT_EXPR / {{{}}} / {{{}}} / lhs_id / (0 -_- 1) / [] / [] / [] // >_<
+{owo}
+
+~//~ ── Program Parsing ─────────────────────────────────────────────
+cook parse_program || ~> [d-_-b] {uwu}
+    jk [d-_-b] stmts ~> [0] >_<
+    withdraw stmts // >_<
+    doomscroll !> check 0 // {uwu}  ~//~ not TOK_EOF
+        jk d-_-b s ~> parse_stmt // >_<
+        yeet stmts / s // >_<
+    {owo}
+    cooked stmts >_<
+{owo}

@@ -1,0 +1,1107 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 58328c432..1acf775e2 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -5,6 +5,7 @@ members = [
+     "components/svg",
+     "components/xpath",
+     "ffi/capi",
++    "ports/hros",
+     "ports/servoshell",
+     "tests/capi",
+     "tests/unit/*",
+@@ -140,11 +141,11 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif",
+ imsz = "0.4"
+ indexmap = { version = "2.14.0", features = ["std"] }
+ inventory = "0.3.24"
+-ipc-channel = "0.23"
++ipc-channel = { version = "0.23", features = ["force-inprocess"] }
+ itertools = "0.15"
+ jiff = "1.0.0"
+ jni = "0.22"
+-js = { package = "mozjs", version = "=0.28.0", default-features = false, features = ["intl", "libz-sys"] }
++js = { package = "mozjs", version = "=0.28.0", default-features = false, features = ["libz-sys"] }
+ k12 = "0.5"
+ keccak = "0.2"
+ keyboard-types = { version = "0.8.3", features = ["serde", "webdriver"] }
+@@ -447,9 +448,25 @@ debug = "line-tables-only"
+ [profile.production]
+ inherits = "release"
+ debug-assertions = false
+-lto = true
+-codegen-units = 1
++lto = false
++codegen-units = 16
+ opt-level = "s"
++panic = "abort"
++
++[profile.production.package.swgl]
++opt-level = 3
++
++[profile.production.package.webrender]
++opt-level = 3
++
++[profile.production.package.servo-layout]
++opt-level = 3
++
++[profile.production.package.stylo]
++opt-level = 3
++
++[profile.production.package.resvg]
++opt-level = 3
+ 
+ [profile.production-stripped]
+ inherits = "production"
+@@ -463,6 +480,8 @@ lto = "thin"
+ codegen-units = 1
+ 
+ [patch.crates-io]
++swgl = { path = "ports/hros/vendor/swgl-0.70.0" }
++webrender = { path = "ports/hros/vendor/webrender-0.70.1" }
+ # If you need to temporarily test Servo with a local fork of some upstream
+ # crate, add that here. Use the form:
+ #
+diff --git a/components/config/prefs.rs b/components/config/prefs.rs
+index 290d7348d..d0f8cf09b 100644
+--- a/components/config/prefs.rs
++++ b/components/config/prefs.rs
+@@ -40,11 +40,6 @@ pub fn add_observer(observer: Box<dyn PreferencesObserver>) {
+ /// Update the values of the global preferences for the current process. This also notifies the
+ /// observers previously added using [`add_observer`].
+ pub fn set(preferences: Preferences) {
+-    // Get list of changes, returning early if the preferences haven't changed.
+-    let changed = preferences.diff(&PREFERENCES.read().unwrap());
+-    if changed.is_empty() {
+-        return;
+-    }
+ 
+     // Map between Stylo preference names and Servo preference names.
+     stylo_static_prefs::set_pref!("layout.threads", preferences.layout_threads as i32);
+@@ -77,10 +72,33 @@ pub fn set(preferences: Preferences) {
+         preferences.layout_css_writing_mode_enabled
+     );
+ 
+-    *PREFERENCES.write().unwrap() = preferences;
++    let has_observers = match OBSERVERS.try_read() {
++        Ok(obs) => !obs.is_empty(),
++        Err(_) => false,
++    };
+ 
+-    for observer in &*OBSERVERS.read().unwrap() {
+-        observer.prefs_changed(&changed);
++    if has_observers {
++        let changed = match PREFERENCES.try_read() {
++            Ok(curr) => preferences.diff(&curr),
++            Err(_) => Vec::new(),
++        };
++        if changed.is_empty() {
++            return;
++        }
++        if let Ok(mut lock) = PREFERENCES.try_write() {
++            *lock = preferences;
++        } else if let Ok(mut lock) = PREFERENCES.write() {
++            *lock = preferences;
++        }
++        if let Ok(obs) = OBSERVERS.try_read() {
++            for observer in &*obs {
++                observer.prefs_changed(&changed);
++            }
++        }
++    } else if let Ok(mut lock) = PREFERENCES.try_write() {
++        *lock = preferences;
++    } else if let Ok(mut lock) = PREFERENCES.write() {
++        *lock = preferences;
+     }
+ }
+ 
+diff --git a/components/layout/dom.rs b/components/layout/dom.rs
+index 6b28fcb3e..60b0fa257 100644
+--- a/components/layout/dom.rs
++++ b/components/layout/dom.rs
+@@ -605,6 +605,12 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
+     }
+ 
+     fn as_image(&self) -> Option<(ImageInfo, PhysicalSize<f64>)> {
++        if !matches!(
++            self.type_id(),
++            Some(ScriptLayoutNodeType::Element(LayoutElementType::HTMLImageElement))
++        ) {
++            return None;
++        }
+         let (resource, metadata) = self.image_data()?;
+         let width = metadata.map(|metadata| metadata.width).unwrap_or_default();
+         let height = metadata.map(|metadata| metadata.height).unwrap_or_default();
+@@ -626,10 +632,22 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
+     }
+ 
+     fn as_svg(&self) -> Option<SVGElementData<'dom>> {
++        if !matches!(
++            self.type_id(),
++            Some(ScriptLayoutNodeType::Element(LayoutElementType::SVGSVGElement))
++        ) {
++            return None;
++        }
+         self.svg_data()
+     }
+ 
+     fn as_video(&self) -> Option<(VideoInfo, Option<PhysicalSize<f64>>)> {
++        if !matches!(
++            self.type_id(),
++            Some(ScriptLayoutNodeType::Element(LayoutElementType::HTMLMediaElement))
++        ) {
++            return None;
++        }
+         let data = self.media_data()?;
+         let natural_size = if let Some(frame) = data.current_frame {
+             Some(PhysicalSize::new(frame.width.into(), frame.height.into()))
+@@ -647,6 +665,12 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
+     }
+ 
+     fn as_canvas(&self) -> Option<(CanvasInfo, PhysicalSize<f64>)> {
++        if !matches!(
++            self.type_id(),
++            Some(ScriptLayoutNodeType::Element(LayoutElementType::HTMLCanvasElement))
++        ) {
++            return None;
++        }
+         let canvas_data = self.canvas_data()?;
+         let source = canvas_data.image_key;
+         Some((
+@@ -656,6 +680,12 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
+     }
+ 
+     fn as_iframe(&self) -> Option<IFrameInfo> {
++        if !matches!(
++            self.type_id(),
++            Some(ScriptLayoutNodeType::Element(LayoutElementType::HTMLIFrameElement))
++        ) {
++            return None;
++        }
+         match (self.iframe_pipeline_id(), self.iframe_browsing_context_id()) {
+             (Some(pipeline_id), Some(browsing_context_id)) => Some(IFrameInfo {
+                 pipeline_id,
+diff --git a/components/layout/layout_impl.rs b/components/layout/layout_impl.rs
+index 0b656c9a3..bbbcbce2d 100644
+--- a/components/layout/layout_impl.rs
++++ b/components/layout/layout_impl.rs
+@@ -1376,7 +1376,7 @@ impl LayoutThread {
+             ),
+             font_context: self.font_context.clone(),
+             iframe_sizes: Mutex::default(),
+-            allow_parallel_layout: rayon_pool.is_some(),
++            allow_parallel_layout: false,
+             image_resolver: image_resolver.clone(),
+             painter_id: self.webview_id.into(),
+             parallelism_job_count_minimum: pref!(layout_parallelism_job_count_minimum) as usize,
+@@ -1439,11 +1439,8 @@ impl LayoutThread {
+                 )
+             };
+ 
+-            if let Some(pool) = rayon_pool {
+-                pool.install(compute_damage_and_build_box_tree)
+-            } else {
+-                compute_damage_and_build_box_tree()
+-            }
++            let _ = rayon_pool;
++            compute_damage_and_build_box_tree()
+         };
+ 
+         if damage.contains(LayoutDamage::RebuildStackingContextTree) {
+@@ -1518,11 +1515,7 @@ impl LayoutThread {
+                 .unwrap()
+                 .layout(recalc_style_traversal.context(), viewport_size)
+         };
+-        let fragment_tree = Rc::new(if let Some(pool) = rayon_pool {
+-            pool.install(run_layout)
+-        } else {
+-            run_layout()
+-        });
++        let fragment_tree = Rc::new(run_layout());
+ 
+         *self.fragment_tree.borrow_mut() = Some(fragment_tree);
+ 
+diff --git a/components/net/async_runtime.rs b/components/net/async_runtime.rs
+index f8b89791a..ea90a9241 100644
+--- a/components/net/async_runtime.rs
++++ b/components/net/async_runtime.rs
+@@ -2,8 +2,6 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+ use std::sync::OnceLock;
+-use std::sync::atomic::{AtomicUsize, Ordering};
+-use std::thread;
+ use std::time::Duration;
+ 
+ use futures::Future;
+@@ -22,14 +20,18 @@ impl AsyncRuntimeHolder {
+             runtime: Some(runtime),
+         }
+     }
++
++    pub(crate) fn new_empty() -> Self {
++        Self { runtime: None }
++    }
+ }
+ 
+ impl AsyncRuntime for AsyncRuntimeHolder {
+     fn shutdown(&mut self) {
+-        self.runtime
+-            .take()
+-            .expect("Runtime should have been initialized on start-up.")
+-            .shutdown_timeout(Duration::from_millis(100))
++        if let Some(runtime) = self.runtime.take() {
++            runtime.shutdown_timeout(Duration::from_millis(100));
++        }
++        // If runtime was moved to driver thread, it's already running there
+     }
+ }
+ 
+@@ -38,31 +40,24 @@ impl AsyncRuntime for AsyncRuntimeHolder {
+ static ASYNC_RUNTIME_HANDLE: OnceLock<Handle> = OnceLock::new();
+ 
+ pub fn init_async_runtime() -> Box<dyn AsyncRuntime> {
+-    // Initialize a tokio runtime.
+-    let runtime = Builder::new_multi_thread()
+-        .thread_name_fn(|| {
+-            static ATOMIC_ID: AtomicUsize = AtomicUsize::new(0);
+-            let id = ATOMIC_ID.fetch_add(1, Ordering::Relaxed);
+-            format!("tokio-runtime-{}", id)
+-        })
+-        .worker_threads(
+-            thread::available_parallelism()
+-                .map(|i| i.get())
+-                .unwrap_or(servo_config::pref!(thread_pool_fallback_workers) as usize)
+-                .min(servo_config::pref!(thread_pool_async_runtime_workers_max).max(1) as usize),
+-        )
+-        .enable_io()
++    let runtime = Builder::new_current_thread()
+         .enable_time()
++        .enable_io()
+         .build()
+-        .expect("Unable to build tokio-runtime runtime");
+-
+-    // Make the runtime available to users inside this crate.
+-    ASYNC_RUNTIME_HANDLE
+-        .set(runtime.handle().clone())
+-        .expect("Runtime handle should be initialized once on start-up");
+-
+-    // Return an async runtime for use in shutdown.
+-    Box::new(AsyncRuntimeHolder::new(runtime))
++        .or_else(|io_err| {
++            log::warn!("tokio enable_io unavailable on bare-metal ({io_err}); using timer-only runtime");
++            Builder::new_current_thread().enable_time().build()
++        });
++    match runtime {
++        Ok(rt) => {
++            let _ = ASYNC_RUNTIME_HANDLE.set(rt.handle().clone());
++            Box::new(AsyncRuntimeHolder::new(rt))
++        },
++        Err(error) => {
++            log::warn!("Failed to initialize tokio async runtime: {error}");
++            Box::new(AsyncRuntimeHolder::new_empty())
++        },
++    }
+ }
+ 
+ pub fn async_runtime_initialized() -> bool {
+@@ -70,15 +65,22 @@ pub fn async_runtime_initialized() -> bool {
+ }
+ 
+ /// Spawn a task using the handle to the runtime.
++/// With current_thread runtime, we run the task synchronously via block_on
++/// since there's no driver thread to poll spawned tasks.
+ pub fn spawn_task<F>(task: F)
+ where
+     F: Future + 'static + std::marker::Send,
+     F::Output: Send + 'static,
+ {
+-    ASYNC_RUNTIME_HANDLE
++    if let Ok(current) = Handle::try_current() {
++        let _ = current.spawn(task);
++        return;
++    }
++    let handle = ASYNC_RUNTIME_HANDLE
+         .get()
+-        .expect("Runtime handle should be initialized on start-up")
+-        .spawn(task);
++        .expect("Runtime handle should be initialized on start-up");
++    // Run the task synchronously - this blocks until the task completes
++    let _ = handle.block_on(task);
+ }
+ 
+ /// Spawn a blocking task using the handle to the runtime.
+diff --git a/components/net/connector.rs b/components/net/connector.rs
+index d13b910a3..b14faa628 100644
+--- a/components/net/connector.rs
++++ b/components/net/connector.rs
+@@ -432,21 +432,7 @@ static RUSTLS_PLATFORM_VERIFIER_CACHE: LazyLock<Arc<rustls_platform_verifier::Ve
+ /// the initialization will happen much later, on a tokio runtime thread.
+ #[inline]
+ pub fn prewarm_tls() {
+-    #[servo_tracing::instrument]
+-    fn prewarm_tls_impl() {
+-        let mut sink = [0u8; 32];
+-        // The first access can be slow, if the provider needs to gather entropy.
+-        let _ = CRYPTO_PROVIDER_CACHE.secure_random.fill(&mut sink);
+-        // Note: We don't need to explicitly force initialize RUSTLS_PLATFORM_VERIFIER_CACHE,
+-        // since the resource manager thread will do that during startup.
+-    }
+-
+-    if let Err(error) = std::thread::Builder::new()
+-        .name("Net-TLS-prewarm".into())
+-        .spawn(prewarm_tls_impl)
+-    {
+-        warn!("Failed to spawn thread to prewarm TLS: {error:?}");
+-    }
++    // Embedded bare-metal target skips spawning a background TLS prewarm thread.
+ }
+ 
+ #[derive(Debug)]
+@@ -470,7 +456,7 @@ impl CertificateVerificationOverrideVerifier {
+         //
+         // Since we cannot count on embedders to do this setup, just stick with webpki roots
+         // on Android.
+-        let use_webpki_roots = cfg!(target_os = "android") || pref!(network_use_webpki_roots);
++        let use_webpki_roots = true;
+         let main_verifier = if !use_webpki_roots {
+             let verifier = match ca_certficates {
+                 CACertificates::Default => RUSTLS_PLATFORM_VERIFIER_CACHE.clone(),
+diff --git a/components/net/http_cache.rs b/components/net/http_cache.rs
+index 75d8758bd..e45700cbc 100644
+--- a/components/net/http_cache.rs
++++ b/components/net/http_cache.rs
+@@ -108,6 +108,7 @@ impl std::ops::Div<u64> for ApproxDuration {
+ #[derive(Clone, Debug, Eq, Hash, MallocSizeOf, PartialEq)]
+ pub struct CacheKey {
+     url: ServoUrl,
++    partition: String,
+ }
+ 
+ impl AsRef<str> for CacheKey {
+@@ -117,16 +118,19 @@ impl AsRef<str> for CacheKey {
+ }
+ 
+ impl CacheKey {
+-    /// Create a cache-key from a request.
++    /// Create a cache-key from a request (partitioned by `(WebViewId, top-level site)` on bare metal).
+     pub fn new(request: &Request) -> CacheKey {
+-        CacheKey {
+-            url: request.current_url(),
+-        }
++        let url = request.current_url();
++        let partition = crate::http_loader::cache_partition_for_request(request, &url);
++        CacheKey { url, partition }
+     }
+ 
+     /// Create a cache-key from a resolved URL.
+     pub fn from_url(url: ServoUrl) -> CacheKey {
+-        CacheKey { url }
++        CacheKey {
++            url,
++            partition: String::new(),
++        }
+     }
+ }
+ 
+diff --git a/components/net/http_loader.rs b/components/net/http_loader.rs
+index cd3758337..fa8d72607 100644
+--- a/components/net/http_loader.rs
++++ b/components/net/http_loader.rs
+@@ -1577,13 +1577,17 @@ async fn http_network_or_cache_fetch(
+     // TODO some of this step can't be implemented yet
+     if include_credentials {
+         // Substep 1
+-        // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
+-        // XXXManishearth http_loader has block_cookies: support content blocking here too
+-        set_request_cookies(
+-            &current_url,
+-            &mut http_request.headers,
+-            &context.state.cookie_jar,
+-        );
++        if BARE_METAL_HTTP_FETCHER.get().is_some() {
++            let (_wv_tag, partition_key, _is_top) =
++                resolve_bare_metal_cookie_partition(http_request, &current_url);
++            set_partitioned_request_cookies(&partition_key, &current_url, &mut http_request.headers);
++        } else {
++            set_request_cookies(
++                &current_url,
++                &mut http_request.headers,
++                &context.state.cookie_jar,
++            );
++        }
+         // Substep 2
+         if !http_request.headers.contains_key(header::AUTHORIZATION) {
+             // Substep 3
+@@ -2181,6 +2185,657 @@ impl Drop for ResponseEndTimer {
+     }
+ }
+ 
++/// Outbound HTTP/HTTPS request passed to [`BARE_METAL_HTTP_FETCHER`].
++#[derive(Clone, Debug, Eq, PartialEq)]
++pub struct BareMetalHttpRequest<'a> {
++    pub method: &'a str,
++    pub url: &'a str,
++    pub origin: String,
++    pub document_url: Option<&'a str>,
++    pub webview_tag: String,
++    pub cookie_partition: String,
++    pub is_top_level_navigation: bool,
++    pub credentials_flag: bool,
++    pub headers: Vec<(&'a str, &'a str)>,
++    pub body: &'a [u8],
++}
++
++/// Parsed HTTP/HTTPS response returned by [`BARE_METAL_HTTP_FETCHER`].
++#[derive(Clone, Debug, Eq, PartialEq)]
++pub struct BareMetalHttpResponse {
++    pub status_code: u16,
++    pub reason: Vec<u8>,
++    pub headers: Vec<(String, String)>,
++    pub body: Vec<u8>,
++}
++
++/// Registered bare-metal HTTP/HTTPS fetcher callback for embedded targets (`ports/hros`).
++pub static BARE_METAL_HTTP_FETCHER: std::sync::OnceLock<
++    fn(&BareMetalHttpRequest<'_>) -> Option<BareMetalHttpResponse>,
++> = std::sync::OnceLock::new();
++
++const MAX_BARE_METAL_PIPELINE_DOCS: usize = 64;
++const MAX_BARE_METAL_REQ_BODY_BYTES: usize = 4 * 1024 * 1024;
++const BARE_METAL_BODY_CHUNK_TIMEOUT: Duration = Duration::from_secs(5);
++
++struct TopLevelPipelineDoc {
++    pipeline_id: servo_base::id::PipelineId,
++    webview_id: Option<servo_base::id::WebViewId>,
++    document_url: String,
++    document_origin: Option<ImmutableOrigin>,
++    isolated_worker_origins: Vec<ImmutableOrigin>,
++}
++
++static TOP_LEVEL_PIPELINE_DOCS: std::sync::LazyLock<
++    Mutex<std::collections::VecDeque<TopLevelPipelineDoc>>,
++> = std::sync::LazyLock::new(|| Mutex::new(std::collections::VecDeque::new()));
++
++static TOP_LEVEL_WEBVIEW_URLS: std::sync::LazyLock<
++    Mutex<FxHashMap<servo_base::id::WebViewId, String>>,
++> = std::sync::LazyLock::new(|| Mutex::new(FxHashMap::default()));
++
++/// Registered hook invoked when JS writes `document.cookie`, keeping `libc_stubs` wire jar synced.
++/// Args: `(partition, host, path, is_https, serialized_cookie_header)`.
++pub static BARE_METAL_JS_COOKIE_HOOK: std::sync::OnceLock<
++    fn(&str, &str, &str, bool, &str),
++> = std::sync::OnceLock::new();
++
++static PARTITIONED_COOKIE_JARS: std::sync::LazyLock<RwLock<FxHashMap<String, CookieStorage>>> =
++    std::sync::LazyLock::new(|| RwLock::new(FxHashMap::default()));
++
++static ISOLATED_COOKIESTORE_JARS: std::sync::LazyLock<
++    RwLock<FxHashMap<servo_base::id::CookieStoreId, CookieStorage>>,
++> = std::sync::LazyLock::new(|| RwLock::new(FxHashMap::default()));
++
++/// Canonical per-WebView cookie partition prefix (`"wv:<id>|"`).
++pub fn webview_cookie_partition_prefix(id: servo_base::id::WebViewId) -> String {
++    format!("wv:{id:?}|")
++}
++
++/// Records the committed top-level URL for `id` (called by `WebViewDelegate::notify_url_changed`).
++/// Non-`http(s)` URLs (`hros:`, `data:`, `about:blank`, `file:`) reset the site to `"opaque"`.
++pub fn set_bare_metal_webview_top_url(id: servo_base::id::WebViewId, raw_url: &str) {
++    let trimmed = strip_url_fragment(raw_url.trim());
++    let stored = match ServoUrl::parse(trimmed) {
++        Ok(u) if matches!(u.scheme(), "http" | "https") => trimmed.to_owned(),
++        _ => String::from("opaque"),
++    };
++    TOP_LEVEL_WEBVIEW_URLS.lock().insert(id, stored);
++}
++
++/// Clears all Servo HTTP/DOM partitioned cookie jars matching `prefix` (`"wv:<id>|"` or
++/// `"wv:<id>|site:<site>|"`). Pass `drop_webview_url = true` ONLY when destroying a closed tab.
++pub fn clear_bare_metal_cookie_partition(prefix: &str, drop_webview_url: bool) -> usize {
++    if prefix.is_empty() {
++        return 0;
++    }
++    let mut jars = PARTITIONED_COOKIE_JARS.write();
++    let before = jars.len();
++    jars.retain(|k, _| !k.starts_with(prefix));
++    let removed = before.saturating_sub(jars.len());
++    drop(jars);
++    if drop_webview_url && prefix.ends_with('|') {
++        let mut urls = TOP_LEVEL_WEBVIEW_URLS.lock();
++        urls.retain(|id, _| webview_cookie_partition_prefix(*id) != prefix);
++    }
++    removed
++}
++
++/// Single Source of Truth PSL registrable-site helper (`"https://example.org"` or `"opaque"`).
++pub fn canonical_bare_metal_cookie_site(raw_url: &str) -> String {
++    match ServoUrl::parse(raw_url.trim()) {
++        Ok(url) => canonical_cookie_partition_site(&url),
++        Err(err) => {
++            log::warn!("canonical_bare_metal_cookie_site parse failed: {err}");
++            String::from("opaque")
++        },
++    }
++}
++
++fn canonical_cookie_partition_site(url: &ServoUrl) -> String {
++    let scheme = url.scheme();
++    if scheme != "http" && scheme != "https" {
++        return String::from("opaque");
++    }
++    if let Some(reg) = net_traits::pub_domains::registered_domain_name(url) {
++        return format!("{scheme}://{reg}");
++    }
++    match url.host_str() {
++        Some(host) if !host.is_empty() => format!("{scheme}://{}", host.to_ascii_lowercase()),
++        _ => String::from("opaque"),
++    }
++}
++
++fn partition_key_for_webview_url(id: servo_base::id::WebViewId, doc_url: &ServoUrl) -> String {
++    let top_site = match TOP_LEVEL_WEBVIEW_URLS.lock().get(&id).cloned() {
++        Some(ref s) if s == "opaque" => String::from("opaque"),
++        Some(ref top_str) => match ServoUrl::parse(top_str) {
++            Ok(parsed_top) => canonical_cookie_partition_site(&parsed_top),
++            Err(err) => {
++                log::warn!("partition_key_for_webview_url parse failed: {err}");
++                String::from("opaque")
++            },
++        },
++        None => canonical_cookie_partition_site(doc_url),
++    };
++    format!("wv:{id:?}|site:{top_site}|")
++}
++
++pub(crate) fn cache_partition_for_request(request: &Request, current_url: &ServoUrl) -> String {
++    if BARE_METAL_HTTP_FETCHER.get().is_none() {
++        return String::new();
++    }
++    resolve_bare_metal_cookie_partition(request, current_url).1
++}
++
++pub(crate) fn get_partitioned_cookie_string(
++    id: servo_base::id::WebViewId,
++    url: &ServoUrl,
++    source: CookieSource,
++) -> Option<String> {
++    let key = partition_key_for_webview_url(id, url);
++    let mut jars = PARTITIONED_COOKIE_JARS.write();
++    let jar = jars.get_mut(&key)?;
++    jar.remove_expired_cookies_for_url(url);
++    jar.cookies_for_url(url, source)
++}
++
++pub(crate) fn set_partitioned_script_cookies(
++    id: servo_base::id::WebViewId,
++    url: &ServoUrl,
++    cookies: Vec<cookie::Cookie<'static>>,
++    source: CookieSource,
++) {
++    let key = partition_key_for_webview_url(id, url);
++    let mut jars = PARTITIONED_COOKIE_JARS.write();
++    let jar = jars
++        .entry(key.clone())
++        .or_insert_with(|| CookieStorage::new(150));
++    let mut wire_sync: Vec<String> = Vec::new();
++    for c in cookies {
++        let serialized = c.to_string();
++        if let Some(sc) = ServoCookie::from_cookie_string(&serialized, url, source) {
++            jar.push(sc, url, source);
++            wire_sync.push(serialized);
++        }
++    }
++    drop(jars);
++    if let (Some(hook), Some(host)) = (BARE_METAL_JS_COOKIE_HOOK.get(), url.host_str()) {
++        let is_https = url.scheme() == "https";
++        let path = url.path();
++        for hdr in &wire_sync {
++            hook(&key, host, path, is_https, hdr);
++        }
++    }
++}
++
++pub(crate) fn set_isolated_cookiestore_cookie(
++    store_id: servo_base::id::CookieStoreId,
++    url: &ServoUrl,
++    cookie: cookie::Cookie<'static>,
++    source: CookieSource,
++) {
++    let mut jars = ISOLATED_COOKIESTORE_JARS.write();
++    let jar = jars
++        .entry(store_id)
++        .or_insert_with(|| CookieStorage::new(150));
++    let serialized = cookie.to_string();
++    if let Some(sc) = ServoCookie::from_cookie_string(&serialized, url, source) {
++        jar.push(sc, url, source);
++    }
++}
++
++pub(crate) fn get_isolated_cookiestore_cookie(
++    store_id: servo_base::id::CookieStoreId,
++    url: &ServoUrl,
++    name: Option<String>,
++) -> Option<hyper_serde::Serde<cookie::Cookie<'static>>> {
++    let mut jars = ISOLATED_COOKIESTORE_JARS.write();
++    let jar = jars.get_mut(&store_id)?;
++    jar.remove_expired_cookies_for_url(url);
++    jar.query_cookies(url, name)
++        .into_iter()
++        .map(hyper_serde::Serde)
++        .next()
++}
++
++pub(crate) fn get_all_isolated_cookiestore_cookies(
++    store_id: servo_base::id::CookieStoreId,
++    url: &ServoUrl,
++    name: Option<String>,
++) -> Vec<hyper_serde::Serde<cookie::Cookie<'static>>> {
++    let mut jars = ISOLATED_COOKIESTORE_JARS.write();
++    let Some(jar) = jars.get_mut(&store_id) else {
++        return Vec::new();
++    };
++    jar.remove_expired_cookies_for_url(url);
++    jar.query_cookies(url, name)
++        .into_iter()
++        .map(hyper_serde::Serde)
++        .collect()
++}
++
++pub(crate) fn remove_isolated_cookiestore(store_id: servo_base::id::CookieStoreId) {
++    let removed = ISOLATED_COOKIESTORE_JARS.write().remove(&store_id);
++    drop(removed);
++}
++
++fn resolve_bare_metal_cookie_partition(
++    request: &Request,
++    current_url: &ServoUrl,
++) -> (String, String, bool) {
++    let Some(wv_id) = request.target_webview_id else {
++        // Beacons / unowned fetches with no WebViewId never share a cross-tab cookie jar.
++        return (
++            String::from("wv:none"),
++            String::from("wv:none|site:opaque|"),
++            false,
++        );
++    };
++    let wv_tag = format!("wv:{wv_id:?}");
++    let is_top_nav = request.destination == Destination::Document &&
++        request.mode == RequestMode::Navigate &&
++        request
++            .client
++            .as_ref()
++            .is_none_or(|client| !client.is_nested_browsing_context);
++    let top_site = if is_top_nav {
++        // Do NOT overwrite `TOP_LEVEL_WEBVIEW_URLS` before the response succeeds & commits.
++        canonical_cookie_partition_site(current_url)
++    } else if let Some(top_str) = TOP_LEVEL_WEBVIEW_URLS
++        .lock()
++        .get(&wv_id)
++        .cloned()
++        .or_else(|| resolve_bare_metal_document_url(request))
++    {
++        if top_str == "opaque" {
++            String::from("opaque")
++        } else {
++            match ServoUrl::parse(&top_str) {
++                Ok(parsed_top) => canonical_cookie_partition_site(&parsed_top),
++                Err(err) => {
++                    log::warn!("resolve_bare_metal_cookie_partition parse failed: {err}");
++                    String::from("opaque")
++                },
++            }
++        }
++    } else {
++        String::from("opaque")
++    };
++    let partition_key = format!("{wv_tag}|site:{top_site}|");
++    (wv_tag, partition_key, is_top_nav)
++}
++
++fn set_partitioned_request_cookies(partition_key: &str, url: &ServoUrl, headers: &mut HeaderMap) {
++    let mut jars = PARTITIONED_COOKIE_JARS.write();
++    let Some(jar) = jars.get_mut(partition_key) else {
++        return;
++    };
++    jar.remove_expired_cookies_for_url(url);
++    if let Some(cookie_list) = jar.cookies_for_url(url, CookieSource::HTTP) &&
++        let Ok(header_val) = HeaderValue::from_bytes(cookie_list.as_bytes())
++    {
++        headers.insert(header::COOKIE, header_val);
++    }
++}
++
++fn store_partitioned_response_cookies(partition_key: &str, url: &ServoUrl, headers: &HeaderMap) {
++    let mut any = false;
++    for _ in headers.get_all(header::SET_COOKIE) {
++        any = true;
++        break;
++    }
++    if !any {
++        return;
++    }
++    let mut jars = PARTITIONED_COOKIE_JARS.write();
++    let jar = jars
++        .entry(partition_key.to_owned())
++        .or_insert_with(|| CookieStorage::new(150));
++    for cookie in headers.get_all(header::SET_COOKIE) {
++        let cookie_bytes = cookie.as_bytes();
++        if !ServoCookie::is_valid_name_or_value(cookie_bytes) {
++            continue;
++        }
++        if let Ok(cookie_str) = std::str::from_utf8(cookie_bytes) &&
++            let Some(parsed) = ServoCookie::from_cookie_string(cookie_str, url, CookieSource::HTTP)
++        {
++            jar.push(parsed, url, CookieSource::HTTP);
++        }
++    }
++}
++
++fn extract_request_immutable_origin(
++    origin: &Origin,
++    client: Option<&RequestClient>,
++) -> Option<ImmutableOrigin> {
++    match origin {
++        Origin::Origin(imm) => Some(imm.clone()),
++        Origin::Client => client.and_then(|c| match &c.origin {
++            Origin::Origin(imm) => Some(imm.clone()),
++            Origin::Client => None,
++        }),
++    }
++}
++
++fn strip_url_fragment(url: &str) -> &str {
++    url.split('#').next().unwrap_or(url)
++}
++
++/// Returns `true` for subresource destinations that only a `Window` document (or its top-level
++/// `Worker`/`SharedWorker` script fetch carrying the parent document's `ImmutableOrigin`) can
++/// issue with `Referrer::NoReferrer`. In Servo, `WorkerGlobalScope::get_referrer()` always yields
++/// `Referrer::Client(worker_creation_url)`, and only `fetch(url, { referrer: "" })`
++/// (`Destination::None`) can suppress a worker's `builder.referrer` to `Referrer::NoReferrer`.
++fn is_window_subresource_destination(dest: Destination) -> bool {
++    matches!(
++        dest,
++        Destination::Audio |
++            Destination::Font |
++            Destination::Image |
++            Destination::Manifest |
++            Destination::Script |
++            Destination::SharedWorker |
++            Destination::Style |
++            Destination::Track |
++            Destination::Video |
++            Destination::Worker |
++            Destination::Xslt
++    )
++}
++
++pub(crate) fn note_bare_metal_pipeline_request(builder: &RequestBuilder) {
++    if BARE_METAL_HTTP_FETCHER.get().is_none() {
++        return;
++    }
++    let Some(pipeline_id) = builder.pipeline_id else {
++        return;
++    };
++    if !builder
++        .client
++        .as_ref()
++        .is_some_and(|client| !client.is_nested_browsing_context)
++    {
++        return;
++    }
++    let mut docs = TOP_LEVEL_PIPELINE_DOCS.lock();
++    if builder.destination == Destination::Document && builder.mode == RequestMode::Navigate {
++        docs.retain(|entry| entry.pipeline_id != pipeline_id);
++        if docs.len() >= MAX_BARE_METAL_PIPELINE_DOCS {
++            docs.pop_front();
++        }
++        docs.push_back(TopLevelPipelineDoc {
++            pipeline_id,
++            webview_id: builder.target_webview_id,
++            document_url: strip_url_fragment(builder.url.url().as_str()).to_owned(),
++            document_origin: None,
++            isolated_worker_origins: Vec::new(),
++        });
++        return;
++    }
++    let Some(entry) = docs
++        .iter_mut()
++        .find(|entry| entry.pipeline_id == pipeline_id)
++    else {
++        return;
++    };
++    if entry.webview_id != builder.target_webview_id {
++        return;
++    }
++    let Some(req_origin) = extract_request_immutable_origin(&builder.origin, builder.client.as_ref())
++    else {
++        return;
++    };
++    if req_origin.is_tuple() {
++        if entry.document_origin.is_none() && !entry.isolated_worker_origins.contains(&req_origin) {
++            entry.document_origin = Some(req_origin);
++        }
++        return;
++    }
++    match builder.referrer {
++        Referrer::Client(ref ref_url) | Referrer::ReferrerUrl(ref ref_url) => {
++            if strip_url_fragment(ref_url.as_str()) == strip_url_fragment(&entry.document_url) {
++                if entry.document_origin.is_none() &&
++                    !entry.isolated_worker_origins.contains(&req_origin)
++                {
++                    entry.document_origin = Some(req_origin);
++                }
++            } else if entry.document_origin.as_ref() != Some(&req_origin) &&
++                !entry.isolated_worker_origins.contains(&req_origin)
++            {
++                entry.isolated_worker_origins.push(req_origin);
++            }
++        },
++        Referrer::NoReferrer => {
++            // Never latch `entry.document_origin` on `Referrer::NoReferrer` + `Destination::None`
++            // so a `new Worker("data:...")` issuing `fetch(url, { referrer: "" })` cannot hijack
++            // the pipeline slot, while opaque-origin `Window` subresources (`<script src>`,
++            // `<img src>`, `<link>`, top-level `new Worker` script load) still latch cleanly.
++            if entry.document_origin.is_none() &&
++                is_window_subresource_destination(builder.destination) &&
++                !entry.isolated_worker_origins.contains(&req_origin)
++            {
++                entry.document_origin = Some(req_origin);
++            }
++        },
++    }
++}
++
++fn resolve_bare_metal_document_url(request: &Request) -> Option<String> {
++    if request.redirect_count > 0 || request.is_navigation_request() {
++        return None;
++    }
++    if !request
++        .client
++        .as_ref()
++        .is_some_and(|client| !client.is_nested_browsing_context)
++    {
++        return None;
++    }
++    let pipeline_id = request.pipeline_id?;
++    let req_origin = extract_request_immutable_origin(&request.origin, request.client.as_ref())?;
++    let docs = TOP_LEVEL_PIPELINE_DOCS.lock();
++    let entry = docs.iter().find(|entry| entry.pipeline_id == pipeline_id)?;
++    if entry.webview_id != request.target_webview_id ||
++        entry.isolated_worker_origins.contains(&req_origin) ||
++        entry.document_origin.as_ref() != Some(&req_origin)
++    {
++        return None;
++    }
++    Some(entry.document_url.clone())
++}
++
++async fn collect_bare_metal_request_body(request: &Request) -> Result<Vec<u8>, &'static str> {
++    if request.method == Method::HEAD {
++        return Ok(Vec::new());
++    }
++    let Some(ref req_body) = request.body else {
++        return Ok(Vec::new());
++    };
++    if req_body.source_is_null() {
++        return Ok(Vec::new());
++    }
++    if req_body
++        .len()
++        .is_some_and(|len| len > MAX_BARE_METAL_REQ_BODY_BYTES)
++    {
++        req_body.close_stream();
++        return Err("Bare-metal HTTP request body exceeds 4 MiB limit");
++    }
++    let chunk_requester = req_body.clone_stream();
++    let Ok((body_chan, body_port)) = ipc::channel() else {
++        return Err("Bare-metal HTTP request body IPC channel failed");
++    };
++    {
++        let mut lock = chunk_requester.lock();
++        let Some(sender) = lock.as_mut() else {
++            return Err("Bare-metal HTTP request body stream closed");
++        };
++        if sender.send(BodyChunkRequest::Connect(body_chan)).is_err() ||
++            sender.send(BodyChunkRequest::Chunk).is_err()
++        {
++            return Err("Bare-metal HTTP request body stream disconnected");
++        }
++    }
++    let (tx, mut rx) = unbounded_channel::<BodyChunkResponse>();
++    let req_for_route = chunk_requester.clone();
++    ROUTER.add_typed_route(
++        body_port,
++        Box::new(move |message| {
++            let Ok(chunk_msg) = message else {
++                let _ = tx.send(BodyChunkResponse::Error);
++                return;
++            };
++            let ask_more = matches!(chunk_msg, BodyChunkResponse::Chunk(_));
++            if tx.send(chunk_msg).is_ok() &&
++                ask_more &&
++                let Some(sender) = req_for_route.lock().as_mut() &&
++                sender.send(BodyChunkRequest::Chunk).is_err()
++            {
++                let _ = tx.send(BodyChunkResponse::Error);
++            }
++        }),
++    );
++    let mut out = req_body
++        .len()
++        .map_or_else(Vec::new, |n| Vec::with_capacity(n.min(MAX_BARE_METAL_REQ_BODY_BYTES)));
++    loop {
++        let Ok(maybe_msg) = tokio::time::timeout(BARE_METAL_BODY_CHUNK_TIMEOUT, rx.recv()).await
++        else {
++            req_body.close_stream();
++            return Err("Bare-metal HTTP request body stream timed out");
++        };
++        let Some(msg) = maybe_msg else {
++            req_body.close_stream();
++            return Err("Bare-metal HTTP request body stream closed before completion");
++        };
++        match msg {
++            BodyChunkResponse::Chunk(bytes) => {
++                let next_len = out
++                    .len()
++                    .checked_add(bytes.len())
++                    .ok_or("Bare-metal HTTP request body length overflow")?;
++                if next_len > MAX_BARE_METAL_REQ_BODY_BYTES {
++                    req_body.close_stream();
++                    return Err("Bare-metal HTTP request body exceeds 4 MiB limit");
++                }
++                out.extend_from_slice(&bytes);
++            },
++            BodyChunkResponse::Done => return Ok(out),
++            BodyChunkResponse::Error => {
++                req_body.close_stream();
++                return Err("Bare-metal HTTP request body stream error");
++            },
++        }
++    }
++}
++
++async fn fetch_via_bare_metal_hook(
++    request: &Request,
++    url: &ServoUrl,
++    credentials_flag: bool,
++    done_chan: &mut DoneChannel,
++    timing: ResourceFetchTiming,
++) -> Option<Response> {
++    if !matches!(url.scheme(), "http" | "https") ||
++        matches!(request.mode, RequestMode::WebSocket { .. })
++    {
++        return None;
++    }
++    let fetcher = BARE_METAL_HTTP_FETCHER.get()?;
++    let origin = extract_request_immutable_origin(&request.origin, request.client.as_ref())
++        .map_or_else(|| "null".to_owned(), |imm| imm.ascii_serialization().into_owned());
++    let doc_url = resolve_bare_metal_document_url(request);
++    let (webview_tag, cookie_partition, is_top_level_navigation) =
++        resolve_bare_metal_cookie_partition(request, url);
++    let body_bytes = match collect_bare_metal_request_body(request).await {
++        Ok(bytes) => bytes,
++        Err(err) => {
++            *done_chan = None;
++            return Some(Response::network_error(NetworkError::ResourceLoadError(
++                err.into(),
++            )));
++        },
++    };
++    let header_pairs: Vec<(&str, &str)> = request
++        .headers
++        .iter()
++        .filter_map(|(name, val)| val.to_str().ok().map(|v| (name.as_str(), v)))
++        .collect();
++    let effective_credentials = credentials_flag && request.target_webview_id.is_some();
++    let bare_req = BareMetalHttpRequest {
++        method: request.method.as_str(),
++        url: url.as_str(),
++        origin,
++        document_url: doc_url.as_deref(),
++        webview_tag,
++        cookie_partition: cookie_partition.clone(),
++        is_top_level_navigation,
++        credentials_flag: effective_credentials,
++        headers: header_pairs,
++        body: if request.method == Method::HEAD {
++            &[]
++        } else {
++            body_bytes.as_slice()
++        },
++    };
++    let Some(bare_resp) = fetcher(&bare_req) else {
++        *done_chan = None;
++        return Some(Response::network_error(NetworkError::ResourceLoadError(
++            "Bare-metal HTTP/TLS fetch failed".into(),
++        )));
++    };
++    let mut response = Response::new(url.clone(), timing);
++    let status = StatusCode::from_u16(bare_resp.status_code).unwrap_or(StatusCode::BAD_GATEWAY);
++    let reason = if bare_resp.reason.is_empty() {
++        status
++            .canonical_reason()
++            .map_or_else(Vec::new, |s| s.as_bytes().to_vec())
++    } else {
++        bare_resp.reason
++    };
++    response.status = HttpStatus::new(status, reason);
++    let decoded_framing = bare_resp.headers.iter().any(|(name, _)| {
++        name.eq_ignore_ascii_case("transfer-encoding") ||
++            name.eq_ignore_ascii_case("content-encoding")
++    });
++    for (name, value) in bare_resp.headers {
++        if name.eq_ignore_ascii_case("transfer-encoding") ||
++            name.eq_ignore_ascii_case("content-encoding") ||
++            (decoded_framing && name.eq_ignore_ascii_case("content-length"))
++        {
++            continue;
++        }
++        if let (Ok(header_name), Ok(header_value)) = (
++            HeaderName::from_bytes(name.as_bytes()),
++            HeaderValue::from_bytes(value.as_bytes()),
++        ) {
++            response.headers.append(header_name, header_value);
++        }
++    }
++    if effective_credentials {
++        store_partitioned_response_cookies(&cookie_partition, url, &response.headers);
++    }
++    if is_top_level_navigation &&
++        !status.is_redirection() &&
++        status != StatusCode::NO_CONTENT &&
++        status != StatusCode::RESET_CONTENT &&
++        let Some(wv_id) = request.target_webview_id
++    {
++        set_bare_metal_webview_top_url(wv_id, url.as_str());
++    }
++    response.referrer = request.referrer.to_url().cloned();
++    response.referrer_policy = request.referrer_policy;
++    let resp_body = if request.method == Method::HEAD {
++        Vec::new()
++    } else {
++        bare_resp.body
++    };
++    *response.body.lock() = ResponseBody::Done(resp_body);
++    *done_chan = None;
++    Some(response)
++}
++
+ /// [HTTP network fetch](https://fetch.spec.whatwg.org/#http-network-fetch)
+ #[servo_tracing::instrument(skip_all,fields(url=fetch_params.request.url().as_str()))]
+ async fn http_network_fetch(
+@@ -2204,6 +2859,14 @@ async fn http_network_fetch(
+     // given request.
+ 
+     let url = request.current_url();
++    let bare_timing = fetch_params.timing_info.inner().clone();
++    if let Some(response) =
++        fetch_via_bare_metal_hook(request, &url, credentials_flag, done_chan, bare_timing).await
++    {
++        response_end_timer.neuter();
++        return response;
++    }
++
+     let request_id = request.id.0;
+     if log_enabled!(log::Level::Info) {
+         info!("{:?} request for {}", request.method, url);

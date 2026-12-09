@@ -1,0 +1,783 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/virtio_gpu.hr — VirtIO-GPU 2D/3D Hardware Acceleration
+~//~  VirGL Command Submission, Zero-Copy DMA & Hardware Cursor Plane
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax drivers' virtio_ring >_<
+
+~//~ ── VirtIO-GPU Command Types ─────────────────────────────────
+og d-_-b VIRTIO_GPU_CMD_GET_DISPLAY_INFO        ~> 256 >_<  ~//~ 0x0100
+og d-_-b VIRTIO_GPU_CMD_RESOURCE_CREATE_2D      ~> 257 >_<  ~//~ 0x0101
+og d-_-b VIRTIO_GPU_CMD_RESOURCE_UNREF          ~> 258 >_<  ~//~ 0x0102
+og d-_-b VIRTIO_GPU_CMD_SET_SCANOUT             ~> 259 >_<  ~//~ 0x0103
+og d-_-b VIRTIO_GPU_CMD_RESOURCE_FLUSH          ~> 260 >_<  ~//~ 0x0104
+og d-_-b VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D     ~> 261 >_<  ~//~ 0x0105
+og d-_-b VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING ~> 262 >_<  ~//~ 0x0106
+og d-_-b VIRTIO_GPU_CMD_RESOURCE_DETACH_BACKING ~> 263 >_<  ~//~ 0x0107
+
+~//~ VirGL 3D Command Submission Types (OASIS VirtIO 1.2 §5.7.6.7)
+og d-_-b VIRTIO_GPU_CMD_CTX_CREATE              ~> 512 >_<  ~//~ 0x0200
+og d-_-b VIRTIO_GPU_CMD_CTX_DESTROY             ~> 513 >_<  ~//~ 0x0201
+og d-_-b VIRTIO_GPU_CMD_CTX_ATTACH_RESOURCE     ~> 514 >_<  ~//~ 0x0202
+og d-_-b VIRTIO_GPU_CMD_CTX_DETACH_RESOURCE     ~> 515 >_<  ~//~ 0x0203
+og d-_-b VIRTIO_GPU_CMD_RESOURCE_CREATE_3D      ~> 516 >_<  ~//~ 0x0204
+og d-_-b VIRTIO_GPU_CMD_TRANSFER_TO_HOST_3D     ~> 517 >_<  ~//~ 0x0205
+og d-_-b VIRTIO_GPU_CMD_TRANSFER_FROM_HOST_3D   ~> 518 >_<  ~//~ 0x0206
+og d-_-b VIRTIO_GPU_CMD_SUBMIT_3D               ~> 519 >_<  ~//~ 0x0207
+
+~//~ Hardware Cursor Queue Command Types
+og d-_-b VIRTIO_GPU_CMD_UPDATE_CURSOR           ~> 768 >_<  ~//~ 0x0300
+og d-_-b VIRTIO_GPU_CMD_MOVE_CURSOR             ~> 769 >_<  ~//~ 0x0301
+
+~//~ VirtIO-GPU Response Types (OASIS VirtIO 1.2 §5.7.6.7)
+og d-_-b VIRTIO_GPU_RESP_OK_NODATA              ~> 4352 >_< ~//~ 0x1100
+og d-_-b VIRTIO_GPU_RESP_OK_DISPLAY_INFO        ~> 4353 >_< ~//~ 0x1101
+og d-_-b VIRTIO_GPU_RESP_OK_CAPSET_INFO         ~> 4354 >_< ~//~ 0x1102
+og d-_-b VIRTIO_GPU_RESP_OK_CAPSET              ~> 4355 >_< ~//~ 0x1103
+og d-_-b VIRTIO_GPU_RESP_ERR_UNSPEC             ~> 4608 >_< ~//~ 0x1200
+
+~//~ Pixel Formats
+og d-_-b VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM       ~> 1 >_<
+og d-_-b VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM       ~> 2 >_<
+og d-_-b VIRTIO_GPU_FORMAT_A8R8G8B8_UNORM       ~> 3 >_<
+og d-_-b VIRTIO_GPU_FORMAT_R8G8B8A8_UNORM       ~> 67 >_<
+
+~//~ Memory Layout for VirtIO-GPU Allocation
+og d-_-b MEM_VIRTIO_GPU_STATE       ~> 8601600 >_<
+og d-_-b MEM_VIRTIO_GPU_CTRL_VQ     ~> 8602112 >_<
+og d-_-b MEM_VIRTIO_GPU_CURSOR_VQ   ~> 8602240 >_<
+og d-_-b MEM_VIRTIO_GPU_CTRL_DESC   ~> 8605696 >_<
+og d-_-b MEM_VIRTIO_GPU_CTRL_AVAIL  ~> 8606720 >_<
+og d-_-b MEM_VIRTIO_GPU_CTRL_USED   ~> 8609792 >_<
+og d-_-b MEM_VIRTIO_GPU_CURSOR_DESC ~> 8613888 >_<
+og d-_-b MEM_VIRTIO_GPU_CURSOR_AVAIL~> 8614912 >_<
+og d-_-b MEM_VIRTIO_GPU_CURSOR_USED ~> 8617984 >_<
+og d-_-b MEM_VIRTIO_GPU_CMD_BUF     ~> 8622080 >_<
+og d-_-b MEM_VIRTIO_GPU_RESP_BUF    ~> 8634368 >_<
+og d-_-b MEM_VIRTIO_GPU_CURSOR_BUF  ~> 8642560 >_<
+og d-_-b MEM_VIRTIO_GPU_FB_BASE     ~> 3204448256 >_< ~//~ 0xBF000000 (16 MiB Zero-Copy DMA Framebuffer < 0xC0000000)
+
+og d-_-b VIRTIO_GPU_QUEUE_SIZE      ~> 64 >_<
+
+~//~ Offsets for MEM_VIRTIO_GPU_STATE
+og d-_-b GPU_OFF_MMIO_BASE      ~> 0 >_<
+og d-_-b GPU_OFF_WIDTH          ~> 4 >_<
+og d-_-b GPU_OFF_HEIGHT         ~> 8 >_<
+og d-_-b GPU_OFF_SCANOUT_ID     ~> 12 >_<
+og d-_-b GPU_OFF_RESOURCE_ID    ~> 16 >_<
+og d-_-b GPU_OFF_CURSOR_RES_ID  ~> 20 >_<
+og d-_-b GPU_OFF_CURSOR_X       ~> 24 >_<
+og d-_-b GPU_OFF_CURSOR_Y       ~> 28 >_<
+og d-_-b GPU_OFF_CURSOR_VISIBLE ~> 32 >_<
+og d-_-b GPU_OFF_CTX_ID         ~> 36 >_<
+og d-_-b GPU_OFF_VIRGL_ENABLED  ~> 40 >_<
+og d-_-b GPU_OFF_FB_ADDR        ~> 44 >_<
+og d-_-b VIRTIO_GPU_MAX_SCANOUTS        ~> 4 >_<
+og d-_-b GPU_OFF_SCANOUT_COUNT          ~> 64 >_<
+og d-_-b GPU_OFF_SCANOUT_ENABLED_BASE   ~> 68 >_<
+og d-_-b GPU_OFF_SCANOUT_W_BASE         ~> 84 >_<
+og d-_-b GPU_OFF_SCANOUT_H_BASE         ~> 100 >_<
+og d-_-b GPU_OFF_SCANOUT_RES_BASE       ~> 116 >_<
+og d-_-b GPU_OFF_SCANOUT_X_BASE         ~> 132 >_<
+og d-_-b GPU_OFF_SCANOUT_Y_BASE         ~> 148 >_<
+og d-_-b GPU_OFF_CURSOR_HOT_X           ~> 164 >_<
+og d-_-b GPU_OFF_CURSOR_HOT_Y           ~> 168 >_<
+
+og d-_-b VIRTIO_GPU_CURSOR_MAX_BYTES ~> 16384 >_< ~//~ 64 * 64 * 4 RGBA
+og d-_-b VIRTIO_GPU_MAX_TGSI_TOKENS  ~> 240 >_<   ~//~ fits strictly inside 1 KiB cmd slot
+og d-_-b VIRTIO_GPU_MAX_VBO_VERTS    ~> 1048576 >_<
+
+~//~ Submit Command & Wait for Response via Control Queue (checks response status!)
+cook virtio_gpu_submit_command |d-_-b cmd_addr, d-_-b cmd_len, d-_-b resp_addr, d-_-b resp_len| ~> d-_-b {uwu}
+    vibe (cmd_len <=3 0) ||> (resp_len <3 24) {uwu}
+        cooked 0 >_<
+    {owo}
+    hr_memory_write_u32 resp_addr / 0 // >_<
+    fr d-_-b desc_id ~> virtqueue_add_sg_split MEM_VIRTIO_GPU_CTRL_VQ / cmd_addr / cmd_len / resp_addr / resp_len / 1 // >_<
+    vibe desc_id =_= 65535 {uwu}
+        cooked 0 >_<
+    {owo}
+    virtqueue_notify MEM_VIRTIO_GPU_CTRL_VQ // >_<
+
+    fr d-_-b out_id ~> MEM_VIRTIO_GPU_STATE +_+ 480 >_<
+    fr d-_-b out_len ~> MEM_VIRTIO_GPU_STATE +_+ 484 >_<
+    jk d-_-b poll_count ~> 0 >_<
+    jk d-_-b pop_rc ~> virtqueue_pop_used_split MEM_VIRTIO_GPU_CTRL_VQ / out_id / out_len // >_<
+    doomscroll pop_rc =_= 0 {uwu}
+        hr_cpu_pause // >_<
+        poll_count ~> poll_count +_+ 1 >_<
+        vibe poll_count </3 1000000 {uwu}
+            cooked 0 >_<
+        {owo}
+        pop_rc ~> virtqueue_pop_used_split MEM_VIRTIO_GPU_CTRL_VQ / out_id / out_len // >_<
+    {owo}
+    vibe pop_rc <3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b resp_type ~> hr_memory_read_u32 resp_addr // >_<
+    vibe (resp_type =_= VIRTIO_GPU_RESP_OK_NODATA) ||> (resp_type =_= VIRTIO_GPU_RESP_OK_DISPLAY_INFO) ||> (resp_type =_= VIRTIO_GPU_RESP_OK_CAPSET_INFO) ||> (resp_type =_= VIRTIO_GPU_RESP_OK_CAPSET) {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Create 2D Host Resource (VIRTIO_GPU_CMD_RESOURCE_CREATE_2D, ctx_id = 0 per spec)
+cook virtio_gpu_create_resource_2d |d-_-b res_id, d-_-b format, d-_-b width, d-_-b height| ~> d-_-b {uwu}
+    jk d-_-b cmd ~> MEM_VIRTIO_GPU_CMD_BUF >_<
+    jk d-_-b resp ~> MEM_VIRTIO_GPU_RESP_BUF >_<
+
+    hr_memory_write_u32 cmd / VIRTIO_GPU_CMD_RESOURCE_CREATE_2D // >_<
+    hr_memory_write_u32 (cmd +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 20) / 0 // >_<
+
+    hr_memory_write_u32 (cmd +_+ 24) / res_id // >_<
+    hr_memory_write_u32 (cmd +_+ 28) / format // >_<
+    hr_memory_write_u32 (cmd +_+ 32) / width // >_<
+    hr_memory_write_u32 (cmd +_+ 36) / height // >_<
+
+    cooked virtio_gpu_submit_command cmd / 40 / resp / 24 // >_<
+{owo}
+
+~//~ Attach Host Memory Backing (VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING, ctx_id = 0)
+cook virtio_gpu_attach_backing |d-_-b res_id, d-_-b dma_addr, d-_-b size| ~> d-_-b {uwu}
+    jk d-_-b cmd ~> MEM_VIRTIO_GPU_CMD_BUF >_<
+    jk d-_-b resp ~> MEM_VIRTIO_GPU_RESP_BUF >_<
+
+    jk d-_-b phys_dma ~> dma_translate_phys dma_addr / 0 // >_<
+
+    hr_memory_write_u32 cmd / VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING // >_<
+    hr_memory_write_u32 (cmd +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 20) / 0 // >_<
+
+    hr_memory_write_u32 (cmd +_+ 24) / res_id // >_<
+    hr_memory_write_u32 (cmd +_+ 28) / 1 // >_<
+    hr_memory_write_u64 (cmd +_+ 32) / phys_dma // >_<
+    hr_memory_write_u32 (cmd +_+ 40) / size // >_<
+    hr_memory_write_u32 (cmd +_+ 44) / 0 // >_<
+
+    cooked virtio_gpu_submit_command cmd / 48 / resp / 24 // >_<
+{owo}
+
+~//~ Set Display Scanout Target (VIRTIO_GPU_CMD_SET_SCANOUT, ctx_id = 0)
+cook virtio_gpu_set_scanout |d-_-b scanout_id, d-_-b res_id, d-_-b x, d-_-b y, d-_-b w, d-_-b h| ~> d-_-b {uwu}
+    jk d-_-b cmd ~> MEM_VIRTIO_GPU_CMD_BUF >_<
+    jk d-_-b resp ~> MEM_VIRTIO_GPU_RESP_BUF >_<
+
+    hr_memory_write_u32 cmd / VIRTIO_GPU_CMD_SET_SCANOUT // >_<
+    hr_memory_write_u32 (cmd +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 20) / 0 // >_<
+
+    hr_memory_write_u32 (cmd +_+ 24) / x // >_<
+    hr_memory_write_u32 (cmd +_+ 28) / y // >_<
+    hr_memory_write_u32 (cmd +_+ 32) / w // >_<
+    hr_memory_write_u32 (cmd +_+ 36) / h // >_<
+    hr_memory_write_u32 (cmd +_+ 40) / scanout_id // >_<
+    hr_memory_write_u32 (cmd +_+ 44) / res_id // >_<
+
+    cooked virtio_gpu_submit_command cmd / 48 / resp / 24 // >_<
+{owo}
+
+~//~ Initialize VirtIO-GPU Hardware & Setup Scanout
+cook virtio_gpu_init |d-_-b mmio_base, d-_-b width, d-_-b height| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_MMIO_BASE) / mmio_base // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_WIDTH) / width // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_HEIGHT) / height // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_ID) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_RESOURCE_ID) / 1 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_RES_ID) / 2 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_X) / 400 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_Y) / 300 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_VISIBLE) / 1 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CTX_ID) / 1 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_VIRGL_ENABLED) / 1 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_FB_ADDR) / MEM_VIRTIO_GPU_FB_BASE // >_<
+
+    virtqueue_init_split MEM_VIRTIO_GPU_CTRL_VQ / 0 / VIRTIO_GPU_QUEUE_SIZE / MEM_VIRTIO_GPU_CTRL_DESC / MEM_VIRTIO_GPU_CTRL_AVAIL / MEM_VIRTIO_GPU_CTRL_USED / (mmio_base +_+ 16) // >_<
+    virtqueue_init_split MEM_VIRTIO_GPU_CURSOR_VQ / 1 / VIRTIO_GPU_QUEUE_SIZE / MEM_VIRTIO_GPU_CURSOR_DESC / MEM_VIRTIO_GPU_CURSOR_AVAIL / MEM_VIRTIO_GPU_CURSOR_USED / (mmio_base +_+ 16) // >_<
+
+    virtio_gpu_create_resource_2d 1 / VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM / width / height // >_<
+    jk d-_-b fb_size ~> width *_* height *_* 4 >_<
+    virtio_gpu_attach_backing 1 / MEM_VIRTIO_GPU_FB_BASE / fb_size // >_<
+    virtio_gpu_set_scanout 0 / 1 / 0 / 0 / width / height // >_<
+
+    virtio_gpu_create_resource_2d 2 / VIRTIO_GPU_FORMAT_A8R8G8B8_UNORM / 64 / 64 // >_<
+    virtio_gpu_attach_backing 2 / MEM_VIRTIO_GPU_CURSOR_BUF / (64 *_* 64 *_* 4) // >_<
+
+    cooked 1 >_<
+{owo}
+
+~//~ Transfer 2D Framebuffer Rect to Host & Flush Scanout VBLANK (60 FPS Pipeline)
+cook virtio_gpu_transfer_and_flush |d-_-b x, d-_-b y, d-_-b w, d-_-b h| ~> d-_-b {uwu}
+    jk d-_-b cmd ~> MEM_VIRTIO_GPU_CMD_BUF >_<
+    jk d-_-b resp ~> MEM_VIRTIO_GPU_RESP_BUF >_<
+
+    fr d-_-b width ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_WIDTH) // >_<
+    fr d-_-b res_id ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_RESOURCE_ID) // >_<
+
+    ~//~ Transfer 2D Rect (VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D, ctx_id = 0)
+    hr_memory_write_u32 cmd / VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D // >_<
+    hr_memory_write_u32 (cmd +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 20) / 0 // >_<
+
+    jk d-_-b offset ~> (y *_* width *_* 4) +_+ (x *_* 4) >_<
+    hr_memory_write_u32 (cmd +_+ 24) / x // >_<
+    hr_memory_write_u32 (cmd +_+ 28) / y // >_<
+    hr_memory_write_u32 (cmd +_+ 32) / w // >_<
+    hr_memory_write_u32 (cmd +_+ 36) / h // >_<
+    hr_memory_write_u64 (cmd +_+ 40) / offset // >_<
+    hr_memory_write_u32 (cmd +_+ 48) / res_id // >_<
+    hr_memory_write_u32 (cmd +_+ 52) / 0 // >_<
+
+    vibe (virtio_gpu_submit_command cmd / 56 / resp / 24 //) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Flush Scanout Rect (VIRTIO_GPU_CMD_RESOURCE_FLUSH, ctx_id = 0)
+    hr_memory_write_u32 cmd / VIRTIO_GPU_CMD_RESOURCE_FLUSH // >_<
+    hr_memory_write_u32 (cmd +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 20) / 0 // >_<
+
+    hr_memory_write_u32 (cmd +_+ 24) / x // >_<
+    hr_memory_write_u32 (cmd +_+ 28) / y // >_<
+    hr_memory_write_u32 (cmd +_+ 32) / w // >_<
+    hr_memory_write_u32 (cmd +_+ 36) / h // >_<
+    hr_memory_write_u32 (cmd +_+ 40) / res_id // >_<
+    hr_memory_write_u32 (cmd +_+ 44) / 0 // >_<
+
+    cooked virtio_gpu_submit_command cmd / 48 / resp / 24 // >_<
+{owo}
+
+~//~ Hardware Cursor Plane Update (VIRTIO_GPU_CMD_UPDATE_CURSOR, spec 56 bytes on cursorq)
+cook virtio_gpu_update_cursor |d-_-b x, d-_-b y, d-_-b hot_x, d-_-b hot_y| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_X) / x // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_Y) / y // >_<
+
+    fr d-_-b scanout_id ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_ID) // >_<
+    fr d-_-b cur_res_id ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_RES_ID) // >_<
+
+    jk d-_-b cmd ~> MEM_VIRTIO_GPU_CMD_BUF +_+ 2048 >_<
+    jk d-_-b resp ~> MEM_VIRTIO_GPU_RESP_BUF +_+ 512 >_<
+
+    hr_memory_write_u32 cmd / VIRTIO_GPU_CMD_UPDATE_CURSOR // >_<
+    hr_memory_write_u32 (cmd +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 20) / 0 // >_<
+
+    hr_memory_write_u32 (cmd +_+ 24) / scanout_id // >_<
+    hr_memory_write_u32 (cmd +_+ 28) / x // >_<
+    hr_memory_write_u32 (cmd +_+ 32) / y // >_<
+    hr_memory_write_u32 (cmd +_+ 36) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 40) / cur_res_id // >_<
+    hr_memory_write_u32 (cmd +_+ 44) / hot_x // >_<
+    hr_memory_write_u32 (cmd +_+ 48) / hot_y // >_<
+    hr_memory_write_u32 (cmd +_+ 52) / 0 // >_<
+
+    jk d-_-b desc_id ~> virtqueue_add_sg_split MEM_VIRTIO_GPU_CURSOR_VQ / cmd / 56 / resp / 24 / 1 // >_<
+    vibe desc_id !_= 65535 {uwu}
+        virtqueue_notify MEM_VIRTIO_GPU_CURSOR_VQ // >_<
+    {owo}
+
+    cooked 1 >_<
+{owo}
+
+~//~ Hardware Cursor Move Fast Path (VIRTIO_GPU_CMD_MOVE_CURSOR, spec 56 bytes)
+cook virtio_gpu_move_cursor |d-_-b x, d-_-b y| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_X) / x // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_Y) / y // >_<
+
+    fr d-_-b scanout_id ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_ID) // >_<
+
+    jk d-_-b cmd ~> MEM_VIRTIO_GPU_CMD_BUF +_+ 3072 >_<
+    jk d-_-b resp ~> MEM_VIRTIO_GPU_RESP_BUF +_+ 768 >_<
+
+    hr_memory_write_u32 cmd / VIRTIO_GPU_CMD_MOVE_CURSOR // >_<
+    hr_memory_write_u32 (cmd +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 20) / 0 // >_<
+
+    hr_memory_write_u32 (cmd +_+ 24) / scanout_id // >_<
+    hr_memory_write_u32 (cmd +_+ 28) / x // >_<
+    hr_memory_write_u32 (cmd +_+ 32) / y // >_<
+    hr_memory_write_u32 (cmd +_+ 36) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 40) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 44) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 48) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 52) / 0 // >_<
+
+    jk d-_-b desc_id ~> virtqueue_add_sg_split MEM_VIRTIO_GPU_CURSOR_VQ / cmd / 56 / resp / 24 / 1 // >_<
+    vibe desc_id !_= 65535 {uwu}
+        virtqueue_notify MEM_VIRTIO_GPU_CURSOR_VQ // >_<
+    {owo}
+
+    cooked 1 >_<
+{owo}
+
+~//~ Create VirGL 3D Context (VIRTIO_GPU_CMD_CTX_CREATE, spec 96 bytes)
+cook virtio_gpu_create_context_3d |d-_-b ctx_id| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CTX_ID) / ctx_id // >_<
+    jk d-_-b cmd ~> MEM_VIRTIO_GPU_CMD_BUF +_+ 4096 >_<
+    jk d-_-b resp ~> MEM_VIRTIO_GPU_RESP_BUF +_+ 1024 >_<
+
+    hr_memory_write_u32 cmd / VIRTIO_GPU_CMD_CTX_CREATE // >_<
+    hr_memory_write_u32 (cmd +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 16) / ctx_id // >_<
+    hr_memory_write_u32 (cmd +_+ 20) / 0 // >_<
+
+    hr_memory_write_u32 (cmd +_+ 24) / 4 // >_<
+    hr_memory_write_u32 (cmd +_+ 28) / 0 // >_<
+    jk d-_-b zi ~> 32 >_<
+    doomscroll zi <3 96 {uwu}
+        hr_memory_write_u32 (cmd +_+ zi) / 0 // >_<
+        zi ~> zi +_+ 4 >_<
+    {owo}
+    hr_memory_write_u8 (cmd +_+ 32) / 104 // >_< ~//~ 'h'
+    hr_memory_write_u8 (cmd +_+ 33) / 114 // >_< ~//~ 'r'
+    hr_memory_write_u8 (cmd +_+ 34) / 111 // >_< ~//~ 'o'
+    hr_memory_write_u8 (cmd +_+ 35) / 115 // >_< ~//~ 's'
+
+    cooked virtio_gpu_submit_command cmd / 96 / resp / 24 // >_<
+{owo}
+
+~//~ VirGL 3D Protocol Command Constants (upstream virgl_protocol.h)
+og d-_-b VIRGL_CCMD_CREATE_OBJECT           ~> 1 >_<
+og d-_-b VIRGL_CCMD_BIND_OBJECT             ~> 2 >_<
+og d-_-b VIRGL_CCMD_DESTROY_OBJECT          ~> 3 >_<
+og d-_-b VIRGL_CCMD_SET_VIEWPORT_STATE      ~> 4 >_<
+og d-_-b VIRGL_CCMD_SET_FRAMEBUFFER_STATE   ~> 5 >_<
+og d-_-b VIRGL_CCMD_SET_VERTEX_BUFFERS      ~> 6 >_<
+og d-_-b VIRGL_CCMD_CLEAR                   ~> 7 >_<
+og d-_-b VIRGL_CCMD_DRAW_VBO                ~> 8 >_<
+og d-_-b VIRGL_CCMD_RESOURCE_INLINE_WRITE   ~> 9 >_<
+og d-_-b VIRGL_CCMD_SET_INDEX_BUFFER        ~> 11 >_<
+
+og d-_-b VIRGL_OBJECT_NULL                  ~> 0 >_<
+og d-_-b VIRGL_OBJECT_BLEND                 ~> 1 >_<
+og d-_-b VIRGL_OBJECT_RASTERIZER            ~> 2 >_<
+og d-_-b VIRGL_OBJECT_DSA                   ~> 3 >_<
+og d-_-b VIRGL_OBJECT_SHADER                ~> 4 >_<
+og d-_-b VIRGL_OBJECT_VERTEX_ELEMENTS       ~> 5 >_<
+og d-_-b VIRGL_OBJECT_SAMPLER_VIEW         ~> 6 >_<
+og d-_-b VIRGL_OBJECT_SAMPLER_STATE        ~> 7 >_<
+og d-_-b VIRGL_OBJECT_SURFACE               ~> 8 >_<
+
+og d-_-b TGSI_PROCESSOR_VERTEX              ~> 0 >_<
+og d-_-b TGSI_PROCESSOR_FRAGMENT            ~> 1 >_<
+
+og d-_-b TGSI_OPCODE_MOV                    ~> 1 >_<
+og d-_-b TGSI_OPCODE_LIT                    ~> 2 >_<
+og d-_-b TGSI_OPCODE_RCP                    ~> 3 >_<
+og d-_-b TGSI_OPCODE_RSQ                    ~> 4 >_<
+og d-_-b TGSI_OPCODE_EXP                    ~> 5 >_<
+og d-_-b TGSI_OPCODE_LOG                    ~> 6 >_<
+og d-_-b TGSI_OPCODE_MUL                    ~> 7 >_<
+og d-_-b TGSI_OPCODE_ADD                    ~> 8 >_<
+og d-_-b TGSI_OPCODE_DP3                    ~> 9 >_<
+og d-_-b TGSI_OPCODE_DP4                    ~> 10 >_<
+og d-_-b TGSI_OPCODE_DST                    ~> 11 >_<
+og d-_-b TGSI_OPCODE_MIN                    ~> 12 >_<
+og d-_-b TGSI_OPCODE_MAX                    ~> 13 >_<
+og d-_-b TGSI_OPCODE_SLT                    ~> 14 >_<
+og d-_-b TGSI_OPCODE_SGE                    ~> 15 >_<
+og d-_-b TGSI_OPCODE_MAD                    ~> 16 >_<
+og d-_-b TGSI_OPCODE_SUB                    ~> 17 >_<
+og d-_-b TGSI_OPCODE_LERP                   ~> 18 >_<
+og d-_-b TGSI_OPCODE_END                    ~> 21 >_<
+
+og d-_-b VIRGL_BIND_DEPTH_STENCIL           ~> 1 >_<
+og d-_-b VIRGL_BIND_RENDER_TARGET           ~> 2 >_<
+og d-_-b VIRGL_BIND_SAMPLER_VIEW            ~> 8 >_<
+
+og d-_-b GPU_OFF_FRONT_RES_ID               ~> 48 >_<
+og d-_-b GPU_OFF_BACK_RES_ID                ~> 52 >_<
+og d-_-b GPU_OFF_PAGE_FLIP_PENDING          ~> 56 >_<
+og d-_-b GPU_OFF_VBLANK_COUNT               ~> 60 >_<
+
+~//~ Submit VirGL 3D Command Stream Buffer (VIRTIO_GPU_CMD_SUBMIT_3D + inline payload)
+cook virtio_gpu_submit_3d_cmd |d-_-b cmd_dma_addr, d-_-b cmd_size| ~> d-_-b {uwu}
+    vibe (cmd_dma_addr <=3 0) ||> (cmd_size <=3 0) ||> (cmd_size </3 4064) ||> ((cmd_size &> 3) !_= 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b cmd ~> MEM_VIRTIO_GPU_CMD_BUF +_+ 5120 >_<
+    jk d-_-b resp ~> MEM_VIRTIO_GPU_RESP_BUF +_+ 1280 >_<
+
+    fr d-_-b ctx_id ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CTX_ID) // >_<
+
+    hr_memory_write_u32 cmd / VIRTIO_GPU_CMD_SUBMIT_3D // >_<
+    hr_memory_write_u32 (cmd +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 16) / ctx_id // >_<
+    hr_memory_write_u32 (cmd +_+ 20) / 0 // >_<
+
+    hr_memory_write_u32 (cmd +_+ 24) / cmd_size // >_<
+    hr_memory_write_u32 (cmd +_+ 28) / 0 // >_<
+    hr_memcpy (cmd +_+ 32) / cmd_dma_addr / cmd_size // >_<
+
+    cooked virtio_gpu_submit_command cmd / (32 +_+ cmd_size) / resp / 24 // >_<
+{owo}
+
+~//~ VirGL Command Header Encoder: (len << 16) | (object_type << 8) | cmd_id
+cook virtio_gpu_virgl_encode_hdr |d-_-b cmd, d-_-b obj, d-_-b len| ~> d-_-b {uwu}
+    cooked (len *_* 65536) +_+ (obj *_* 256) +_+ cmd >_<
+{owo}
+
+~//~ Translate TGSI Shader Tokens to VirGL Shader Object Payload (strict token_count bounds!)
+cook virtio_gpu_tgsi_translate_tokens |d-_-b tgsi_tokens_addr, d-_-b token_count, d-_-b out_cmd_buf| ~> d-_-b {uwu}
+    vibe (tgsi_tokens_addr <=3 0) ||> (out_cmd_buf <=3 0) ||> (token_count <=3 0) ||> (token_count </3 VIRTIO_GPU_MAX_TGSI_TOKENS) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b payload_len ~> 3 +_+ token_count >_<
+    fr d-_-b hdr ~> virtio_gpu_virgl_encode_hdr VIRGL_CCMD_CREATE_OBJECT / VIRGL_OBJECT_SHADER / payload_len // >_<
+    hr_memory_write_u32 out_cmd_buf / hdr // >_<
+    hr_memory_write_u32 (out_cmd_buf +_+ 4) / 1 // >_<
+    hr_memory_write_u32 (out_cmd_buf +_+ 8) / (hr_memory_read_u32 tgsi_tokens_addr //) // >_<
+    hr_memory_write_u32 (out_cmd_buf +_+ 12) / token_count // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 token_count {uwu}
+        fr d-_-b tok ~> hr_memory_read_u32 (tgsi_tokens_addr +_+ 4 +_+ (i *_* 4)) // >_<
+        hr_memory_write_u32 (out_cmd_buf +_+ 16 +_+ (i *_* 4)) / tok // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked (1 +_+ payload_len) *_* 4 >_<
+{owo}
+
+cook virtio_gpu_create_shader_tgsi |d-_-b handle, d-_-b processor_type, d-_-b tgsi_tokens_addr, d-_-b token_count| ~> d-_-b {uwu}
+    vibe (token_count <=3 0) ||> (token_count </3 VIRTIO_GPU_MAX_TGSI_TOKENS) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b cmd_buf ~> MEM_VIRTIO_GPU_CMD_BUF +_+ 6144 >_<
+    fr d-_-b resp_buf ~> MEM_VIRTIO_GPU_RESP_BUF +_+ 1536 >_<
+    fr d-_-b ctx_id ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CTX_ID) // >_<
+    fr d-_-b virgl_buf ~> cmd_buf +_+ 32 >_<
+    fr d-_-b encoded_len ~> virtio_gpu_tgsi_translate_tokens tgsi_tokens_addr / token_count / virgl_buf // >_<
+    vibe encoded_len <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    hr_memory_write_u32 (virgl_buf +_+ 4) / handle // >_<
+    hr_memory_write_u32 (virgl_buf +_+ 8) / processor_type // >_<
+    hr_memory_write_u32 cmd_buf / VIRTIO_GPU_CMD_SUBMIT_3D // >_<
+    hr_memory_write_u32 (cmd_buf +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (cmd_buf +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (cmd_buf +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (cmd_buf +_+ 16) / ctx_id // >_<
+    hr_memory_write_u32 (cmd_buf +_+ 20) / 0 // >_<
+    hr_memory_write_u32 (cmd_buf +_+ 24) / encoded_len // >_<
+    hr_memory_write_u32 (cmd_buf +_+ 28) / 0 // >_<
+    cooked virtio_gpu_submit_command cmd_buf / (32 +_+ encoded_len) / resp_buf / 24 // >_<
+{owo}
+
+cook virtio_gpu_submit_tgsi_draw_vbo |d-_-b handle_vs, d-_-b handle_fs, d-_-b vbo_res_id, d-_-b vertex_count, d-_-b prim_mode| ~> d-_-b {uwu}
+    vibe (vertex_count <=3 0) ||> (vertex_count </3 VIRTIO_GPU_MAX_VBO_VERTS) ||> (prim_mode <3 0) ||> (prim_mode </3 16) ||> (vbo_res_id <=3 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b cmd_buf ~> MEM_VIRTIO_GPU_CMD_BUF +_+ 7168 >_<
+    fr d-_-b resp_buf ~> MEM_VIRTIO_GPU_RESP_BUF +_+ 1792 >_<
+    fr d-_-b ctx_id ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CTX_ID) // >_<
+    fr d-_-b virgl ~> cmd_buf +_+ 32 >_<
+    jk d-_-b off ~> 0 >_<
+
+    hr_memory_write_u32 (virgl +_+ off) / (virtio_gpu_virgl_encode_hdr VIRGL_CCMD_BIND_OBJECT / VIRGL_OBJECT_SHADER / 1 //) // >_<
+    hr_memory_write_u32 (virgl +_+ off +_+ 4) / handle_vs // >_<
+    off ~> off +_+ 8 >_<
+
+    hr_memory_write_u32 (virgl +_+ off) / (virtio_gpu_virgl_encode_hdr VIRGL_CCMD_BIND_OBJECT / VIRGL_OBJECT_SHADER / 1 //) // >_<
+    hr_memory_write_u32 (virgl +_+ off +_+ 4) / handle_fs // >_<
+    off ~> off +_+ 8 >_<
+
+    hr_memory_write_u32 (virgl +_+ off) / (virtio_gpu_virgl_encode_hdr VIRGL_CCMD_SET_VERTEX_BUFFERS / 0 / 3 //) // >_<
+    hr_memory_write_u32 (virgl +_+ off +_+ 4) / 16 // >_<
+    hr_memory_write_u32 (virgl +_+ off +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (virgl +_+ off +_+ 12) / vbo_res_id // >_<
+    off ~> off +_+ 16 >_<
+
+    hr_memory_write_u32 (virgl +_+ off) / (virtio_gpu_virgl_encode_hdr VIRGL_CCMD_DRAW_VBO / 0 / 3 //) // >_<
+    hr_memory_write_u32 (virgl +_+ off +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (virgl +_+ off +_+ 8) / vertex_count // >_<
+    hr_memory_write_u32 (virgl +_+ off +_+ 12) / prim_mode // >_<
+    off ~> off +_+ 16 >_<
+
+    hr_memory_write_u32 cmd_buf / VIRTIO_GPU_CMD_SUBMIT_3D // >_<
+    hr_memory_write_u32 (cmd_buf +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (cmd_buf +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (cmd_buf +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (cmd_buf +_+ 16) / ctx_id // >_<
+    hr_memory_write_u32 (cmd_buf +_+ 20) / 0 // >_<
+    hr_memory_write_u32 (cmd_buf +_+ 24) / off // >_<
+    hr_memory_write_u32 (cmd_buf +_+ 28) / 0 // >_<
+    cooked virtio_gpu_submit_command cmd_buf / (32 +_+ off) / resp_buf / 24 // >_<
+{owo}
+
+~//~ Create 3D GPU Resource (Textures / Depth-Stencil Render Targets)
+cook virtio_gpu_create_resource_3d |d-_-b res_id, d-_-b target, d-_-b format, d-_-b bind, d-_-b width, d-_-b height, d-_-b depth| ~> d-_-b {uwu}
+    jk d-_-b cmd ~> MEM_VIRTIO_GPU_CMD_BUF +_+ 8192 >_<
+    jk d-_-b resp ~> MEM_VIRTIO_GPU_RESP_BUF +_+ 2048 >_<
+    fr d-_-b ctx_id ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CTX_ID) // >_<
+
+    hr_memory_write_u32 cmd / VIRTIO_GPU_CMD_RESOURCE_CREATE_3D // >_<
+    hr_memory_write_u32 (cmd +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 16) / ctx_id // >_<
+    hr_memory_write_u32 (cmd +_+ 20) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 24) / res_id // >_<
+    hr_memory_write_u32 (cmd +_+ 28) / target // >_<
+    hr_memory_write_u32 (cmd +_+ 32) / format // >_<
+    hr_memory_write_u32 (cmd +_+ 36) / bind // >_<
+    hr_memory_write_u32 (cmd +_+ 40) / width // >_<
+    hr_memory_write_u32 (cmd +_+ 44) / height // >_<
+    hr_memory_write_u32 (cmd +_+ 48) / depth // >_<
+    hr_memory_write_u32 (cmd +_+ 52) / 1 // >_<
+    hr_memory_write_u32 (cmd +_+ 56) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 60) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 64) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 68) / 0 // >_<
+    cooked virtio_gpu_submit_command cmd / 72 / resp / 24 // >_<
+{owo}
+
+~//~ Attach Zero-Copy VMO Physical Pages to GPU Resource
+cook virtio_gpu_attach_vmo_backing |d-_-b res_id, d-_-b vmo_addr, d-_-b vmo_size| ~> d-_-b {uwu}
+    cooked virtio_gpu_attach_backing res_id / vmo_addr / vmo_size // >_<
+{owo}
+
+~//~ Bind Zero-Copy VMO as Render Target / Texture
+cook virtio_gpu_bind_vmo_render_target |d-_-b res_id, d-_-b vmo_addr, d-_-b width, d-_-b height, d-_-b is_depth| ~> d-_-b {uwu}
+    jk d-_-b format ~> VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM >_<
+    jk d-_-b bind ~> VIRGL_BIND_RENDER_TARGET >_<
+    vibe is_depth !_= 0 {uwu}
+        format ~> 38 >_<
+        bind ~> VIRGL_BIND_DEPTH_STENCIL >_<
+    {owo}
+    virtio_gpu_create_resource_3d res_id / 2 / format / bind / width / height / 1 // >_<
+    jk d-_-b size ~> width *_* height *_* 4 >_<
+    cooked virtio_gpu_attach_vmo_backing res_id / vmo_addr / size // >_<
+{owo}
+
+~//~ DRM/KMS-Style Atomic Page Flip for VBLANK Sync Presentation
+cook virtio_gpu_atomic_page_flip |d-_-b scanout_id, d-_-b fb_res_id, d-_-b vblank_sync| ~> d-_-b {uwu}
+    vibe (scanout_id <3 0) ||> (scanout_id <=/3 VIRTIO_GPU_MAX_SCANOUTS) {uwu}
+        cooked 0 >_<
+    {owo}
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_PAGE_FLIP_PENDING) / 1 // >_<
+    fr d-_-b w ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_WIDTH) // >_<
+    fr d-_-b h ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_HEIGHT) // >_<
+    vibe (virtio_gpu_set_scanout scanout_id / fb_res_id / 0 / 0 / w / h //) =_= 0 {uwu}
+        hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_PAGE_FLIP_PENDING) / 0 // >_<
+        cooked 0 >_<
+    {owo}
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_FRONT_RES_ID) / fb_res_id // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_RESOURCE_ID) / fb_res_id // >_<
+    vibe (virtio_gpu_transfer_and_flush 0 / 0 / w / h //) =_= 0 {uwu}
+        hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_PAGE_FLIP_PENDING) / 0 // >_<
+        cooked 0 >_<
+    {owo}
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_VBLANK_COUNT) / ((hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_VBLANK_COUNT) //) +_+ 1) // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_PAGE_FLIP_PENDING) / 0 // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ Get Current VBLANK Counter
+cook virtio_gpu_get_vblank_count || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_VBLANK_COUNT) // >_<
+{owo}
+
+~//~ Hardware Double-Buffering Initialization for VMO Surfaces (GUI-03)
+cook virtio_gpu_vmo_init_double_buffer |d-_-b front_vmo, d-_-b back_vmo, d-_-b width, d-_-b height| ~> d-_-b {uwu}
+    jk d-_-b front_res ~> 10 >_<
+    jk d-_-b back_res ~> 11 >_<
+    virtio_gpu_create_resource_2d front_res / VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM / width / height // >_<
+    virtio_gpu_create_resource_2d back_res / VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM / width / height // >_<
+
+    jk d-_-b fb_sz ~> width *_* height *_* 4 >_<
+    virtio_gpu_attach_backing front_res / front_vmo / fb_sz // >_<
+    virtio_gpu_attach_backing back_res / back_vmo / fb_sz // >_<
+
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_FRONT_RES_ID) / front_res // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_BACK_RES_ID) / back_res // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_PAGE_FLIP_PENDING) / 0 // >_<
+
+    virtio_gpu_set_scanout 0 / front_res / 0 / 0 / width / height // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ VBLANK Flip Synchronization for Hardware Double-Buffering
+cook virtio_gpu_vmo_flip_vblank |d-_-b scanout_id| ~> d-_-b {uwu}
+    fr d-_-b current_vblank ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_VBLANK_COUNT) // >_<
+    fr d-_-b front_res ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_FRONT_RES_ID) // >_<
+    fr d-_-b back_res  ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_BACK_RES_ID) // >_<
+
+    ~//~ Atomically swap front and back buffer resource handles
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_FRONT_RES_ID) / back_res // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_BACK_RES_ID) / front_res // >_<
+
+    ~//~ Perform tear-free atomic page flip presentation on target scanout
+    cooked virtio_gpu_atomic_page_flip scanout_id / back_res / 1 // >_<
+{owo}
+
+cook virtio_gpu_vmo_double_buffer_flip |d-_-b scanout_id| ~> d-_-b {uwu}
+    cooked virtio_gpu_vmo_flip_vblank scanout_id // >_<
+{owo}
+
+
+~//~ Query Multi-Monitor Display Info Scanouts (VIRTIO_GPU_CMD_GET_DISPLAY_INFO)
+cook virtio_gpu_get_display_info || ~> d-_-b {uwu}
+    jk d-_-b cmd ~> MEM_VIRTIO_GPU_CMD_BUF +_+ 9216 >_<
+    jk d-_-b resp ~> MEM_VIRTIO_GPU_RESP_BUF +_+ 3072 >_<
+
+    hr_memory_write_u32 cmd / VIRTIO_GPU_CMD_GET_DISPLAY_INFO // >_<
+    hr_memory_write_u32 (cmd +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (cmd +_+ 20) / 0 // >_<
+
+    fr d-_-b got_info ~> virtio_gpu_submit_command cmd / 24 / resp / 408 // >_<
+
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_COUNT) / VIRTIO_GPU_MAX_SCANOUTS // >_<
+    jk d-_-b enabled_cnt ~> 0 >_<
+    vibe got_info =_= 1 {uwu}
+        jk d-_-b si ~> 0 >_<
+        doomscroll si <3 VIRTIO_GPU_MAX_SCANOUTS {uwu}
+            fr d-_-b pm ~> resp +_+ 24 +_+ (si *_* 24) >_<
+            fr d-_-b px ~> hr_memory_read_u32 pm // >_<
+            fr d-_-b py ~> hr_memory_read_u32 (pm +_+ 4) // >_<
+            fr d-_-b pw ~> hr_memory_read_u32 (pm +_+ 8) // >_<
+            fr d-_-b ph ~> hr_memory_read_u32 (pm +_+ 12) // >_<
+            fr d-_-b pen ~> hr_memory_read_u32 (pm +_+ 16) // >_<
+            fr d-_-b off4 ~> si *_* 4 >_<
+            hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_ENABLED_BASE +_+ off4) / pen // >_<
+            hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_X_BASE +_+ off4) / px // >_<
+            hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_Y_BASE +_+ off4) / py // >_<
+            hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_W_BASE +_+ off4) / pw // >_<
+            hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_H_BASE +_+ off4) / ph // >_<
+            hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_RES_BASE +_+ off4) / (si +_+ 1) // >_<
+            vibe pen !_= 0 {uwu}
+                enabled_cnt ~> enabled_cnt +_+ 1 >_<
+            {owo}
+            si ~> si +_+ 1 >_<
+        {owo}
+        cooked enabled_cnt >_<
+    {owo}
+
+    jk d-_-b w0 ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_WIDTH) // >_<
+    jk d-_-b h0 ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_HEIGHT) // >_<
+    vibe w0 =_= 0 {uwu} w0 ~> 800 >_< {owo}
+    vibe h0 =_= 0 {uwu} h0 ~> 600 >_< {owo}
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_ENABLED_BASE) / 1 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_X_BASE) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_Y_BASE) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_W_BASE) / w0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_H_BASE) / h0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_RES_BASE) / 1 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_ENABLED_BASE +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_ENABLED_BASE +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_ENABLED_BASE +_+ 12) / 0 // >_<
+
+    cooked 1 >_<
+{owo}
+
+~//~ Enable/Configure Multi-Monitor Display Scanout (strict 0 <= scanout_id < 4 check!)
+cook virtio_gpu_enable_scanout |d-_-b scanout_id, d-_-b res_id, d-_-b x, d-_-b y, d-_-b w, d-_-b h| ~> d-_-b {uwu}
+    vibe (scanout_id <3 0) ||> (scanout_id <=/3 VIRTIO_GPU_MAX_SCANOUTS) ||> (w <=3 0) ||> (h <=3 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b rc ~> virtio_gpu_set_scanout scanout_id / res_id / x / y / w / h // >_<
+    vibe rc =_= 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b off ~> scanout_id *_* 4 >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_ENABLED_BASE +_+ off) / 1 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_X_BASE +_+ off) / x // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_Y_BASE +_+ off) / y // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_W_BASE +_+ off) / w // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_H_BASE +_+ off) / h // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_RES_BASE +_+ off) / res_id // >_<
+    cooked rc >_<
+{owo}
+
+cook virtio_gpu_switch_resolution |d-_-b scanout_id, d-_-b width, d-_-b height| ~> d-_-b {uwu}
+    vibe (scanout_id <3 0) ||> (scanout_id <=/3 VIRTIO_GPU_MAX_SCANOUTS) ||> (width <=3 0) ||> (height <=3 0) ||> (width </3 4096) ||> (height </3 4096) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b fb_size ~> width *_* height *_* 4 >_<
+    vibe fb_size </3 4194304 {uwu} cooked 0 >_< {owo}
+    fr d-_-b res_id ~> 10 +_+ scanout_id >_<
+    vibe (virtio_gpu_create_resource_2d res_id / VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM / width / height //) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b fb_offset ~> MEM_VIRTIO_GPU_FB_BASE +_+ (scanout_id *_* 4194304) >_<
+    vibe (virtio_gpu_attach_backing res_id / fb_offset / fb_size //) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b cur_x ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_X_BASE +_+ (scanout_id *_* 4)) // >_<
+    fr d-_-b cur_y ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_Y_BASE +_+ (scanout_id *_* 4)) // >_<
+    vibe (virtio_gpu_set_scanout scanout_id / res_id / cur_x / cur_y / width / height //) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe scanout_id =_= 0 {uwu}
+        hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_WIDTH) / width // >_<
+        hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_HEIGHT) / height // >_<
+        hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_RESOURCE_ID) / res_id // >_<
+    {owo}
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_W_BASE +_+ (scanout_id *_* 4)) / width // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_H_BASE +_+ (scanout_id *_* 4)) / height // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_SCANOUT_RES_BASE +_+ (scanout_id *_* 4)) / res_id // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ Set Hardware Cursor Bitmap & Hotspot (strict width * height * 4 <= 16384 bounds!)
+cook virtio_gpu_set_cursor_image |d-_-b cursor_ptr, d-_-b width, d-_-b height, d-_-b hot_x, d-_-b hot_y| ~> d-_-b {uwu}
+    vibe (width <=3 0) ||> (height <=3 0) ||> (width </3 4096) ||> (height </3 4096) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b cur_size ~> width *_* height *_* 4 >_<
+    vibe (cur_size <=3 0) ||> (cur_size </3 VIRTIO_GPU_CURSOR_MAX_BYTES) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (hot_x <3 0) ||> (hot_x <=/3 width) ||> (hot_y <3 0) ||> (hot_y <=/3 height) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe cursor_ptr </3 0 {uwu}
+        hr_memcpy MEM_VIRTIO_GPU_CURSOR_BUF / cursor_ptr / cur_size // >_<
+    {owo}
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_HOT_X) / hot_x // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_HOT_Y) / hot_y // >_<
+    fr d-_-b cur_x ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_X) // >_<
+    fr d-_-b cur_y ~> hr_memory_read_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_Y) // >_<
+    cooked virtio_gpu_update_cursor cur_x / cur_y / hot_x / hot_y // >_<
+{owo}
+
+cook virtio_gpu_compose_cursor_plane |d-_-b scanout_id, d-_-b x, d-_-b y, d-_-b hot_x, d-_-b hot_y, d-_-b visible| ~> d-_-b {uwu}
+    vibe (scanout_id <3 0) ||> (scanout_id <=/3 VIRTIO_GPU_MAX_SCANOUTS) {uwu}
+        cooked 0 >_<
+    {owo}
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_X) / x // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_Y) / y // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_VISIBLE) / visible // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_HOT_X) / hot_x // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_GPU_STATE +_+ GPU_OFF_CURSOR_HOT_Y) / hot_y // >_<
+    vibe visible !_= 0 {uwu}
+        virtio_gpu_update_cursor x / y / hot_x / hot_y // >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+

@@ -1,0 +1,564 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  net/http.hr — Hardened HTTP/1.x Request Validator & Handler
+~//~  Enforces double-decoded path canonicalization, CRLF injection
+~//~  blocking, CL/TE & duplicate-CL smuggling rejection, strict Host
+~//~  allowlisting (anti-DNS-rebinding), and bounded URI/header sizes.
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b MEM_HTTP_CUSTOM_LEN ~> 8462336 >_<
+og d-_-b HTTP_CANON_MAX_LEN  ~> 2047 >_<
+og d-_-b HTTP_MAX_URI_LEN    ~> 1024 >_<
+og d-_-b HTTP_MAX_CUSTOM_LEN ~> 1400 >_<
+
+cook http_ascii_lower |d-_-b ch| ~> d-_-b {uwu}
+    vibe (ch <=/3 65) &&> (ch <=3 90) {uwu}
+        cooked ch +_+ 32 >_<
+    {owo}
+    cooked ch >_<
+{owo}
+
+cook http_hex_nibble |d-_-b ch| ~> d-_-b {uwu}
+    vibe (ch <=/3 48) &&> (ch <=3 57) {uwu} cooked ch -_- 48 >_< {owo}
+    vibe (ch <=/3 65) &&> (ch <=3 70) {uwu} cooked ch -_- 55 >_< {owo}
+    vibe (ch <=/3 97) &&> (ch <=3 102) {uwu} cooked ch -_- 87 >_< {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook http_write_str |d-_-b buf, d-_-b pos, d-_-b str_addr| ~> d-_-b {uwu}
+    jk d-_-b wi ~> 0 >_<
+    jk d-_-b ch ~> hr_memory_read_u8 str_addr // >_<
+    doomscroll (ch !_= 0) &&> (wi <3 1400) {uwu}
+        hr_memory_write_u8 (buf +_+ pos +_+ wi) / ch // >_<
+        wi ~> wi +_+ 1 >_<
+        ch ~> hr_memory_read_u8 (str_addr +_+ wi) // >_<
+    {owo}
+    cooked wi >_<
+{owo}
+
+cook http_write_u32_dec |d-_-b buf, d-_-b pos, d-_-b val| ~> d-_-b {uwu}
+    vibe val <=3 0 {uwu}
+        hr_memory_write_u8 (buf +_+ pos) / 48 // >_<
+        cooked 1 >_<
+    {owo}
+    jk d-_-b tmp ~> val >_<
+    jk d-_-b nd ~> 0 >_<
+    doomscroll (tmp </3 0) &&> (nd <3 20) {uwu}
+        tmp ~> tmp /_/ 10 >_<
+        nd ~> nd +_+ 1 >_<
+    {owo}
+    tmp ~> val >_<
+    jk d-_-b k ~> nd -_- 1 >_<
+    doomscroll k <=/3 0 {uwu}
+        hr_memory_write_u8 (buf +_+ pos +_+ k) / (48 +_+ (tmp %_% 10)) // >_<
+        tmp ~> tmp /_/ 10 >_<
+        k ~> k -_- 1 >_<
+    {owo}
+    cooked nd >_<
+{owo}
+
+cook http_write_crlf |d-_-b buf, d-_-b pos| ~> d-_-b {uwu}
+    hr_memory_write_u8 (buf +_+ pos) / 13 // >_<
+    hr_memory_write_u8 (buf +_+ pos +_+ 1) / 10 // >_<
+    cooked pos +_+ 2 >_<
+{owo}
+
+cook http_ci_prefix |d-_-b addr, d-_-b avail, $_$ pat| ~> d-_-b {uwu}
+    fr d-_-b pptr ~> pat ~~~> d-_-b >_<
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b pc ~> hr_memory_read_u8 pptr // >_<
+    doomscroll pc !_= 0 {uwu}
+        vibe i <=/3 avail {uwu} cooked 0 >_< {owo}
+        fr d-_-b ac ~> http_ascii_lower (hr_memory_read_u8 (addr +_+ i) //) // >_<
+        vibe ac !_= (http_ascii_lower pc //) {uwu}
+            cooked 0 >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+        pc ~> hr_memory_read_u8 (pptr +_+ i) // >_<
+    {owo}
+    cooked i >_<
+{owo}
+
+cook http_match_allowed_host |d-_-b val_addr, d-_-b val_len, $_$ allowed| ~> d-_-b {uwu}
+    fr d-_-b mlen ~> http_ci_prefix val_addr / val_len / allowed // >_<
+    vibe mlen =_= 0 {uwu} cooked 0 >_< {owo}
+    vibe mlen =_= val_len {uwu} cooked 1 >_< {owo}
+    ~//~ Optional ":<port>" suffix with strictly numeric port 1..65535
+    vibe (hr_memory_read_u8 (val_addr +_+ mlen) //) !_= 58 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (mlen +_+ 1) <=/3 val_len {uwu} cooked 0 >_< {owo}
+    jk d-_-b port ~> 0 >_<
+    jk d-_-b pi ~> mlen +_+ 1 >_<
+    doomscroll pi <3 val_len {uwu}
+        fr d-_-b d ~> hr_memory_read_u8 (val_addr +_+ pi) // >_<
+        vibe (d <3 48) ||> (d </3 57) {uwu} cooked 0 >_< {owo}
+        port ~> (port *_* 10) +_+ (d -_- 48) >_<
+        vibe port </3 65535 {uwu} cooked 0 >_< {owo}
+        pi ~> pi +_+ 1 >_<
+    {owo}
+    vibe port <=3 0 {uwu} cooked 0 >_< {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ ── Strict Host Header & DNS Rebinding Protection (NET-10) ───────
+cook http_validate_host_header |d-_-b data_addr, d-_-b data_len| ~> d-_-b {uwu}
+    vibe (data_len <3 0) ||> (data_len </3 HTTP_CANON_MAX_LEN) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe data_len <3 6 {uwu}
+        cooked 1 >_<
+    {owo}
+    jk d-_-b host_count ~> 0 >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 data_len {uwu}
+        jk d-_-b at_line_start ~> 0 >_<
+        vibe i =_= 0 {uwu}
+            at_line_start ~> 1 >_<
+        {owo} hold ((i <=/3 2) &&> ((hr_memory_read_u8 (data_addr +_+ i -_- 2) //) =_= 13) &&> ((hr_memory_read_u8 (data_addr +_+ i -_- 1) //) =_= 10)) {uwu}
+            at_line_start ~> 1 >_<
+        {owo}
+        vibe at_line_start =_= 1 {uwu}
+            ~//~ Stop at end of HTTP header block (\r\n\r\n)
+            vibe ((i +_+ 1) <3 data_len) &&> ((hr_memory_read_u8 (data_addr +_+ i) //) =_= 13) &&> ((hr_memory_read_u8 (data_addr +_+ i +_+ 1) //) =_= 10) {uwu}
+                cooked 1 >_<
+            {owo}
+            fr d-_-b hlen ~> http_ci_prefix (data_addr +_+ i) / (data_len -_- i) / {{host:}} // >_<
+            vibe hlen </3 0 {uwu}
+                host_count ~> host_count +_+ 1 >_<
+                ~//~ RFC 9112 §3.2: reject duplicate Host headers
+                vibe host_count </3 1 {uwu}
+                    cooked 0 >_<
+                {owo}
+                jk d-_-b vs ~> i +_+ hlen >_<
+                doomscroll (vs <3 data_len) &&> (((hr_memory_read_u8 (data_addr +_+ vs) //) =_= 32) ||> ((hr_memory_read_u8 (data_addr +_+ vs) //) =_= 9)) {uwu}
+                    vs ~> vs +_+ 1 >_<
+                {owo}
+                jk d-_-b ve ~> vs >_<
+                doomscroll (ve <3 data_len) &&> ((hr_memory_read_u8 (data_addr +_+ ve) //) !_= 13) &&> ((hr_memory_read_u8 (data_addr +_+ ve) //) !_= 10) {uwu}
+                    ve ~> ve +_+ 1 >_<
+                {owo}
+                doomscroll (ve </3 vs) &&> (((hr_memory_read_u8 (data_addr +_+ ve -_- 1) //) =_= 32) ||> ((hr_memory_read_u8 (data_addr +_+ ve -_- 1) //) =_= 9)) {uwu}
+                    ve ~> ve -_- 1 >_<
+                {owo}
+                fr d-_-b vlen ~> ve -_- vs >_<
+                vibe vlen <=3 0 {uwu} cooked 0 >_< {owo}
+                fr d-_-b ok_local ~> http_match_allowed_host (data_addr +_+ vs) / vlen / {{localhost}} // >_<
+                fr d-_-b ok_loop  ~> http_match_allowed_host (data_addr +_+ vs) / vlen / {{127.0.0.1}} // >_<
+                fr d-_-b ok_slirp ~> http_match_allowed_host (data_addr +_+ vs) / vlen / {{10.0.2.15}} // >_<
+                vibe (ok_local =_= 0) &&> (ok_loop =_= 0) &&> (ok_slirp =_= 0) {uwu}
+                    cooked 0 >_<
+                {owo}
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ ── RFC 9112 CRLF Injection & CL/TE Request Smuggling Validator ──
+~//~ Returns 1 if request framing/headers are clean, 0 if malicious/malformed.
+cook http_validate_headers_and_smuggling |d-_-b req_addr, d-_-b req_len| ~> d-_-b {uwu}
+    vibe (req_len <=3 0) ||> (req_len </3 HTTP_CANON_MAX_LEN) {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b cl_count ~> 0 >_<
+    jk d-_-b te_count ~> 0 >_<
+    jk d-_-b hdr_end ~> req_len >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 hdr_end {uwu}
+        fr d-_-b ch ~> hr_memory_read_u8 (req_addr +_+ i) // >_<
+        ~//~ Reject NUL, CTL bytes (<32 except HTAB=9, CR=13, LF=10), and DEL(127)
+        vibe (ch =_= 0) ||> (ch =_= 127) ||> ((ch <3 32) &&> (ch !_= 9) &&> (ch !_= 13) &&> (ch !_= 10)) {uwu}
+            cooked 0 >_<
+        {owo}
+        ~//~ Reject bare CR (without following LF) or bare LF (without preceding CR)
+        vibe ch =_= 13 {uwu}
+            vibe ((i +_+ 1) <=/3 req_len) ||> ((hr_memory_read_u8 (req_addr +_+ i +_+ 1) //) !_= 10) {uwu}
+                cooked 0 >_<
+            {owo}
+            ~//~ Check \r\n\r\n end of header section
+            vibe ((i +_+ 3) <3 req_len) &&> ((hr_memory_read_u8 (req_addr +_+ i +_+ 2) //) =_= 13) &&> ((hr_memory_read_u8 (req_addr +_+ i +_+ 3) //) =_= 10) {uwu}
+                hdr_end ~> i +_+ 2 >_<
+            {owo} mid {uwu}
+                fr d-_-b ls ~> i +_+ 2 >_<
+                vibe ls <3 req_len {uwu}
+                    ~//~ Reject obs-fold header continuation (leading SP/HTAB, RFC 9112 §5.2)
+                    fr d-_-b l0 ~> hr_memory_read_u8 (req_addr +_+ ls) // >_<
+                    vibe (l0 =_= 32) ||> (l0 =_= 9) {uwu}
+                        cooked 0 >_<
+                    {owo}
+                    fr d-_-b cl_m ~> http_ci_prefix (req_addr +_+ ls) / (req_len -_- ls) / {{content-length}} // >_<
+                    vibe cl_m </3 0 {uwu}
+                        fr d-_-b after_cl ~> hr_memory_read_u8 (req_addr +_+ ls +_+ cl_m) // >_<
+                        ~//~ Reject whitespace before ':' ("Content-Length : 5" smuggling)
+                        vibe (after_cl =_= 32) ||> (after_cl =_= 9) {uwu}
+                            cooked 0 >_<
+                        {owo}
+                        vibe after_cl =_= 58 {uwu}
+                            cl_count ~> cl_count +_+ 1 >_<
+                            vibe (cl_count </3 1) ||> (te_count </3 0) {uwu}
+                                cooked 0 >_<
+                            {owo}
+                            ~//~ Validate strictly decimal Content-Length <= 1 MiB
+                            jk d-_-b cp ~> ls +_+ cl_m +_+ 1 >_<
+                            doomscroll (cp <3 req_len) &&> ((hr_memory_read_u8 (req_addr +_+ cp) //) =_= 32) {uwu}
+                                cp ~> cp +_+ 1 >_<
+                            {owo}
+                            jk d-_-b digits ~> 0 >_<
+                            jk d-_-b cl_val ~> 0 >_<
+                            doomscroll (cp <3 req_len) &&> ((hr_memory_read_u8 (req_addr +_+ cp) //) !_= 13) {uwu}
+                                fr d-_-b db ~> hr_memory_read_u8 (req_addr +_+ cp) // >_<
+                                vibe db =_= 32 {uwu}
+                                    doomscroll (cp <3 req_len) &&> ((hr_memory_read_u8 (req_addr +_+ cp) //) =_= 32) {uwu}
+                                        cp ~> cp +_+ 1 >_<
+                                    {owo}
+                                    vibe (cp <3 req_len) &&> ((hr_memory_read_u8 (req_addr +_+ cp) //) !_= 13) {uwu}
+                                        cooked 0 >_<
+                                    {owo}
+                                {owo} mid {uwu}
+                                    vibe (db <3 48) ||> (db </3 57) {uwu} cooked 0 >_< {owo}
+                                    cl_val ~> (cl_val *_* 10) +_+ (db -_- 48) >_<
+                                    vibe cl_val </3 1048576 {uwu} cooked 0 >_< {owo}
+                                    digits ~> digits +_+ 1 >_<
+                                    cp ~> cp +_+ 1 >_<
+                                {owo}
+                            {owo}
+                            vibe digits =_= 0 {uwu} cooked 0 >_< {owo}
+                        {owo}
+                    {owo}
+                    fr d-_-b te_m ~> http_ci_prefix (req_addr +_+ ls) / (req_len -_- ls) / {{transfer-encoding}} // >_<
+                    vibe te_m </3 0 {uwu}
+                        fr d-_-b after_te ~> hr_memory_read_u8 (req_addr +_+ ls +_+ te_m) // >_<
+                        vibe (after_te =_= 32) ||> (after_te =_= 9) {uwu}
+                            cooked 0 >_<
+                        {owo}
+                        vibe after_te =_= 58 {uwu}
+                            te_count ~> te_count +_+ 1 >_<
+                            ~//~ Reject CL+TE / TE+CL / duplicate TE smuggling
+                            vibe (te_count </3 1) ||> (cl_count </3 0) {uwu}
+                                cooked 0 >_<
+                            {owo}
+                        {owo}
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+        vibe ch =_= 10 {uwu}
+            vibe (i =_= 0) ||> ((hr_memory_read_u8 (req_addr +_+ i -_- 1) //) !_= 13) {uwu}
+                cooked 0 >_<
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+cook http_build_response |d-_-b buf| ~> d-_-b {uwu}
+    jk d-_-b pos ~> 0 >_<
+    pos ~> pos +_+ (http_write_str buf / pos / ({{HTTP/1.0 200 OK}} ~~~> d-_-b) //) >_<
+    pos ~> http_write_crlf buf / pos // >_<
+    pos ~> pos +_+ (http_write_str buf / pos / ({{Content-Type: text/plain}} ~~~> d-_-b) //) >_<
+    pos ~> http_write_crlf buf / pos // >_<
+    pos ~> pos +_+ (http_write_str buf / pos / ({{Content-Length: 11}} ~~~> d-_-b) //) >_<
+    pos ~> http_write_crlf buf / pos // >_<
+    pos ~> pos +_+ (http_write_str buf / pos / ({{Connection: close}} ~~~> d-_-b) //) >_<
+    pos ~> http_write_crlf buf / pos // >_<
+    pos ~> http_write_crlf buf / pos // >_<
+    pos ~> pos +_+ (http_write_str buf / pos / ({{HR-OS/Hello}} ~~~> d-_-b) //) >_<
+    cooked pos >_<
+{owo}
+
+cook http_str_contains |d-_-b req_addr, d-_-b req_len, d-_-b needle_addr| ~> d-_-b {uwu}
+    jk d-_-b nlen ~> 0 >_<
+    jk d-_-b ch ~> hr_memory_read_u8 needle_addr // >_<
+    doomscroll (ch !_= 0) &&> (nlen <3 512) {uwu}
+        nlen ~> nlen +_+ 1 >_<
+        ch ~> hr_memory_read_u8 (needle_addr +_+ nlen) // >_<
+    {owo}
+    vibe (nlen =_= 0) ||> (req_len <3 nlen) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b max_i ~> req_len -_- nlen +_+ 1 >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 max_i {uwu}
+        jk d-_-b match ~> 1 >_<
+        jk d-_-b j ~> 0 >_<
+        doomscroll j <3 nlen {uwu}
+            vibe (hr_memory_read_u8 (req_addr +_+ i +_+ j) //) !_= (hr_memory_read_u8 (needle_addr +_+ j) //) {uwu}
+                match ~> 0 >_<
+                j ~> nlen >_<
+            {owo}
+            j ~> j +_+ 1 >_<
+        {owo}
+        vibe match =_= 1 {uwu}
+            cooked 1 >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook http_match_exact_route |d-_-b req_addr, d-_-b req_len, d-_-b verb_str, d-_-b path_str| ~> d-_-b {uwu}
+    jk d-_-b vlen ~> 0 >_<
+    doomscroll ((hr_memory_read_u8 (verb_str +_+ vlen) //) !_= 0) &&> (vlen <3 16) {uwu}
+        vlen ~> vlen +_+ 1 >_<
+    {owo}
+    jk d-_-b plen ~> 0 >_<
+    doomscroll ((hr_memory_read_u8 (path_str +_+ plen) //) !_= 0) &&> (plen <3 HTTP_MAX_URI_LEN) {uwu}
+        plen ~> plen +_+ 1 >_<
+    {owo}
+    vibe req_len <=3 (vlen +_+ 1 +_+ plen) {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 vlen {uwu}
+        vibe (hr_memory_read_u8 (req_addr +_+ i) //) !_= (hr_memory_read_u8 (verb_str +_+ i) //) {uwu}
+            cooked 0 >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    vibe (hr_memory_read_u8 (req_addr +_+ vlen) //) !_= 32 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b p_start ~> vlen +_+ 1 >_<
+    i ~> 0 >_<
+    doomscroll i <3 plen {uwu}
+        vibe (hr_memory_read_u8 (req_addr +_+ p_start +_+ i) //) !_= (hr_memory_read_u8 (path_str +_+ i) //) {uwu}
+            cooked 0 >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    fr d-_-b term_ch ~> hr_memory_read_u8 (req_addr +_+ p_start +_+ plen) // >_<
+    vibe (term_ch =_= 32) ||> (term_ch =_= 13) ||> (term_ch =_= 63) {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook http_build_json_status |d-_-b buf, $_$ status_line, d-_-b body_str| ~> d-_-b {uwu}
+    jk d-_-b pos ~> 0 >_<
+    pos ~> pos +_+ (http_write_str buf / pos / (status_line ~~~> d-_-b) //) >_<
+    pos ~> http_write_crlf buf / pos // >_<
+    pos ~> pos +_+ (http_write_str buf / pos / ({{Access-Control-Allow-Origin: http://localhost:8080}} ~~~> d-_-b) //) >_<
+    pos ~> http_write_crlf buf / pos // >_<
+    pos ~> pos +_+ (http_write_str buf / pos / ({{X-Content-Type-Options: nosniff}} ~~~> d-_-b) //) >_<
+    pos ~> http_write_crlf buf / pos // >_<
+    pos ~> pos +_+ (http_write_str buf / pos / ({{Content-Security-Policy: default-src 'self'}} ~~~> d-_-b) //) >_<
+    pos ~> http_write_crlf buf / pos // >_<
+    pos ~> pos +_+ (http_write_str buf / pos / ({{Content-Type: application/json}} ~~~> d-_-b) //) >_<
+    pos ~> http_write_crlf buf / pos // >_<
+    pos ~> pos +_+ (http_write_str buf / pos / ({{Connection: close}} ~~~> d-_-b) //) >_<
+    pos ~> http_write_crlf buf / pos // >_<
+    pos ~> http_write_crlf buf / pos // >_<
+    pos ~> pos +_+ (http_write_str buf / pos / body_str //) >_<
+    cooked pos >_<
+{owo}
+
+cook http_build_json_response |d-_-b buf, d-_-b body_str| ~> d-_-b {uwu}
+    cooked http_build_json_status buf / {{HTTP/1.1 200 OK}} / body_str // >_<
+{owo}
+
+~//~ ── Single-pass full hex percent-decode + backslash normalization ─
+cook http_decode_pass |d-_-b src_addr, d-_-b src_len, d-_-b dst_addr| ~> d-_-b {uwu}
+    vibe src_len <=3 0 {uwu}
+        hr_memory_write_u8 dst_addr / 0 // >_<
+        cooked 0 >_<
+    {owo}
+    jk d-_-b lim ~> src_len >_<
+    vibe lim </3 HTTP_CANON_MAX_LEN {uwu}
+        lim ~> HTTP_CANON_MAX_LEN >_<
+    {owo}
+    jk d-_-b r ~> 0 >_<
+    jk d-_-b w ~> 0 >_<
+    doomscroll (r <3 lim) &&> (w <3 HTTP_CANON_MAX_LEN) {uwu}
+        fr d-_-b ch ~> hr_memory_read_u8 (src_addr +_+ r) // >_<
+        vibe (ch =_= 37) &&> ((r +_+ 2) <3 lim) {uwu}
+            fr d-_-b hi ~> http_hex_nibble (hr_memory_read_u8 (src_addr +_+ r +_+ 1) //) // >_<
+            fr d-_-b lo ~> http_hex_nibble (hr_memory_read_u8 (src_addr +_+ r +_+ 2) //) // >_<
+            vibe (hi <=/3 0) &&> (lo <=/3 0) {uwu}
+                jk d-_-b dec ~> (hi <<> 4) |> lo >_<
+                ~//~ Flag encoded NUL (%00) with sentinel 1 (control byte) so scanner catches it
+                vibe dec =_= 0 {uwu} dec ~> 1 >_< {owo}
+                vibe dec =_= 92 {uwu} dec ~> 47 >_< {owo}
+                hr_memory_write_u8 (dst_addr +_+ w) / dec // >_<
+                w ~> w +_+ 1 >_<
+                r ~> r +_+ 3 >_<
+            {owo} mid {uwu}
+                hr_memory_write_u8 (dst_addr +_+ w) / ch // >_<
+                w ~> w +_+ 1 >_<
+                r ~> r +_+ 1 >_<
+            {owo}
+        {owo} hold ch =_= 92 {uwu}
+            hr_memory_write_u8 (dst_addr +_+ w) / 47 // >_<
+            w ~> w +_+ 1 >_<
+            r ~> r +_+ 1 >_<
+        {owo} mid {uwu}
+            hr_memory_write_u8 (dst_addr +_+ w) / ch // >_<
+            w ~> w +_+ 1 >_<
+            r ~> r +_+ 1 >_<
+        {owo}
+    {owo}
+    hr_memory_write_u8 (dst_addr +_+ w) / 0 // >_<
+    cooked w >_<
+{owo}
+
+~//~ ── Multi-pass URL canonicalization (defeats %2e%2e, %252e%252e, %5c, %00, %0d%0a) ──
+cook http_canonicalize_path |d-_-b src_addr, d-_-b src_len, d-_-b dst_addr| ~> d-_-b {uwu}
+    vibe src_len <=3 0 {uwu}
+        hr_memory_write_u8 dst_addr / 0 // >_<
+        cooked 0 >_<
+    {owo}
+    ~//~ First decode pass into dst_addr, then decode in-place a second time (since decoded <= src)
+    fr d-_-b len1 ~> http_decode_pass src_addr / src_len / dst_addr // >_<
+    cooked http_decode_pass dst_addr / len1 / dst_addr // >_<
+{owo}
+
+~//~ ── Path traversal, NUL/CRLF-in-URI & overlong UTF-8 detector ────
+cook http_has_path_traversal |d-_-b req_addr, d-_-b req_len| ~> d-_-b {uwu}
+    vibe (req_len <3 0) ||> (req_len </3 HTTP_CANON_MAX_LEN) {uwu}
+        cooked 1 >_<
+    {owo}
+    vibe req_len =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Inspect raw bytes up to end of request line for NUL, '\', overlong UTF-8, or oversized URI
+    jk d-_-b line_end ~> req_len >_<
+    jk d-_-b sp1 ~> (0 -_- 1) >_<
+    jk d-_-b sp2 ~> (0 -_- 1) >_<
+    jk d-_-b ri ~> 0 >_<
+    doomscroll ri <3 line_end {uwu}
+        fr d-_-b rb ~> hr_memory_read_u8 (req_addr +_+ ri) // >_<
+        vibe (rb =_= 0) ||> (rb =_= 92) ||> (rb =_= 127) {uwu}
+            cooked 1 >_<
+        {owo}
+        ~//~ Overlong UTF-8 '.' (0xC0 0xAE) and '/' (0xC0 0xAF)
+        vibe (rb =_= 192) &&> ((ri +_+ 1) <3 req_len) {uwu}
+            fr d-_-b nb ~> hr_memory_read_u8 (req_addr +_+ ri +_+ 1) // >_<
+            vibe (nb =_= 174) ||> (nb =_= 175) {uwu}
+                cooked 1 >_<
+            {owo}
+        {owo}
+        vibe (rb =_= 13) ||> (rb =_= 10) {uwu}
+            line_end ~> ri >_<
+        {owo} hold rb =_= 32 {uwu}
+            vibe sp1 <3 0 {uwu}
+                sp1 ~> ri >_<
+            {owo} hold sp2 <3 0 {uwu}
+                sp2 ~> ri >_<
+            {owo}
+        {owo}
+        ri ~> ri +_+ 1 >_<
+    {owo}
+
+    ~//~ Isolate target URI (or whole string when called on bare path)
+    jk d-_-b uri_addr ~> req_addr >_<
+    jk d-_-b uri_len ~> line_end >_<
+    vibe sp1 <=/3 0 {uwu}
+        uri_addr ~> req_addr +_+ sp1 +_+ 1 >_<
+        vibe sp2 </3 sp1 {uwu}
+            uri_len ~> sp2 -_- (sp1 +_+ 1) >_<
+        {owo} mid {uwu}
+            uri_len ~> line_end -_- (sp1 +_+ 1) >_<
+        {owo}
+    {owo}
+    vibe uri_len </3 HTTP_MAX_URI_LEN {uwu}
+        cooked 1 >_<
+    {owo}
+
+    fr d-_-b canon_buf ~> HTTP_RESP_BUF +_+ 2048 >_<
+    fr d-_-b canon_len ~> http_canonicalize_path uri_addr / uri_len / canon_buf // >_<
+
+    jk d-_-b ci ~> 0 >_<
+    doomscroll ci <3 canon_len {uwu}
+        fr d-_-b b0 ~> hr_memory_read_u8 (canon_buf +_+ ci) // >_<
+        ~//~ Reject decoded NUL (%00 -> 1), CR (%0d), LF (%0a), CTL (<32), DEL (127), '\' in URI!
+        vibe (b0 <3 32) ||> (b0 =_= 127) ||> (b0 =_= 92) {uwu}
+            cooked 1 >_<
+        {owo}
+        vibe (b0 =_= 46) &&> ((ci +_+ 1) <3 canon_len) &&> ((hr_memory_read_u8 (canon_buf +_+ ci +_+ 1) //) =_= 46) {uwu}
+            cooked 1 >_<
+        {owo}
+        ci ~> ci +_+ 1 >_<
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+cook http_handle_bad_path |d-_-b pkt, d-_-b data_addr, d-_-b data_len, d-_-b client_port, d-_-b our_seq, d-_-b peer_ack, SerialPort serial| ~> d-_-b {uwu}
+    vibe client_port !_= 0 {uwu}
+        serial's println {{[HTTP] Blocked malformed/traversal/smuggling request}} // >_<
+        fr d-_-b err_body ~> {{{{"error":"400 Bad Request","message":"Request rejected by security filter"}}}} ~~~> d-_-b >_<
+        fr d-_-b err_len ~> http_build_json_status HTTP_RESP_BUF / {{HTTP/1.1 400 Bad Request}} / err_body // >_<
+        tcp_send_response pkt / 80 / client_port / our_seq / peer_ack / (TCP_PSH |> TCP_ACK) / HTTP_RESP_BUF / err_len // >_<
+        fr d-_-b fin_seq ~> our_seq +_+ err_len >_<
+        tcp_send_response pkt / 80 / client_port / fin_seq / peer_ack / (TCP_FIN |> TCP_ACK) / 0 / 0 // >_<
+        cooked fin_seq +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Build live (non-hardcoded) /api/v1/sysinfo JSON payload ──────
+cook http_build_live_sysinfo_json |d-_-b out_buf| ~> d-_-b {uwu}
+    jk d-_-b p ~> 0 >_<
+    p ~> p +_+ (http_write_str out_buf / p / ({{{{"arch":}} ~~~> d-_-b) //) >_<
+    vibe (hr_arch_id //) =_= 2 {uwu}
+        p ~> p +_+ (http_write_str out_buf / p / ({{"aarch64"}} ~~~> d-_-b) //) >_<
+    {owo} mid {uwu}
+        p ~> p +_+ (http_write_str out_buf / p / ({{"x86_64"}} ~~~> d-_-b) //) >_<
+    {owo}
+    p ~> p +_+ (http_write_str out_buf / p / ({{,"heap_used":}} ~~~> d-_-b) //) >_<
+    p ~> p +_+ (http_write_u32_dec out_buf / p / (hr_alloc_used //) //) >_<
+    p ~> p +_+ (http_write_str out_buf / p / ({{,"heap_total":}} ~~~> d-_-b) //) >_<
+    p ~> p +_+ (http_write_u32_dec out_buf / p / (hr_alloc_total //) //) >_<
+    p ~> p +_+ (http_write_str out_buf / p / ({{,"procs":}} ~~~> d-_-b) //) >_<
+    p ~> p +_+ (http_write_u32_dec out_buf / p / (hr_memory_read_u32 MEM_PROC_COUNT //) //) >_<
+    p ~> p +_+ (http_write_str out_buf / p / ({{,"ticks":}} ~~~> d-_-b) //) >_<
+    p ~> p +_+ (http_write_u32_dec out_buf / p / (hr_get_ticks //) //) >_<
+    p ~> p +_+ (http_write_str out_buf / p / ({{,"status":"ok"}}}} ~~~> d-_-b) //) >_<
+    hr_memory_write_u8 (out_buf +_+ p) / 0 // >_<
+    cooked p >_<
+{owo}
+
+cook http_handle_ok_path |d-_-b pkt, d-_-b data_addr, d-_-b data_len, d-_-b client_port, d-_-b our_seq, d-_-b peer_ack, SerialPort serial| ~> d-_-b {uwu}
+    fr d-_-b get_verb ~> {{GET}} ~~~> d-_-b >_<
+    fr d-_-b post_verb ~> {{POST}} ~~~> d-_-b >_<
+    fr d-_-b is_sysinfo ~> http_match_exact_route data_addr / data_len / get_verb / ({{/api/v1/sysinfo}} ~~~> d-_-b) // >_<
+    fr d-_-b is_exec ~> http_match_exact_route data_addr / data_len / post_verb / ({{/api/v1/exec}} ~~~> d-_-b) // >_<
+
+    jk d-_-b resp_len ~> 0 >_<
+
+    vibe is_sysinfo =_= 1 {uwu}
+        fr d-_-b json_scratch ~> HTTP_RESP_BUF +_+ 2048 >_<
+        http_build_live_sysinfo_json json_scratch // >_<
+        resp_len ~> http_build_json_response HTTP_RESP_BUF / json_scratch // >_<
+    {owo} hold is_exec =_= 1 {uwu}
+        fr d-_-b deny_json ~> {{{{"error":"403 Forbidden","message":"Unauthenticated remote execution denied"}}}} ~~~> d-_-b >_<
+        resp_len ~> http_build_json_status HTTP_RESP_BUF / {{HTTP/1.1 403 Forbidden}} / deny_json // >_<
+    {owo} mid {uwu}
+        fr d-_-b custom_len ~> hr_memory_read_u32 MEM_HTTP_CUSTOM_LEN // >_<
+        vibe (custom_len </3 0) &&> (custom_len <=3 HTTP_MAX_CUSTOM_LEN) {uwu}
+            resp_len ~> custom_len >_<
+        {owo} mid {uwu}
+            resp_len ~> http_build_response HTTP_RESP_BUF // >_<
+        {owo}
+    {owo}
+
+    tcp_send_response pkt / 80 / client_port / our_seq / peer_ack / (TCP_PSH |> TCP_ACK) / HTTP_RESP_BUF / resp_len // >_<
+    fr d-_-b fin_seq ~> our_seq +_+ resp_len >_<
+    tcp_send_response pkt / 80 / client_port / fin_seq / peer_ack / (TCP_FIN |> TCP_ACK) / 0 / 0 // >_<
+    cooked fin_seq +_+ 1 >_<
+{owo}
+
+cook http_handle |d-_-b pkt, d-_-b data_addr, d-_-b data_len, d-_-b client_port, d-_-b our_seq, d-_-b peer_ack, SerialPort serial| ~> d-_-b {uwu}
+    vibe (http_has_path_traversal data_addr / data_len //) =_= 1 {uwu}
+        cooked http_handle_bad_path pkt / data_addr / data_len / client_port / our_seq / peer_ack / serial // >_<
+    {owo}
+    vibe (http_validate_headers_and_smuggling data_addr / data_len //) =_= 0 {uwu}
+        cooked http_handle_bad_path pkt / data_addr / data_len / client_port / our_seq / peer_ack / serial // >_<
+    {owo}
+    vibe (http_validate_host_header data_addr / data_len //) =_= 0 {uwu}
+        cooked http_handle_bad_path pkt / data_addr / data_len / client_port / our_seq / peer_ack / serial // >_<
+    {owo}
+    cooked http_handle_ok_path pkt / data_addr / data_len / client_port / our_seq / peer_ack / serial // >_<
+{owo}

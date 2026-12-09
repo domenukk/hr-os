@@ -1,0 +1,482 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/fb.hr — Framebuffer graphics driver for HR-OS
+~//~  800x600x32bpp of pixel-perfect vibes.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Framebuffer FFI (provided by runtime_nostd) ─────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_fb_init || ~> d-_-b >_<
+    cook hr_fb_addr || ~> d-_-b >_<
+    cook hr_fb_width || ~> d-_-b >_<
+    cook hr_fb_height || ~> d-_-b >_<
+    cook hr_fb_pitch || ~> d-_-b >_<
+    cook hr_fb_put_pixel |d-_-b x, d-_-b y, d-_-b color| >_<
+    cook hr_fb_fill_rect |d-_-b x, d-_-b y, d-_-b w, d-_-b h, d-_-b color| >_<
+    cook hr_fb_clear |d-_-b color| >_<
+    cook hr_fb_copy_rect |d-_-b src_x, d-_-b src_y, d-_-b dst_x, d-_-b dst_y, d-_-b w, d-_-b h| >_<
+    cook hr_fb_read_pixel |d-_-b x, d-_-b y| ~> d-_-b >_<
+    cook hr_memory_write_u32 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u32 |d-_-b addr| ~> d-_-b >_<
+{owo}
+
+~//~ ── Color constants (0x00RRGGBB) ──────────────────────────────
+og d-_-b COL_BLACK       ~> 0 >_<
+og d-_-b COL_WHITE       ~> 16777215 >_<
+og d-_-b COL_RED         ~> 16711680 >_<
+og d-_-b COL_GREEN       ~> 65280 >_<
+og d-_-b COL_BLUE        ~> 255 >_<
+og d-_-b COL_YELLOW      ~> 16776960 >_<
+og d-_-b COL_CYAN        ~> 65535 >_<
+og d-_-b COL_MAGENTA     ~> 16711935 >_<
+og d-_-b COL_GRAY        ~> 8421504 >_<
+og d-_-b COL_DARK_GRAY   ~> 4210752 >_<
+og d-_-b COL_LIGHT_GRAY  ~> 12632256 >_<
+
+~//~ ── GUI theme colors ──────────────────────────────────────────
+og d-_-b COL_TITLE_BAR          ~> 4474111 >_<
+og d-_-b COL_TITLE_BAR_INACTIVE ~> 8421504 >_<
+og d-_-b COL_BUTTON             ~> 12632256 >_<
+og d-_-b COL_BUTTON_HOVER       ~> 14540253 >_<
+og d-_-b COL_BUTTON_PRESSED     ~> 9868950 >_<
+og d-_-b COL_WINDOW_BG          ~> 15790320 >_<
+og d-_-b COL_DESKTOP_BG         ~> 3381657 >_<
+og d-_-b COL_TASKBAR            ~> 3355443 >_<
+og d-_-b COL_CURSOR             ~> 16777215 >_<
+og d-_-b COL_CURSOR_BORDER      ~> 0 >_<
+
+~//~ ── Screen dimensions ─────────────────────────────────────────
+og d-_-b SCREEN_W ~> 800 >_<
+og d-_-b SCREEN_H ~> 600 >_<
+
+tax drivers' virtio_gpu >_<
+
+~//~ ── Framebuffer drip ──────────────────────────────────────────
+drip Framebuffer {uwu}
+    d-_-b base >_<
+    d-_-b width >_<
+    d-_-b height >_<
+    d-_-b pitch >_<
+    d-_-b front_res_id >_<
+    d-_-b back_res_id >_<
+    d-_-b active_buffer >_<
+    d-_-b scanout_id >_<
+    d-_-b scanout_count >_<
+{owo}
+
+~//~ Factory — initializes hardware and returns handle
+cook fb_create || ~> Framebuffer {uwu}
+    hr_fb_init // >_<
+    cooked Framebuffer {|
+        base: hr_fb_addr //,
+        width: hr_fb_width //,
+        height: hr_fb_height //,
+        pitch: hr_fb_pitch //,
+        front_res_id: 1,
+        back_res_id: 2,
+        active_buffer: 0,
+        scanout_id: 0,
+        scanout_count: 1
+    |} >_<
+{owo}
+
+~//~ ── Framebuffer methods ───────────────────────────────────────
+lock_in Framebuffer {uwu}
+    ~//~ Write a single pixel (with viewport scissoring)
+    cook put_pixel |me, d-_-b x, d-_-b y, d-_-b color| {uwu}
+        fr d-_-b sbase ~> hr_gui_mem_base // +_+ 8192 >_<
+        fr d-_-b clip_x ~> hr_memory_read_u32 sbase +_+ 4 // >_<
+        fr d-_-b clip_y ~> hr_memory_read_u32 sbase +_+ 8 // >_<
+        jk d-_-b clip_w ~> hr_memory_read_u32 sbase +_+ 12 // >_<
+        jk d-_-b clip_h ~> hr_memory_read_u32 sbase +_+ 16 // >_<
+        vibe clip_w =_= 0 {uwu} clip_w ~> 800 >_< {owo}
+        vibe clip_h =_= 0 {uwu} clip_h ~> 600 >_< {owo}
+        vibe x <=/3 clip_x &&> x <3 clip_x +_+ clip_w &&> y <=/3 clip_y &&> y <3 clip_y +_+ clip_h {uwu}
+            hr_fb_put_pixel x / y / color // >_<
+        {owo}
+    {owo}
+
+    ~//~ Read a single pixel
+    cook read_pixel |me, d-_-b x, d-_-b y| ~> d-_-b {uwu}
+        cooked hr_fb_read_pixel x / y // >_<
+    {owo}
+
+    ~//~ Fill a rectangle (with viewport scissoring)
+    cook fill_rect |me, d-_-b x, d-_-b y, d-_-b w, d-_-b h, d-_-b color| {uwu}
+        fr d-_-b sbase ~> hr_gui_mem_base // +_+ 8192 >_<
+        fr d-_-b clip_x ~> hr_memory_read_u32 sbase +_+ 4 // >_<
+        fr d-_-b clip_y ~> hr_memory_read_u32 sbase +_+ 8 // >_<
+        jk d-_-b clip_w ~> hr_memory_read_u32 sbase +_+ 12 // >_<
+        jk d-_-b clip_h ~> hr_memory_read_u32 sbase +_+ 16 // >_<
+        vibe clip_w =_= 0 {uwu} clip_w ~> 800 >_< {owo}
+        vibe clip_h =_= 0 {uwu} clip_h ~> 600 >_< {owo}
+
+        fr d-_-b x1 ~> x >_<
+        fr d-_-b y1 ~> y >_<
+        fr d-_-b x2 ~> x +_+ w >_<
+        fr d-_-b y2 ~> y +_+ h >_<
+        fr d-_-b clip_r ~> clip_x +_+ clip_w >_<
+        fr d-_-b clip_b ~> clip_y +_+ clip_h >_<
+
+        jk d-_-b nx1 ~> x1 >_<
+        vibe nx1 <3 clip_x {uwu} nx1 ~> clip_x >_< {owo}
+
+        jk d-_-b ny1 ~> y1 >_<
+        vibe ny1 <3 clip_y {uwu} ny1 ~> clip_y >_< {owo}
+
+        jk d-_-b nx2 ~> x2 >_<
+        vibe nx2 </3 clip_r {uwu} nx2 ~> clip_r >_< {owo}
+
+        jk d-_-b ny2 ~> y2 >_<
+        vibe ny2 </3 clip_b {uwu} ny2 ~> clip_b >_< {owo}
+
+        vibe nx1 <3 nx2 &&> ny1 <3 ny2 {uwu}
+            hr_fb_fill_rect nx1 / ny1 / (nx2 -_- nx1) / (ny2 -_- ny1) / color // >_<
+        {owo}
+    {owo}
+
+    ~//~ Clear entire screen
+    cook clear |me, d-_-b color| {uwu}
+        hr_fb_clear color // >_<
+    {owo}
+
+    ~//~ Draw horizontal line
+    cook hline |me, d-_-b x, d-_-b y, d-_-b w, d-_-b color| {uwu}
+        my fill_rect x / y / w / 1 / color // >_<
+    {owo}
+
+    ~//~ Draw vertical line
+    cook vline |me, d-_-b x, d-_-b y, d-_-b h, d-_-b color| {uwu}
+        my fill_rect x / y / 1 / h / color // >_<
+    {owo}
+
+    ~//~ Draw outlined rectangle
+    cook draw_rect |me, d-_-b x, d-_-b y, d-_-b w, d-_-b h, d-_-b color| {uwu}
+        my hline x / y / w / color // >_<
+        my hline x / y +_+ h -_- 1 / w / color // >_<
+        my vline x / y / h / color // >_<
+        my vline x +_+ w -_- 1 / y / h / color // >_<
+    {owo}
+
+    ~//~ Draw a 3D-style raised border (for buttons)
+    cook draw_raised |me, d-_-b x, d-_-b y, d-_-b w, d-_-b h| {uwu}
+        my hline x / y / w / COL_WHITE // >_<
+        my vline x / y / h / COL_WHITE // >_<
+        my hline x / y +_+ h -_- 1 / w / COL_DARK_GRAY // >_<
+        my vline x +_+ w -_- 1 / y / h / COL_DARK_GRAY // >_<
+    {owo}
+
+    ~//~ Draw a 3D-style sunken border (for pressed buttons, text inputs)
+    cook draw_sunken |me, d-_-b x, d-_-b y, d-_-b w, d-_-b h| {uwu}
+        my hline x / y / w / COL_DARK_GRAY // >_<
+        my vline x / y / h / COL_DARK_GRAY // >_<
+        my hline x / y +_+ h -_- 1 / w / COL_WHITE // >_<
+        my vline x +_+ w -_- 1 / y / h / COL_WHITE // >_<
+    {owo}
+
+    ~//~ Copy a rectangular region (for window dragging, scrolling)
+    cook copy_rect |me, d-_-b sx, d-_-b sy, d-_-b dx, d-_-b dy, d-_-b w, d-_-b h| {uwu}
+        hr_fb_copy_rect sx / sy / dx / dy / w / h // >_<
+    {owo}
+
+    ~//~ Configure DRM/KMS Atomic Double-Buffer Page Flip Handles
+    cook setup_double_buffer |me, d-_-b front_res, d-_-b back_res| {uwu}
+        my front_res_id ~> front_res >_<
+        my back_res_id ~> back_res >_<
+        my active_buffer ~> 0 >_<
+    {owo}
+
+    ~//~ Zero-Copy VMO Texture Allocation & Attachment
+    cook bind_vmo_texture |me, d-_-b vmo_addr, d-_-b res_id| ~> d-_-b {uwu}
+        cooked virtio_gpu_bind_vmo_render_target res_id / vmo_addr / my width / my height / 0 // >_<
+    {owo}
+
+    ~//~ Perform DRM/KMS Style Atomic Page Flip with VBLANK Synchronization
+    cook flip_page |me, d-_-b vblank_sync| ~> d-_-b {uwu}
+        jk d-_-b target_res ~> my back_res_id >_<
+        vibe my active_buffer =_= 1 {uwu}
+            target_res ~> my front_res_id >_<
+            my active_buffer ~> 0 >_<
+        {owo} mid {uwu}
+            my active_buffer ~> 1 >_<
+        {owo}
+        cooked virtio_gpu_atomic_page_flip 0 / target_res / vblank_sync // >_<
+    {owo}
+
+    ~//~ Wait for VBLANK Interrupt / Event Counter Sync
+    cook wait_vblank |me| ~> d-_-b {uwu}
+        cooked virtio_gpu_get_vblank_count // >_<
+    {owo}
+
+    ~//~ Configure Multi-Monitor Scanout
+    cook set_scanout |me, d-_-b target_scanout_id, d-_-b x, d-_-b y, d-_-b w, d-_-b h| ~> d-_-b {uwu}
+        my scanout_id ~> target_scanout_id >_<
+        cooked virtio_gpu_enable_scanout target_scanout_id / 1 / x / y / w / h // >_<
+    {owo}
+
+    ~//~ Dynamic Resolution Switching
+    cook switch_resolution |me, d-_-b target_scanout_id, d-_-b new_w, d-_-b new_h| ~> d-_-b {uwu}
+        jk d-_-b res ~> virtio_gpu_switch_resolution target_scanout_id / new_w / new_h // >_<
+        vibe target_scanout_id =_= my scanout_id {uwu}
+            my width ~> new_w >_<
+            my height ~> new_h >_<
+            my pitch ~> new_w *_* 4 >_<
+        {owo}
+        cooked res >_<
+    {owo}
+
+    ~//~ Get Scanout Count
+    cook get_scanout_count |me| ~> d-_-b {uwu}
+        cooked virtio_gpu_get_display_info // >_<
+    {owo}
+
+    ~//~ Render Subpixel Text
+    cook draw_text_subpixel |me, $_$ text_ptr, d-_-b x, d-_-b y, d-_-b color| ~> d-_-b {uwu}
+        font_draw_string me / x / y / text_ptr / color / (0 -_- 1) // >_<
+        cooked 1 >_<
+    {owo}
+
+    ~//~ Modernized verified pixel buffer projection with slice bounds checking
+    cook put_pixel_projected |me, &jk [d-_-b] pixel_slice, d-_-b x, d-_-b y, d-_-b color| ~> vibes {uwu}
+        fr d-_-b w ~> my width >_<
+        fr d-_-b h ~> my height >_<
+        vibe x <3 0 ||> x <=/3 w ||> y <3 0 ||> y <=/3 h {uwu}
+            cooked nah >_<
+        {owo}
+        fr d-_-b idx ~> y *_* w +_+ x >_<
+        fr d-_-b slice_len ~> #pixel_slice >_<
+        vibe idx <3 0 ||> idx <=/3 slice_len {uwu}
+            cooked nah >_<
+        {owo}
+        pixel_slice@idx ~> color >_<
+        my put_pixel x / y / color // >_<
+        cooked love >_<
+    {owo}
+{owo}
+
+~//~ ── Bresenham's line drawing algorithm ────────────────────────
+cook fb_draw_line |Framebuffer fb, d-_-b x0, d-_-b y0, d-_-b x1, d-_-b y1, d-_-b color| {uwu}
+    jk d-_-b dx ~> x1 -_- x0 >_<
+    jk d-_-b dy ~> y1 -_- y0 >_<
+    jk d-_-b sx ~> 1 >_<
+    jk d-_-b sy ~> 1 >_<
+
+    vibe dx <3 0 {uwu} dx ~> 0 -_- dx >_< sx ~> 0 -_- 1 >_< {owo}
+    vibe dy <3 0 {uwu} dy ~> 0 -_- dy >_< sy ~> 0 -_- 1 >_< {owo}
+
+    jk d-_-b err ~> dx -_- dy >_<
+    jk d-_-b cx ~> x0 >_<
+    jk d-_-b cy ~> y0 >_<
+
+    doomscroll love =_= love {uwu}
+        fb's put_pixel cx / cy / color // >_<
+        vibe cx =_= x1 &&> cy =_= y1 {uwu}
+            dip >_<
+        {owo}
+        jk d-_-b e2 ~> err *_* 2 >_<
+        vibe e2 </3 0 -_- dy {uwu}
+            err ~> err -_- dy >_<
+            cx ~> cx +_+ sx >_<
+        {owo}
+        vibe e2 <3 dx {uwu}
+            err ~> err +_+ dx >_<
+            cy ~> cy +_+ sy >_<
+        {owo}
+    {owo}
+{owo}
+
+~//~ ── Modernized Safe Framebuffer with Typed Viewport & Surface Projections ──
+drip ViewportClip {uwu}
+    d-_-b x >_<
+    d-_-b y >_<
+    d-_-b w >_<
+    d-_-b h >_<
+{owo}
+
+drip FrameSurface {uwu}
+    d-_-b phys_addr >_<
+    d-_-b width >_<
+    d-_-b height >_<
+    d-_-b pitch >_<
+    d-_-b is_pinned >_<
+{owo}
+
+drip SafeFramebuffer {uwu}
+    FrameSurface front_surface >_<
+    FrameSurface back_surface >_<
+    ViewportClip clip >_<
+    d-_-b active_buffer >_<
+    d-_-b scanout_id >_<
+{owo}
+
+cook fb_safe_create || ~> SafeFramebuffer {uwu}
+    hr_fb_init // >_<
+    cooked SafeFramebuffer {|
+        front_surface: FrameSurface {|
+            phys_addr: hr_fb_addr //,
+            width: hr_fb_width //,
+            height: hr_fb_height //,
+            pitch: hr_fb_pitch //,
+            is_pinned: 1
+        |},
+        back_surface: FrameSurface {|
+            phys_addr: hr_fb_addr // +_+ (hr_fb_pitch // *_* hr_fb_height //),
+            width: hr_fb_width //,
+            height: hr_fb_height //,
+            pitch: hr_fb_pitch //,
+            is_pinned: 1
+        |},
+        clip: ViewportClip {| x: 0, y: 0, w: 800, h: 600 |},
+        active_buffer: 0,
+        scanout_id: 0
+    |} >_<
+{owo}
+
+lock_in SafeFramebuffer {uwu}
+    ~//~ Disjoint field update: set clipping bounds without borrowing entire surface
+    cook set_viewport |&jk me, d-_-b x, d-_-b y, d-_-b w, d-_-b h| {uwu}
+        my clip's x ~> x >_<
+        my clip's y ~> y >_<
+        my clip's w ~> w >_<
+        my clip's h ~> h >_<
+    {owo}
+
+    ~//~ Put pixel with static clipping projection
+    cook put_pixel |&jk me, d-_-b x, d-_-b y, d-_-b color| {uwu}
+        vibe x <=/3 0 &&> x <3 my front_surface's width &&>
+             y <=/3 0 &&> y <3 my front_surface's height &&>
+             x <=/3 my clip's x &&> x <3 my clip's x +_+ my clip's w &&>
+             y <=/3 my clip's y &&> y <3 my clip's y +_+ my clip's h {uwu}
+            hr_fb_put_pixel x / y / color // >_<
+        {owo}
+    {owo}
+
+    ~//~ Verified pixel buffer projection with slice bounds checking
+    cook put_pixel_projected |&jk me, &jk [d-_-b] pixel_slice, d-_-b x, d-_-b y, d-_-b color| ~> vibes {uwu}
+        fr d-_-b w ~> my front_surface's width >_<
+        fr d-_-b h ~> my front_surface's height >_<
+        vibe x <3 0 ||> x <=/3 w ||> y <3 0 ||> y <=/3 h {uwu}
+            cooked nah >_<
+        {owo}
+        fr d-_-b idx ~> y *_* w +_+ x >_<
+        fr d-_-b slice_len ~> #pixel_slice >_<
+        vibe idx <3 0 ||> idx <=/3 slice_len {uwu}
+            cooked nah >_<
+        {owo}
+        pixel_slice@idx ~> color >_<
+        my put_pixel x / y / color // >_<
+        cooked love >_<
+    {owo}
+
+    ~//~ Fill a rectangle with typed clipping encapsulation
+    cook fill_rect |&jk me, d-_-b x, d-_-b y, d-_-b w, d-_-b h, d-_-b color| {uwu}
+        fr d-_-b clip_x ~> my clip's x >_<
+        fr d-_-b clip_y ~> my clip's y >_<
+        fr d-_-b clip_w ~> my clip's w >_<
+        fr d-_-b clip_h ~> my clip's h >_<
+        fr d-_-b clip_r ~> clip_x +_+ clip_w >_<
+        fr d-_-b clip_b ~> clip_y +_+ clip_h >_<
+
+        jk d-_-b nx1 ~> x >_<
+        vibe nx1 <3 clip_x {uwu} nx1 ~> clip_x >_< {owo}
+
+        jk d-_-b ny1 ~> y >_<
+        vibe ny1 <3 clip_y {uwu} ny1 ~> clip_y >_< {owo}
+
+        jk d-_-b nx2 ~> x +_+ w >_<
+        vibe nx2 </3 clip_r {uwu} nx2 ~> clip_r >_< {owo}
+
+        jk d-_-b ny2 ~> y +_+ h >_<
+        vibe ny2 </3 clip_b {uwu} ny2 ~> clip_b >_< {owo}
+
+        vibe nx1 <3 nx2 &&> ny1 <3 ny2 {uwu}
+            hr_fb_fill_rect nx1 / ny1 / (nx2 -_- nx1) / (ny2 -_- ny1) / color // >_<
+        {owo}
+    {owo}
+
+    cook clear |&jk me, d-_-b color| {uwu}
+        hr_fb_clear color // >_<
+    {owo}
+
+    ~//~ Draw horizontal line with viewport clipping
+    cook hline |&jk me, d-_-b x, d-_-b y, d-_-b w, d-_-b color| {uwu}
+        my fill_rect x / y / w / 1 / color // >_<
+    {owo}
+
+    ~//~ Draw vertical line with viewport clipping
+    cook vline |&jk me, d-_-b x, d-_-b y, d-_-b h, d-_-b color| {uwu}
+        my fill_rect x / y / 1 / h / color // >_<
+    {owo}
+
+    ~//~ Draw outlined rectangle
+    cook draw_rect |&jk me, d-_-b x, d-_-b y, d-_-b w, d-_-b h, d-_-b color| {uwu}
+        my hline x / y / w / color // >_<
+        my hline x / y +_+ h -_- 1 / w / color // >_<
+        my vline x / y / h / color // >_<
+        my vline x +_+ w -_- 1 / y / h / color // >_<
+    {owo}
+
+    ~//~ Draw raised 3D border
+    cook draw_raised |&jk me, d-_-b x, d-_-b y, d-_-b w, d-_-b h| {uwu}
+        my hline x / y / w / COL_WHITE // >_<
+        my vline x / y / h / COL_WHITE // >_<
+        my hline x / y +_+ h -_- 1 / w / COL_DARK_GRAY // >_<
+        my vline x +_+ w -_- 1 / y / h / COL_DARK_GRAY // >_<
+    {owo}
+
+    ~//~ Draw sunken 3D border
+    cook draw_sunken |&jk me, d-_-b x, d-_-b y, d-_-b w, d-_-b h| {uwu}
+        my hline x / y / w / COL_DARK_GRAY // >_<
+        my vline x / y / h / COL_DARK_GRAY // >_<
+        my hline x / y +_+ h -_- 1 / w / COL_WHITE // >_<
+        my vline x +_+ w -_- 1 / y / h / COL_WHITE // >_<
+    {owo}
+
+    ~//~ Copy rectangular region
+    cook copy_rect |&jk me, d-_-b sx, d-_-b sy, d-_-b dx, d-_-b dy, d-_-b w, d-_-b h| {uwu}
+        hr_fb_copy_rect sx / sy / dx / dy / w / h // >_<
+    {owo}
+
+    ~//~ Return physical address of active drawing buffer (back buffer for offscreen composition)
+    cook get_draw_base |&jk me| ~> d-_-b {uwu}
+        vibe my active_buffer =_= 0 {uwu}
+            cooked my back_surface's phys_addr >_<
+        {owo}
+        cooked my front_surface's phys_addr >_<
+    {owo}
+
+    ~//~ Atomic Page Flip with Pinned VMO Lease
+    cook flip_page |&jk me, d-_-b vblank_sync| ~> d-_-b {uwu}
+        jk d-_-b target_res ~> 2 >_<
+        vibe my active_buffer =_= 1 {uwu}
+            target_res ~> 1 >_<
+            my active_buffer ~> 0 >_<
+        {owo} mid {uwu}
+            my active_buffer ~> 1 >_<
+        {owo}
+
+        cooked virtio_gpu_atomic_page_flip 0 / target_res / vblank_sync // >_<
+    {owo}
+
+    cook wait_vblank |&jk me| ~> d-_-b {uwu}
+        cooked virtio_gpu_get_vblank_count // >_<
+    {owo}
+
+    cook set_scanout |&jk me, d-_-b target_scanout_id, d-_-b x, d-_-b y, d-_-b w, d-_-b h| ~> d-_-b {uwu}
+        my scanout_id ~> target_scanout_id >_<
+        cooked virtio_gpu_enable_scanout target_scanout_id / 1 / x / y / w / h // >_<
+    {owo}
+
+    cook switch_resolution |&jk me, d-_-b target_scanout_id, d-_-b new_w, d-_-b new_h| ~> d-_-b {uwu}
+        jk d-_-b res ~> virtio_gpu_switch_resolution target_scanout_id / new_w / new_h // >_<
+        vibe target_scanout_id =_= my scanout_id {uwu}
+            my front_surface's width ~> new_w >_<
+            my front_surface's height ~> new_h >_<
+            my front_surface's pitch ~> new_w *_* 4 >_<
+            my back_surface's width ~> new_w >_<
+            my back_surface's height ~> new_h >_<
+            my back_surface's pitch ~> new_w *_* 4 >_<
+        {owo}
+        cooked res >_<
+    {owo}
+{owo}
+

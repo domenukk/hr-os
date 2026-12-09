@@ -1,0 +1,792 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/ioring.hr — Hardened io_uring Async Ring Engine (MK-09)
+~//~  Per-opcode sandbox + capability enforcement, non-clobbering CQ
+~//~  overflow rejection, disjoint SQ descriptor fields, and hw fences.
+~//~ ═══════════════════════════════════════════════════════════════
+
+drip IoringSqe {uwu}
+    d-_-b opcode >_<
+    d-_-b flags >_<
+    d-_-b fd >_<
+    d-_-b buf_id >_<
+    d-_-b addr >_<
+    d-_-b len >_<
+    d-_-b offset >_<
+    d-_-b user_data >_<
+{owo}
+
+drip IoringCqe {uwu}
+    d-_-b user_data >_<
+    d-_-b res_val >_<
+    d-_-b cqe_flags >_<
+    d-_-b reserved >_<
+{owo}
+
+og d-_-b MAX_PINNED_BUFFERS    ~> 64 >_<
+og d-_-b PINNED_BUF_ENTRY_SZ   ~> 32 >_<
+og d-_-b MEM_IORING_BUF_TABLE  ~> 12255232 >_<
+og d-_-b MEM_IORING_BUF_COUNT  ~> 12257280 >_<
+og d-_-b MEM_IORING_FENCE_WORD ~> 12257284 >_<
+
+og d-_-b PIN_BUF_OFF_ID        ~> 0 >_<
+og d-_-b PIN_BUF_OFF_PID       ~> 4 >_<
+og d-_-b PIN_BUF_OFF_PHYS      ~> 8 >_<
+og d-_-b PIN_BUF_OFF_SIZE      ~> 16 >_<
+og d-_-b PIN_BUF_OFF_IN_FLIGHT ~> 24 >_<
+
+~//~ Disjoint 64-byte SQ descriptor field offsets (zero collision with bound_irq at +40!)
+og d-_-b SQD_OFF_MAX_COAL      ~> 32 >_< ~//~ u32: IRQ max coalesce count
+og d-_-b SQD_OFF_FLAGS         ~> 36 >_< ~//~ u32: IORING_SQ_* status flags
+og d-_-b SQD_OFF_BOUND_IRQ     ~> 40 >_< ~//~ u32: irq_num + 1 (0 = unbound)
+og d-_-b SQD_OFF_COAL_COUNT    ~> 44 >_< ~//~ u32: pending coalesced IRQs
+og d-_-b SQD_OFF_IRQ_UDATA     ~> 48 >_< ~//~ u64: 8-byte aligned IRQ user_data
+og d-_-b SQD_OFF_EXPLICIT_TAIL ~> 56 >_< ~//~ u32: 1 when producer advances sq_tail explicitly
+og d-_-b MAX_BLIT_DIM          ~> 4096 >_<
+
+cook ioring_fence || {uwu}
+    hr_hw_fence // >_<
+    hr_memory_write_u32 MEM_IORING_FENCE_WORD / 1 // >_<
+{owo}
+
+cook ioring_register_buffer |d-_-b owner_pid, d-_-b buf_addr, d-_-b size| ~> d-_-b {uwu}
+    vibe (owner_pid <=3 0) ||> (size <=3 0) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe owner_pid !_= 1 {uwu}
+        vibe (userslice_check_read owner_pid / buf_addr / size //) =_= 0 {uwu}
+            cooked (0 -_- 14) >_<
+        {owo}
+    {owo}
+    grind bi <-- 0..MAX_PINNED_BUFFERS {uwu}
+        fr d-_-b b_base ~> MEM_IORING_BUF_TABLE +_+ (bi *_* PINNED_BUF_ENTRY_SZ) >_<
+        vibe (hr_memory_read_u32 (b_base +_+ PIN_BUF_OFF_ID) //) =_= 0 {uwu}
+            fr d-_-b new_id ~> bi +_+ 1 >_<
+            hr_memory_write_u32 (b_base +_+ PIN_BUF_OFF_ID) / new_id // >_<
+            hr_memory_write_u32 (b_base +_+ PIN_BUF_OFF_PID) / owner_pid // >_<
+            hr_memory_write_u64 (b_base +_+ PIN_BUF_OFF_PHYS) / buf_addr // >_<
+            hr_memory_write_u64 (b_base +_+ PIN_BUF_OFF_SIZE) / size // >_<
+            hr_memory_write_u32 (b_base +_+ PIN_BUF_OFF_IN_FLIGHT) / 0 // >_<
+            cooked new_id >_<
+        {owo}
+    {owo}
+    cooked (0 -_- 12) >_<
+{owo}
+
+cook ioring_register_surface_buffer |d-_-b owner_pid, d-_-b buf_addr, d-_-b size| ~> d-_-b {uwu}
+    cooked ioring_register_buffer owner_pid / buf_addr / size // >_<
+{owo}
+
+cook ioring_unregister_buffer |d-_-b owner_pid, d-_-b buf_id| ~> d-_-b {uwu}
+    vibe (buf_id <=3 0) ||> (buf_id </3 MAX_PINNED_BUFFERS) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b b_base ~> MEM_IORING_BUF_TABLE +_+ ((buf_id -_- 1) *_* PINNED_BUF_ENTRY_SZ) >_<
+    vibe (hr_memory_read_u32 (b_base +_+ PIN_BUF_OFF_ID) //) !_= buf_id {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+    vibe (hr_memory_read_u32 (b_base +_+ PIN_BUF_OFF_PID) //) !_= owner_pid {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (hr_memory_read_u32 (b_base +_+ PIN_BUF_OFF_IN_FLIGHT) //) </3 0 {uwu}
+        cooked (0 -_- 16) >_<
+    {owo}
+    grind w <-- 0..8 {uwu}
+        hr_memory_write_u32 (b_base +_+ (w *_* 4)) / 0 // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook ioring_buffer_lookup |d-_-b buf_id| ~> d-_-b {uwu}
+    vibe (buf_id <=3 0) ||> (buf_id </3 MAX_PINNED_BUFFERS) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b b_base ~> MEM_IORING_BUF_TABLE +_+ ((buf_id -_- 1) *_* PINNED_BUF_ENTRY_SZ) >_<
+    vibe (hr_memory_read_u32 (b_base +_+ PIN_BUF_OFF_ID) //) =_= buf_id {uwu}
+        cooked b_base >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook ioring_pin_buffer |d-_-b buf_id, d-_-b cur_pid| ~> d-_-b {uwu}
+    fr d-_-b b_base ~> ioring_buffer_lookup buf_id // >_<
+    vibe b_base =_= 0 {uwu} cooked 0 >_< {owo}
+    vibe (hr_memory_read_u32 (b_base +_+ PIN_BUF_OFF_PID) //) !_= cur_pid {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b in_fl ~> hr_memory_read_u32 (b_base +_+ PIN_BUF_OFF_IN_FLIGHT) // >_<
+    hr_memory_write_u32 (b_base +_+ PIN_BUF_OFF_IN_FLIGHT) / (in_fl +_+ 1) // >_<
+    cooked 1 >_<
+{owo}
+
+cook ioring_unpin_buffer |d-_-b buf_id| ~> d-_-b {uwu}
+    fr d-_-b b_base ~> ioring_buffer_lookup buf_id // >_<
+    vibe b_base =_= 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b in_fl ~> hr_memory_read_u32 (b_base +_+ PIN_BUF_OFF_IN_FLIGHT) // >_<
+    vibe in_fl </3 0 {uwu}
+        hr_memory_write_u32 (b_base +_+ PIN_BUF_OFF_IN_FLIGHT) / (in_fl -_- 1) // >_<
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook ioring_buffer_in_flight |d-_-b buf_id| ~> d-_-b {uwu}
+    fr d-_-b b_base ~> ioring_buffer_lookup buf_id // >_<
+    vibe b_base =_= 0 {uwu} cooked 0 >_< {owo}
+    cooked hr_memory_read_u32 (b_base +_+ PIN_BUF_OFF_IN_FLIGHT) // >_<
+{owo}
+
+cook ioring_sqe_create |d-_-b opcode, d-_-b flags, d-_-b fd, d-_-b buf_id, d-_-b addr, d-_-b len, d-_-b offset, d-_-b user_data| ~> IoringSqe {uwu}
+    cooked IoringSqe {| opcode: opcode, flags: flags, fd: fd, buf_id: buf_id, addr: addr, len: len, offset: offset, user_data: user_data |} >_<
+{owo}
+
+cook ioring_cqe_create |d-_-b user_data, d-_-b res_val, d-_-b cqe_flags| ~> IoringCqe {uwu}
+    cooked IoringCqe {| user_data: user_data, res_val: res_val, cqe_flags: cqe_flags, reserved: 0 |} >_<
+{owo}
+
+cook ioring_write_sqe_typed |d-_-b dest_addr, &IoringSqe sqe| ~> d-_-b {uwu}
+    hr_memory_write_u32 dest_addr / sqe's opcode // >_<
+    hr_memory_write_u32 (dest_addr +_+ 4) / sqe's flags // >_<
+    hr_memory_write_u32 (dest_addr +_+ 8) / sqe's fd // >_<
+    hr_memory_write_u32 (dest_addr +_+ 12) / sqe's buf_id // >_<
+    hr_memory_write_u64 (dest_addr +_+ 16) / sqe's addr // >_<
+    hr_memory_write_u64 (dest_addr +_+ 24) / sqe's len // >_<
+    hr_memory_write_u64 (dest_addr +_+ 32) / sqe's offset // >_<
+    hr_memory_write_u64 (dest_addr +_+ 40) / sqe's user_data // >_<
+    cooked 0 >_<
+{owo}
+
+cook ioring_read_cqe_typed |d-_-b src_addr, &jk IoringCqe out_cqe| ~> d-_-b {uwu}
+    out_cqe's user_data ~> hr_memory_read_u64 src_addr // >_<
+    out_cqe's res_val ~> hr_memory_read_u64 (src_addr +_+ 8) // >_<
+    out_cqe's cqe_flags ~> hr_memory_read_u32 (src_addr +_+ 16) // >_<
+    out_cqe's reserved ~> hr_memory_read_u32 (src_addr +_+ 20) // >_<
+    cooked 0 >_<
+{owo}
+
+cook ioring_init || ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 (MAX_IORINGS *_* 64) {uwu}
+        hr_memory_write_u32 (MEM_IORING_SQ_TABLE +_+ i) / 0 // >_<
+        hr_memory_write_u32 (MEM_IORING_CQ_TABLE +_+ i) / 0 // >_<
+        i ~> i +_+ 4 >_<
+    {owo}
+    jk d-_-b bi ~> 0 >_<
+    doomscroll bi <3 (MAX_PINNED_BUFFERS *_* PINNED_BUF_ENTRY_SZ) {uwu}
+        hr_memory_write_u32 (MEM_IORING_BUF_TABLE +_+ bi) / 0 // >_<
+        bi ~> bi +_+ 4 >_<
+    {owo}
+    hr_memory_write_u32 MEM_IORING_BUF_COUNT / 0 // >_<
+    cooked 0 >_<
+{owo}
+
+cook ioring_alloc_ring |d-_-b owner_pid, d-_-b entries, d-_-b flags| ~> d-_-b {uwu}
+    vibe (owner_pid <=3 0) ||> (entries <=3 0) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    jk d-_-b slot ~> (0 -_- 1) >_<
+    grind ri <-- 0..MAX_IORINGS {uwu}
+        vibe (hr_memory_read_u32 (MEM_IORING_SQ_TABLE +_+ (ri *_* 64)) //) =_= 0 {uwu}
+            slot ~> ri >_<
+            dip >_<
+        {owo}
+    {owo}
+    vibe slot =_= (0 -_- 1) {uwu}
+        cooked (0 -_- 12) >_<
+    {owo}
+    fr d-_-b ring_id ~> slot +_+ 100 >_<
+    fr d-_-b sq_desc ~> MEM_IORING_SQ_TABLE +_+ (slot *_* 64) >_<
+    fr d-_-b cq_desc ~> MEM_IORING_CQ_TABLE +_+ (slot *_* 64) >_<
+    jk d-_-b req_cap ~> entries >_<
+    vibe req_cap </3 64 {uwu} req_cap ~> 64 >_< {owo}
+    jk d-_-b cap ~> 1 >_<
+    doomscroll cap <3 req_cap {uwu} cap ~> cap *_* 2 >_< {owo}
+
+    fr d-_-b sq_buf ~> MEM_IORING_SQ_TABLE +_+ 4096 +_+ (slot *_* 4096) >_<
+    fr d-_-b cq_buf ~> MEM_IORING_CQ_TABLE +_+ 4096 +_+ (slot *_* 4096) >_<
+    hr_memory_write_u32 sq_desc / ring_id // >_<
+    hr_memory_write_u32 (sq_desc +_+ 4) / owner_pid // >_<
+    hr_memory_write_u32 (sq_desc +_+ 8) / cap // >_<
+    hr_memory_write_u32 (sq_desc +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (sq_desc +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (sq_desc +_+ 20) / flags // >_<
+    hr_memory_write_u64 (sq_desc +_+ 24) / sq_buf // >_<
+    hr_memory_write_u32 (sq_desc +_+ SQD_OFF_MAX_COAL) / 16 // >_<
+    hr_memory_write_u32 (sq_desc +_+ SQD_OFF_FLAGS) / 0 // >_<
+    hr_memory_write_u32 (sq_desc +_+ SQD_OFF_BOUND_IRQ) / 0 // >_<
+    hr_memory_write_u32 (sq_desc +_+ SQD_OFF_COAL_COUNT) / 0 // >_<
+    hr_memory_write_u64 (sq_desc +_+ SQD_OFF_IRQ_UDATA) / 0 // >_<
+    hr_memory_write_u32 (sq_desc +_+ SQD_OFF_EXPLICIT_TAIL) / 0 // >_<
+    hr_memory_write_u32 (sq_desc +_+ 60) / 0 // >_<
+
+    hr_memory_write_u32 cq_desc / ring_id // >_<
+    hr_memory_write_u32 (cq_desc +_+ 4) / owner_pid // >_<
+    hr_memory_write_u32 (cq_desc +_+ 8) / cap // >_<
+    hr_memory_write_u32 (cq_desc +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (cq_desc +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (cq_desc +_+ 20) / flags // >_<
+    hr_memory_write_u64 (cq_desc +_+ 24) / cq_buf // >_<
+    hr_memory_write_u32 (cq_desc +_+ 32) / 0 // >_<
+    hr_memory_write_u32 (cq_desc +_+ 36) / 0 // >_<
+    hr_memory_write_u32 (cq_desc +_+ 40) / 0 // >_<
+    hr_memory_write_u32 (cq_desc +_+ 44) / 0 // >_<
+    hr_memory_write_u32 (cq_desc +_+ 48) / 0 // >_<
+    cooked ring_id >_<
+{owo}
+
+cook sys_ioring_setup |d-_-b entries, d-_-b flags| ~> d-_-b {uwu}
+    cooked ioring_alloc_ring (syscall_current_pid //) / entries / flags // >_<
+{owo}
+
+cook ioring_find_slot |d-_-b ring_id| ~> d-_-b {uwu}
+    vibe ring_id <=3 0 {uwu} cooked (0 -_- 1) >_< {owo}
+    grind ri <-- 0..MAX_IORINGS {uwu}
+        vibe (hr_memory_read_u32 (MEM_IORING_SQ_TABLE +_+ (ri *_* 64)) //) =_= ring_id {uwu}
+            cooked ri >_<
+        {owo}
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ Post CQE into CQ ring: REJECTS overflow cleanly without clobbering unread CQEs!
+cook ioring_post_cqe |d-_-b slot, d-_-b user_data, d-_-b res_val, d-_-b cqe_flags| ~> d-_-b {uwu}
+    vibe (slot <3 0) ||> (slot <=/3 MAX_IORINGS) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b cq_desc ~> MEM_IORING_CQ_TABLE +_+ (slot *_* 64) >_<
+    fr d-_-b sq_desc ~> MEM_IORING_SQ_TABLE +_+ (slot *_* 64) >_<
+    fr d-_-b cap ~> hr_memory_read_u32 (cq_desc +_+ 8) // >_<
+    vibe (cap <=3 0) ||> (cap </3 128) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b cq_head ~> hr_memory_read_u32 (cq_desc +_+ 12) // >_<
+    fr d-_-b cq_tail ~> hr_memory_read_u32 (cq_desc +_+ 16) // >_<
+    fr d-_-b pending ~> (cq_tail -_- cq_head) &> 4294967295 >_<
+    vibe pending <=/3 cap {uwu}
+        fr d-_-b ofl ~> hr_memory_read_u32 (cq_desc +_+ 32) // >_<
+        hr_memory_write_u32 (cq_desc +_+ 32) / (ofl +_+ 1) // >_<
+        fr d-_-b sq_fl ~> hr_memory_read_u32 (sq_desc +_+ SQD_OFF_FLAGS) // >_<
+        hr_memory_write_u32 (sq_desc +_+ SQD_OFF_FLAGS) / (sq_fl |> IORING_SQ_CQ_OVERFLOW) // >_<
+        cooked (0 -_- 28) >_<
+    {owo}
+    fr d-_-b cq_buf ~> hr_memory_read_u64 (cq_desc +_+ 24) // >_<
+    fr d-_-b idx ~> cq_tail &> (cap -_- 1) >_<
+    fr d-_-b cqe_addr ~> cq_buf +_+ (idx *_* 32) >_<
+    hr_memory_write_u64 cqe_addr / user_data // >_<
+    hr_memory_write_u64 (cqe_addr +_+ 8) / res_val // >_<
+    hr_memory_write_u32 (cqe_addr +_+ 16) / cqe_flags // >_<
+    hr_memory_write_u32 (cqe_addr +_+ 20) / 0 // >_<
+    hr_memory_write_u64 (cqe_addr +_+ 24) / 0 // >_<
+    ioring_fence // >_<
+    fr d-_-b next_cq_tail ~> (cq_tail +_+ 1) &> 4294967295 >_<
+    hr_memory_write_u32 (cq_desc +_+ 16) / next_cq_tail // >_<
+    hr_memory_write_u32 (cq_desc +_+ 36) / next_cq_tail // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Atomic MPSC CQE post with strict CQ overflow rejection (never clobbers unread entries!)
+cook ioring_post_cqe_atomic |d-_-b slot, d-_-b user_data, d-_-b res_val, d-_-b cqe_flags| ~> d-_-b {uwu}
+    vibe (slot <3 0) ||> (slot <=/3 MAX_IORINGS) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b cq_desc ~> MEM_IORING_CQ_TABLE +_+ (slot *_* 64) >_<
+    fr d-_-b sq_desc ~> MEM_IORING_SQ_TABLE +_+ (slot *_* 64) >_<
+    fr d-_-b cap ~> hr_memory_read_u32 (cq_desc +_+ 8) // >_<
+    vibe (cap <=3 0) ||> (cap </3 128) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b cq_buf ~> hr_memory_read_u64 (cq_desc +_+ 24) // >_<
+    fr d-_-b pub_tail ~> hr_memory_read_u32 (cq_desc +_+ 16) // >_<
+    fr d-_-b cur_resv ~> hr_memory_read_u32 (cq_desc +_+ 36) // >_<
+    vibe (cur_resv =_= 0) &&> (pub_tail !_= 0) {uwu}
+        hr_memory_write_u32 (cq_desc +_+ 36) / pub_tail // >_<
+    {owo}
+    ~//~ CAS loop ensures reservation never exceeds cq_head + cap!
+    jk d-_-b ticket ~> 0 >_<
+    jk d-_-b reserved ~> 0 >_<
+    jk d-_-b tries ~> 0 >_<
+    doomscroll (reserved =_= 0) &&> (tries <3 64) {uwu}
+        fr d-_-b r_cur ~> hr_memory_read_u32 (cq_desc +_+ 36) // >_<
+        fr d-_-b r_head ~> hr_memory_read_u32 (cq_desc +_+ 12) // >_<
+        vibe ((r_cur -_- r_head) &> 4294967295) <=/3 cap {uwu}
+            hr_memory_write_u32 (cq_desc +_+ 32) / ((hr_memory_read_u32 (cq_desc +_+ 32) //) +_+ 1) // >_<
+            hr_memory_write_u32 (sq_desc +_+ SQD_OFF_FLAGS) / ((hr_memory_read_u32 (sq_desc +_+ SQD_OFF_FLAGS) //) |> IORING_SQ_CQ_OVERFLOW) // >_<
+            cooked (0 -_- 28) >_<
+        {owo}
+        fr d-_-b r_next ~> (r_cur +_+ 1) &> 4294967295 >_<
+        vibe (hr_atomic_cas (cq_desc +_+ 36) / r_cur / r_next //) =_= r_cur {uwu}
+            ticket ~> r_cur >_<
+            reserved ~> 1 >_<
+        {owo}
+        tries ~> tries +_+ 1 >_<
+    {owo}
+    vibe reserved =_= 0 {uwu}
+        cooked (0 -_- 11) >_<
+    {owo}
+    fr d-_-b cqe_addr ~> cq_buf +_+ ((ticket &> (cap -_- 1)) *_* 32) >_<
+    hr_memory_write_u64 cqe_addr / user_data // >_<
+    hr_memory_write_u64 (cqe_addr +_+ 8) / res_val // >_<
+    hr_memory_write_u32 (cqe_addr +_+ 16) / cqe_flags // >_<
+    hr_memory_write_u32 (cqe_addr +_+ 20) / 0 // >_<
+    hr_memory_write_u64 (cqe_addr +_+ 24) / 0 // >_<
+    ioring_fence // >_<
+    jk d-_-b spin ~> 0 >_<
+    doomscroll (((hr_memory_read_u32 (cq_desc +_+ 16) //) &> 4294967295) !_= (ticket &> 4294967295)) &&> (spin <3 4096) {uwu}
+        spin ~> spin +_+ 1 >_<
+    {owo}
+    hr_atomic_add (cq_desc +_+ 16) / 1 // >_<
+    ioring_fence // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Enforce equivalent syscall sandbox bit for EVERY io_uring opcode (no sandbox bypass via SQE!)
+cook ioring_check_opcode_sandbox |d-_-b pid, d-_-b opcode| ~> d-_-b {uwu}
+    vibe (pid <=3 1) ||> (opcode =_= 0) {uwu} cooked 0 >_< {owo}
+    jk d-_-b equiv_sys ~> (0 -_- 1) >_<
+    vibe (opcode =_= 1) ||> (opcode =_= 10) {uwu}
+        equiv_sys ~> 0 >_< ~//~ SYS_READ
+    {owo} hold (opcode =_= 2) ||> (opcode =_= 7) ||> (opcode =_= 11) {uwu}
+        equiv_sys ~> 1 >_< ~//~ SYS_WRITE
+    {owo} hold opcode =_= 3 {uwu}
+        equiv_sys ~> 71 >_<
+    {owo} hold opcode =_= 4 {uwu}
+        equiv_sys ~> 81 >_<
+    {owo} hold opcode =_= 5 {uwu}
+        equiv_sys ~> 65 >_<
+    {owo} hold opcode =_= 6 {uwu}
+        equiv_sys ~> 66 >_<
+    {owo} hold opcode =_= 8 {uwu}
+        equiv_sys ~> 25 >_< ~//~ SYS_SEND
+    {owo} hold opcode =_= 9 {uwu}
+        equiv_sys ~> 26 >_< ~//~ SYS_RECV
+    {owo} hold opcode =_= 12 {uwu}
+        equiv_sys ~> 76 >_<
+    {owo} hold opcode =_= 16 {uwu}
+        equiv_sys ~> SYS_GUI_INFO >_<
+    {owo} mid {uwu}
+        cooked (0 -_- 38) >_<
+    {owo}
+    vibe (sandbox_check_syscall pid / equiv_sys //) !_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook ioring_process_sqe |d-_-b slot, d-_-b sqe_addr, d-_-b cur_pid| ~> d-_-b {uwu}
+    ~//~ Refuse to execute SQE if CQ is already full so completions are never dropped/clobbered!
+    fr d-_-b cq_desc ~> MEM_IORING_CQ_TABLE +_+ (slot *_* 64) >_<
+    fr d-_-b cq_cap ~> hr_memory_read_u32 (cq_desc +_+ 8) // >_<
+    fr d-_-b cq_pend ~> ((hr_memory_read_u32 (cq_desc +_+ 16) //) -_- (hr_memory_read_u32 (cq_desc +_+ 12) //)) &> 4294967295 >_<
+    vibe cq_pend <=/3 cq_cap {uwu}
+        fr d-_-b sq_d ~> MEM_IORING_SQ_TABLE +_+ (slot *_* 64) >_<
+        hr_memory_write_u32 (cq_desc +_+ 32) / ((hr_memory_read_u32 (cq_desc +_+ 32) //) +_+ 1) // >_<
+        hr_memory_write_u32 (sq_d +_+ SQD_OFF_FLAGS) / ((hr_memory_read_u32 (sq_d +_+ SQD_OFF_FLAGS) //) |> IORING_SQ_CQ_OVERFLOW) // >_<
+        cooked (0 -_- 28) >_<
+    {owo}
+
+    fr d-_-b opcode ~> hr_memory_read_u32 sqe_addr // >_<
+    fr d-_-b fd ~> hr_memory_read_u32 (sqe_addr +_+ 8) // >_<
+    fr d-_-b buf_id ~> hr_memory_read_u32 (sqe_addr +_+ 12) // >_<
+    fr d-_-b addr ~> hr_memory_read_u64 (sqe_addr +_+ 16) // >_<
+    fr d-_-b len ~> hr_memory_read_u64 (sqe_addr +_+ 24) // >_<
+    fr d-_-b offset ~> hr_memory_read_u64 (sqe_addr +_+ 32) // >_<
+    fr d-_-b user_data ~> hr_memory_read_u64 (sqe_addr +_+ 40) // >_<
+
+    ~//~ 1. Mandatory per-opcode sandbox check BEFORE touching memory or devices!
+    fr d-_-b sb_rc ~> ioring_check_opcode_sandbox cur_pid / opcode // >_<
+    vibe sb_rc !_= 0 {uwu}
+        ioring_post_cqe slot / user_data / sb_rc / 0 // >_<
+        cooked sb_rc >_<
+    {owo}
+
+    vibe len <3 0 {uwu}
+        ioring_post_cqe slot / user_data / (0 -_- 14) / 0 // >_<
+        cooked (0 -_- 14) >_<
+    {owo}
+    jk d-_-b effective_addr ~> addr >_<
+    jk d-_-b is_pinned ~> 0 >_<
+    jk d-_-b check_len ~> len >_<
+    vibe opcode =_= 16 {uwu}
+        fr d-_-b cw ~> len /_/ 65536 >_<
+        fr d-_-b ch ~> len %_% 65536 >_<
+        vibe (cw <3 0) ||> (ch <3 0) ||> (cw </3 MAX_BLIT_DIM) ||> (ch </3 MAX_BLIT_DIM) {uwu}
+            ioring_post_cqe slot / user_data / (0 -_- 22) / 0 // >_<
+            cooked (0 -_- 22) >_<
+        {owo}
+        check_len ~> cw *_* ch *_* 4 >_<
+    {owo}
+    vibe opcode =_= 9 {uwu}
+        vibe check_len <3 HOST_NET_BUF_SIZE {uwu} check_len ~> HOST_NET_BUF_SIZE >_< {owo}
+    {owo}
+    vibe (opcode =_= 8) &&> (len </3 HOST_NET_BUF_SIZE) {uwu}
+        ioring_post_cqe slot / user_data / (0 -_- 22) / 0 // >_<
+        cooked (0 -_- 22) >_<
+    {owo}
+
+    ~//~ 2. Validate buffer permissions (except VMO_MAP where addr=vaddr, len=map_flags — validated in vmo_map_obj!)
+    vibe buf_id !_= 0 {uwu}
+        vibe (ioring_pin_buffer buf_id / cur_pid //) =_= 0 {uwu}
+            ioring_post_cqe slot / user_data / (0 -_- 14) / 0 // >_<
+            cooked (0 -_- 14) >_<
+        {owo}
+        is_pinned ~> 1 >_<
+        fr d-_-b b_base ~> ioring_buffer_lookup buf_id // >_<
+        fr d-_-b b_phys ~> hr_memory_read_u64 (b_base +_+ PIN_BUF_OFF_PHYS) // >_<
+        fr d-_-b b_size ~> hr_memory_read_u64 (b_base +_+ PIN_BUF_OFF_SIZE) // >_<
+        vibe (b_size <=3 0) ||> (addr <3 0) ||> (check_len <3 0) ||> (addr </3 b_size) ||> (check_len </3 (b_size -_- addr)) {uwu}
+            ioring_unpin_buffer buf_id // >_<
+            ioring_post_cqe slot / user_data / (0 -_- 14) / 0 // >_<
+            cooked (0 -_- 14) >_<
+        {owo}
+        effective_addr ~> b_phys +_+ addr >_<
+        vibe (cur_pid !_= 1) &&> (opcode !_= 4) {uwu}
+            jk d-_-b pok ~> 1 >_<
+            vibe (opcode =_= 1) ||> (opcode =_= 9) ||> (opcode =_= 10) {uwu}
+                pok ~> userslice_check_write cur_pid / effective_addr / check_len // >_<
+            {owo} hold (opcode =_= 2) ||> (opcode =_= 8) ||> (opcode =_= 11) ||> (opcode =_= 16) {uwu}
+                pok ~> userslice_check_read cur_pid / effective_addr / check_len // >_<
+            {owo}
+            vibe pok =_= 0 {uwu}
+                ioring_unpin_buffer buf_id // >_<
+                ioring_post_cqe slot / user_data / (0 -_- 14) / 0 // >_<
+                cooked (0 -_- 14) >_<
+            {owo}
+        {owo}
+    {owo} hold (opcode !_= 4) &&> (opcode !_= 5) &&> (opcode !_= 6) &&> (opcode !_= 0) &&> (opcode !_= 3) &&> (opcode !_= 7) &&> (opcode !_= 12) {uwu}
+        jk d-_-b aok ~> 1 >_<
+        vibe (opcode =_= 1) ||> (opcode =_= 9) ||> (opcode =_= 10) {uwu}
+            aok ~> userslice_check_write cur_pid / addr / check_len // >_<
+        {owo} hold (opcode =_= 2) ||> (opcode =_= 8) ||> (opcode =_= 11) ||> (opcode =_= 16) {uwu}
+            aok ~> userslice_check_read cur_pid / addr / check_len // >_<
+        {owo}
+        vibe aok =_= 0 {uwu}
+            ioring_post_cqe slot / user_data / (0 -_- 14) / 0 // >_<
+            cooked (0 -_- 14) >_<
+        {owo}
+    {owo}
+
+    ~//~ 3. Execute opcode with strict capability verification on every privileged path!
+    jk d-_-b op_res ~> 0 >_<
+    vibe opcode =_= 0 {uwu}
+        op_res ~> 0 >_<
+    {owo} hold opcode =_= 1 {uwu}
+        fr d-_-b rd_type ~> fd_get_type cur_pid / fd // >_<
+        vibe rd_type =_= FD_TYPE_FILE {uwu}
+            jk d-_-b rd_auth ~> 1 >_<
+            vibe cur_pid !_= 1 {uwu}
+                fr d-_-b rd_tok ~> fd_get_cap_token cur_pid / fd // >_<
+                vibe rd_tok !_= 0 {uwu}
+                    rd_auth ~> cap_token_validate_for_pid rd_tok / 256 / cur_pid // >_<
+                {owo} mid {uwu}
+                    rd_auth ~> cap_pid_has_rights cur_pid / 256 // >_<
+                {owo}
+            {owo}
+            vibe rd_auth =_= 0 {uwu}
+                op_res ~> (0 -_- 13) >_<
+            {owo} mid {uwu}
+                op_res ~> ramfs_read (fd_get_inode cur_pid / fd //) / offset / effective_addr / len // >_<
+            {owo}
+        {owo} hold rd_type =_= FD_TYPE_PIPE {uwu}
+            op_res ~> pipe_read (fd_get_inode cur_pid / fd //) / effective_addr / len // >_<
+        {owo} hold rd_type =_= FD_TYPE_SERIAL {uwu}
+            op_res ~> 0 >_<
+        {owo} hold rd_type =_= FD_TYPE_SOCKET {uwu}
+            vibe (cur_pid !_= 1) &&> ((cap_pid_has_rights cur_pid / RIGHT_READ //) =_= 0) {uwu}
+                op_res ~> (0 -_- 13) >_<
+            {owo} mid {uwu}
+                op_res ~> hr_tcp_recv fd / effective_addr / len // >_<
+            {owo}
+        {owo} hold cur_pid =_= 1 {uwu}
+            op_res ~> len >_<
+        {owo} mid {uwu}
+            op_res ~> (0 -_- 9) >_<
+        {owo}
+    {owo} hold opcode =_= 2 {uwu}
+        fr d-_-b wr_type ~> fd_get_type cur_pid / fd // >_<
+        vibe wr_type =_= FD_TYPE_SERIAL {uwu}
+            jk d-_-b wi ~> 0 >_<
+            doomscroll wi <3 len {uwu}
+                fr d-_-b wc ~> hr_memory_read_u8 (effective_addr +_+ wi) // >_<
+                serial_putchar wc // >_<
+                hr_io_write_u8 COM1_DATA / wc // >_<
+                wi ~> wi +_+ 1 >_<
+            {owo}
+            op_res ~> len >_<
+        {owo} hold wr_type =_= FD_TYPE_FILE {uwu}
+            jk d-_-b wr_auth ~> 1 >_<
+            vibe cur_pid !_= 1 {uwu}
+                fr d-_-b wr_tok ~> fd_get_cap_token cur_pid / fd // >_<
+                vibe wr_tok !_= 0 {uwu}
+                    wr_auth ~> cap_token_validate_for_pid wr_tok / 512 / cur_pid // >_<
+                {owo} mid {uwu}
+                    wr_auth ~> cap_pid_has_rights cur_pid / 512 // >_<
+                {owo}
+            {owo}
+            vibe wr_auth =_= 0 {uwu}
+                op_res ~> (0 -_- 13) >_<
+            {owo} mid {uwu}
+                op_res ~> ramfs_write (fd_get_inode cur_pid / fd //) / offset / effective_addr / len // >_<
+            {owo}
+        {owo} hold wr_type =_= FD_TYPE_PIPE {uwu}
+            op_res ~> pipe_write (fd_get_inode cur_pid / fd //) / effective_addr / len // >_<
+        {owo} hold wr_type =_= FD_TYPE_SOCKET {uwu}
+            vibe (cur_pid !_= 1) &&> ((cap_pid_has_rights cur_pid / RIGHT_WRITE //) =_= 0) {uwu}
+                op_res ~> (0 -_- 13) >_<
+            {owo} mid {uwu}
+                op_res ~> hr_tcp_send fd / effective_addr / len // >_<
+            {owo}
+        {owo} hold cur_pid =_= 1 {uwu}
+            op_res ~> len >_<
+        {owo} mid {uwu}
+            op_res ~> (0 -_- 9) >_<
+        {owo}
+    {owo} hold opcode =_= 3 {uwu}
+        vibe (fd_get_type cur_pid / fd //) !_= FD_TYPE_UNUSED {uwu}
+            op_res ~> 5 >_<
+        {owo} mid {uwu}
+            op_res ~> (0 -_- 9) >_<
+        {owo}
+    {owo} hold opcode =_= 4 {uwu}
+        vibe (cur_pid !_= 1) &&> ((userslice_is_allowed_user_va_range effective_addr / 4096 //) =_= 0) {uwu}
+            op_res ~> (0 -_- 14) >_<
+        {owo} mid {uwu}
+            op_res ~> vmo_map_obj fd / cur_pid / effective_addr / len // >_<
+        {owo}
+    {owo} hold opcode =_= 5 {uwu}
+        op_res ~> sys_vmo_loan fd / addr / len // >_<
+    {owo} hold opcode =_= 6 {uwu}
+        op_res ~> sys_vmo_reclaim fd // >_<
+    {owo} hold opcode =_= 7 {uwu}
+        vibe cur_pid =_= 1 {uwu}
+            op_res ~> 0 >_<
+        {owo} hold (fd_get_type cur_pid / fd //) !_= FD_TYPE_FILE {uwu}
+            op_res ~> (0 -_- 9) >_<
+        {owo} hold (cap_pid_has_rights cur_pid / 512 //) =_= 0 {uwu}
+            op_res ~> (0 -_- 13) >_<
+        {owo} mid {uwu}
+            op_res ~> 0 >_<
+        {owo}
+    {owo} hold opcode =_= 8 {uwu}
+        ~//~ Raw frame transmit requires privileged 1024 (never generic RIGHT_WRITE!)
+        jk d-_-b ns_ok ~> 1 >_<
+        vibe cur_pid !_= 1 {uwu}
+            vibe offset !_= 0 {uwu}
+                ns_ok ~> cap_token_validate_for_pid offset / 1024 / cur_pid // >_<
+            {owo} mid {uwu}
+                ns_ok ~> cap_pid_has_rights cur_pid / 1024 // >_<
+            {owo}
+        {owo}
+        vibe ns_ok =_= 0 {uwu}
+            op_res ~> (0 -_- 13) >_<
+        {owo} mid {uwu}
+            op_res ~> hr_host_net_send effective_addr / len // >_<
+        {owo}
+    {owo} hold opcode =_= 9 {uwu}
+        jk d-_-b nr_ok ~> 1 >_<
+        vibe cur_pid !_= 1 {uwu}
+            vibe offset !_= 0 {uwu}
+                nr_ok ~> cap_token_validate_for_pid offset / 1024 / cur_pid // >_<
+            {owo} mid {uwu}
+                nr_ok ~> cap_pid_has_rights cur_pid / 1024 // >_<
+            {owo}
+        {owo}
+        vibe nr_ok =_= 0 {uwu}
+            op_res ~> (0 -_- 13) >_<
+        {owo} mid {uwu}
+            op_res ~> hr_host_net_recv effective_addr // >_<
+        {owo}
+    {owo} hold opcode =_= 10 {uwu}
+        vibe (cur_pid !_= 1) &&> ((cap_pid_has_rights cur_pid / 256 //) =_= 0) {uwu}
+            op_res ~> (0 -_- 13) >_<
+        {owo} mid {uwu}
+            op_res ~> len >_<
+        {owo}
+    {owo} hold opcode =_= 11 {uwu}
+        vibe (cur_pid !_= 1) &&> ((cap_pid_has_rights cur_pid / 512 //) =_= 0) {uwu}
+            op_res ~> (0 -_- 13) >_<
+        {owo} mid {uwu}
+            op_res ~> len >_<
+        {owo}
+    {owo} hold opcode =_= 12 {uwu}
+        op_res ~> irq_wait fd / cur_pid // >_<
+    {owo} hold opcode =_= 16 {uwu}
+        vibe (cur_pid !_= 1) &&> ((cap_pid_has_rights cur_pid / RIGHT_WRITE //) =_= 0) {uwu}
+            op_res ~> (0 -_- 13) >_<
+        {owo} mid {uwu}
+            op_res ~> check_len >_<
+        {owo}
+    {owo} mid {uwu}
+        op_res ~> (0 -_- 38) >_<
+    {owo}
+
+    vibe is_pinned =_= 1 {uwu}
+        ioring_unpin_buffer buf_id // >_<
+    {owo}
+    ioring_post_cqe slot / user_data / op_res / 0 // >_<
+    cooked op_res >_<
+{owo}
+
+cook sys_ioring_enter |d-_-b ring_id, d-_-b to_submit, d-_-b min_complete, d-_-b flags| ~> d-_-b {uwu}
+    vibe (to_submit <3 0) ||> (min_complete <3 0) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b cur_pid ~> syscall_current_pid // >_<
+    fr d-_-b slot ~> ioring_find_slot ring_id // >_<
+    vibe slot =_= (0 -_- 1) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b sq_desc ~> MEM_IORING_SQ_TABLE +_+ (slot *_* 64) >_<
+    vibe (hr_memory_read_u32 (sq_desc +_+ 4) //) !_= cur_pid {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b cap ~> hr_memory_read_u32 (sq_desc +_+ 8) // >_<
+    vibe (cap <=3 0) ||> (cap </3 128) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    jk d-_-b sq_head ~> hr_memory_read_u32 (sq_desc +_+ 12) // >_<
+    jk d-_-b sq_tail ~> hr_memory_read_u32 (sq_desc +_+ 16) // >_<
+    fr d-_-b sq_buf ~> hr_memory_read_u64 (sq_desc +_+ 24) // >_<
+
+    ~//~ Uses disjoint SQD_OFF_EXPLICIT_TAIL (+56) — NEVER touches SQD_OFF_BOUND_IRQ (+40)!
+    vibe (sq_tail &> 4294967295) =_= (sq_head &> 4294967295) {uwu}
+        vibe (to_submit =_= 0) ||> ((hr_memory_read_u32 (sq_desc +_+ SQD_OFF_EXPLICIT_TAIL) //) !_= 0) {uwu}
+            cooked 0 >_<
+        {owo}
+        fr d-_-b first_sqe ~> sq_buf +_+ ((sq_head &> (cap -_- 1)) *_* 64) >_<
+        fr d-_-b s_any ~> (hr_memory_read_u64 first_sqe //) |> (hr_memory_read_u64 (first_sqe +_+ 8) //) |> (hr_memory_read_u64 (first_sqe +_+ 16) //) |> (hr_memory_read_u64 (first_sqe +_+ 24) //) |> (hr_memory_read_u64 (first_sqe +_+ 32) //) |> (hr_memory_read_u64 (first_sqe +_+ 40) //) >_<
+        vibe s_any =_= 0 {uwu}
+            cooked 0 >_<
+        {owo}
+        jk d-_-b dir_cnt ~> to_submit >_<
+        vibe dir_cnt </3 cap {uwu} dir_cnt ~> cap >_< {owo}
+        sq_tail ~> (sq_head +_+ dir_cnt) &> 4294967295 >_<
+        hr_memory_write_u32 (sq_desc +_+ 16) / sq_tail // >_<
+    {owo} mid {uwu}
+        hr_memory_write_u32 (sq_desc +_+ SQD_OFF_EXPLICIT_TAIL) / 1 // >_<
+    {owo}
+
+    fr d-_-b pending ~> (sq_tail -_- sq_head) &> 4294967295 >_<
+    vibe pending =_= 0 {uwu} cooked 0 >_< {owo}
+    jk d-_-b submit_cnt ~> to_submit >_<
+    vibe (submit_cnt =_= 0) ||> (submit_cnt </3 pending) {uwu} submit_cnt ~> pending >_< {owo}
+    vibe submit_cnt </3 cap {uwu} submit_cnt ~> cap >_< {owo}
+
+    ioring_fence // >_<
+    jk d-_-b processed ~> 0 >_<
+    doomscroll processed <3 submit_cnt {uwu}
+        fr d-_-b idx ~> ((sq_head +_+ processed) &> 4294967295) &> (cap -_- 1) >_<
+        fr d-_-b sqe_addr ~> sq_buf +_+ (idx *_* 64) >_<
+        fr d-_-b sqe_rc ~> ioring_process_sqe slot / sqe_addr / cur_pid // >_<
+        vibe sqe_rc =_= (0 -_- 28) {uwu}
+            ~//~ CQ full: leave unconsumed SQE intact and stop consuming SQ!
+            dip >_<
+        {owo}
+        hr_memory_write_u64 sqe_addr / 0 // >_<
+        hr_memory_write_u64 (sqe_addr +_+ 8) / 0 // >_<
+        hr_memory_write_u64 (sqe_addr +_+ 16) / 0 // >_<
+        hr_memory_write_u64 (sqe_addr +_+ 24) / 0 // >_<
+        hr_memory_write_u64 (sqe_addr +_+ 32) / 0 // >_<
+        hr_memory_write_u64 (sqe_addr +_+ 40) / 0 // >_<
+        processed ~> processed +_+ 1 >_<
+    {owo}
+    ioring_fence // >_<
+    hr_memory_write_u32 (sq_desc +_+ 12) / ((sq_head +_+ processed) &> 4294967295) // >_<
+    vibe (processed =_= 0) &&> (submit_cnt </3 0) {uwu}
+        cooked (0 -_- 28) >_<
+    {owo}
+    cooked processed >_<
+{owo}
+
+cook ioring_reclaim_process_resources |d-_-b target_pid| ~> d-_-b {uwu}
+    grind bi <-- 0..MAX_PINNED_BUFFERS {uwu}
+        fr d-_-b b_base ~> MEM_IORING_BUF_TABLE +_+ (bi *_* PINNED_BUF_ENTRY_SZ) >_<
+        vibe ((hr_memory_read_u32 (b_base +_+ PIN_BUF_OFF_ID) //) !_= 0) &&> ((hr_memory_read_u32 (b_base +_+ PIN_BUF_OFF_PID) //) =_= target_pid) {uwu}
+            grind w <-- 0..8 {uwu}
+                hr_memory_write_u32 (b_base +_+ (w *_* 4)) / 0 // >_<
+            {owo}
+        {owo}
+    {owo}
+    grind ri <-- 0..MAX_IORINGS {uwu}
+        fr d-_-b sq_desc ~> MEM_IORING_SQ_TABLE +_+ (ri *_* 64) >_<
+        vibe ((hr_memory_read_u32 sq_desc //) !_= 0) &&> ((hr_memory_read_u32 (sq_desc +_+ 4) //) =_= target_pid) {uwu}
+            fr d-_-b cq_desc ~> MEM_IORING_CQ_TABLE +_+ (ri *_* 64) >_<
+            grind wi <-- 0..16 {uwu}
+                hr_memory_write_u32 (sq_desc +_+ (wi *_* 4)) / 0 // >_<
+                hr_memory_write_u32 (cq_desc +_+ (wi *_* 4)) / 0 // >_<
+            {owo}
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook ioring_bind_irq |d-_-b ring_id, d-_-b irq_num, d-_-b user_data, d-_-b max_coalesce| ~> d-_-b {uwu}
+    fr d-_-b slot ~> ioring_find_slot ring_id // >_<
+    vibe (slot =_= (0 -_- 1)) ||> (irq_num <3 0) ||> (irq_num <=/3 256) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b sq_desc ~> MEM_IORING_SQ_TABLE +_+ (slot *_* 64) >_<
+    fr d-_-b cur_pid ~> syscall_current_pid // >_<
+    vibe (cur_pid <=3 0) ||> ((hr_memory_read_u32 (sq_desc +_+ 4) //) !_= cur_pid) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (sandbox_check_syscall cur_pid / SYS_IRQ_ATTACH //) !_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe cur_pid !_= 1 {uwu}
+        vibe (irq_caller_authorized cur_pid / 0 //) =_= 0 {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+        fr d-_-b r_cnt ~> hr_memory_read_u32 MEM_IRQ_ROUTE_COUNT // >_<
+        jk d-_-b found_route ~> 0 >_<
+        grind ri <-- 0..r_cnt {uwu}
+            fr d-_-b rbase ~> MEM_IRQ_ROUTE_TABLE +_+ (ri *_* IRQ_ROUTE_ENTRY_SIZE) >_<
+            vibe ((hr_memory_read_u32 rbase //) =_= irq_num) &&> ((hr_memory_read_u32 (rbase +_+ 20) //) !_= 0) {uwu}
+                found_route ~> 1 >_<
+                fr d-_-b rowner ~> hr_memory_read_u32 (rbase +_+ 16) // >_<
+                vibe (rowner !_= 0) &&> (rowner !_= cur_pid) {uwu}
+                    cooked (0 -_- 1) >_<
+                {owo}
+            {owo}
+        {owo}
+        vibe found_route =_= 0 {uwu}
+            vibe (irq_attach_checked irq_num / 0 / cur_pid //) <3 0 {uwu}
+                cooked (0 -_- 1) >_<
+            {owo}
+        {owo}
+    {owo}
+    jk d-_-b mc ~> max_coalesce >_<
+    vibe mc <=3 0 {uwu} mc ~> 1 >_< {owo}
+    vibe mc </3 1024 {uwu} mc ~> 1024 >_< {owo}
+    hr_memory_write_u32 (sq_desc +_+ SQD_OFF_BOUND_IRQ) / (irq_num +_+ 1) // >_<
+    hr_memory_write_u32 (sq_desc +_+ SQD_OFF_COAL_COUNT) / 0 // >_<
+    hr_memory_write_u32 (sq_desc +_+ SQD_OFF_MAX_COAL) / mc // >_<
+    hr_memory_write_u64 (sq_desc +_+ SQD_OFF_IRQ_UDATA) / user_data // >_<
+    cooked 0 >_<
+{owo}
+
+cook ioring_post_irq_completions |d-_-b irq_num, d-_-b count, d-_-b flags| ~> d-_-b {uwu}
+    vibe (irq_num <3 0) ||> (irq_num <=/3 256) ||> (count <=3 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b posted_total ~> 0 >_<
+    grind ri <-- 0..MAX_IORINGS {uwu}
+        fr d-_-b sq_desc ~> MEM_IORING_SQ_TABLE +_+ (ri *_* 64) >_<
+        vibe (hr_memory_read_u32 sq_desc //) !_= 0 {uwu}
+            vibe (hr_memory_read_u32 (sq_desc +_+ SQD_OFF_BOUND_IRQ) //) =_= (irq_num +_+ 1) {uwu}
+                fr d-_-b new_cnt ~> (hr_memory_read_u32 (sq_desc +_+ SQD_OFF_COAL_COUNT) //) +_+ count >_<
+                fr d-_-b max_coal ~> hr_memory_read_u32 (sq_desc +_+ SQD_OFF_MAX_COAL) // >_<
+                fr d-_-b udata ~> hr_memory_read_u64 (sq_desc +_+ SQD_OFF_IRQ_UDATA) // >_<
+                vibe new_cnt <=/3 max_coal {uwu}
+                    vibe (ioring_post_cqe ri / udata / new_cnt / (flags |> IORING_CQE_F_MORE) //) =_= 0 {uwu}
+                        hr_memory_write_u32 (sq_desc +_+ SQD_OFF_COAL_COUNT) / 0 // >_<
+                        posted_total ~> posted_total +_+ 1 >_<
+                    {owo} mid {uwu}
+                        hr_memory_write_u32 (sq_desc +_+ SQD_OFF_COAL_COUNT) / new_cnt // >_<
+                    {owo}
+                {owo} mid {uwu}
+                    hr_memory_write_u32 (sq_desc +_+ SQD_OFF_COAL_COUNT) / new_cnt // >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+    cooked posted_total >_<
+{owo}

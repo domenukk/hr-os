@@ -1,0 +1,521 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/fd_table.hr — Per-process file descriptor table
+~//~  Manages FDs for serial, files, pipes, and sockets.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ FD entry layout (32 bytes per entry):
+~//~   offset 0: type      (4 bytes) — FD_TYPE_UNUSED/SERIAL/FILE/PIPE/SOCKET
+~//~   offset 4: inode     (4 bytes) — inode index for files
+~//~   offset 8: offset    (4 bytes) — current read/write position
+~//~   offset 12: flags    (4 bytes) — O_RDONLY=1, O_WRONLY=2, O_RDWR=3
+~//~   offset 16: cap_token(8 bytes) — 64-bit CapToken badge
+~//~   offset 24: reserved (8 bytes)
+~//~
+~//~ Each process has its own FD table of MAX_FDS entries.
+~//~ Table base for pid P = MEM_FD_TABLE + P * FD_TABLE_SIZE
+
+~//~ ── Compute base address for a process's FD table ─────────────
+cook fd_table_base |d-_-b pid| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked MEM_FD_TABLE +_+ pid *_* FD_TABLE_SIZE >_<
+{owo}
+
+~//~ ── Compute address of a specific FD entry ────────────────────
+cook fd_entry_addr |d-_-b pid, d-_-b fd| ~> d-_-b {uwu}
+    fr d-_-b base ~> fd_table_base pid // >_<
+    vibe base =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked base +_+ fd *_* FD_ENTRY_SIZE >_<
+{owo}
+
+~//~ ── Initialize FD table for a process ─────────────────────────
+~//~ Pre-allocates fd 0=stdin(serial), fd 1=stdout(serial), fd 2=stderr(serial)
+cook fd_init |d-_-b pid| {uwu}
+    ~//~ Zero out all entries
+    fr d-_-b base ~> fd_table_base pid // >_<
+    vibe base =_= 0 {uwu}
+        cooked >_<
+    {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_FDS {uwu}
+        fr d-_-b addr ~> base +_+ i *_* FD_ENTRY_SIZE >_<
+        hr_memory_write_u32 addr / FD_TYPE_UNUSED // >_<
+        hr_memory_write_u32 addr +_+ 4 / 0 // >_<
+        hr_memory_write_u32 addr +_+ 8 / 0 // >_<
+        hr_memory_write_u32 addr +_+ 12 / 0 // >_<
+        hr_memory_write_u64 addr +_+ 16 / 0 // >_<
+        hr_memory_write_u64 addr +_+ 24 / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    ~//~ fd 0 = stdin (serial, read-only)
+    fr d-_-b a0 ~> fd_entry_addr pid / 0 // >_<
+    hr_memory_write_u32 a0 / FD_TYPE_SERIAL // >_<
+    hr_memory_write_u32 a0 +_+ 12 / 1 // >_<
+    hr_memory_write_u64 a0 +_+ 16 / 0 // >_<
+    ~//~ fd 1 = stdout (serial, write-only)
+    fr d-_-b a1 ~> fd_entry_addr pid / 1 // >_<
+    hr_memory_write_u32 a1 / FD_TYPE_SERIAL // >_<
+    hr_memory_write_u32 a1 +_+ 12 / 2 // >_<
+    hr_memory_write_u64 a1 +_+ 16 / 0 // >_<
+    ~//~ fd 2 = stderr (serial, write-only)
+    fr d-_-b a2 ~> fd_entry_addr pid / 2 // >_<
+    hr_memory_write_u32 a2 / FD_TYPE_SERIAL // >_<
+    hr_memory_write_u32 a2 +_+ 12 / 2 // >_<
+    hr_memory_write_u64 a2 +_+ 16 / 0 // >_<
+{owo}
+
+~//~ ── Allocate a new FD in a process's table ────────────────────
+~//~ Finds the first unused slot starting from fd 3.
+~//~ Returns the fd number, or -1 if table is full.
+cook fd_alloc |d-_-b pid, d-_-b fd_type, d-_-b inode| ~> d-_-b {uwu}
+    fr d-_-b irq_fl ~> hr_save_cli // >_<
+    fr d-_-b base ~> fd_table_base pid // >_<
+    vibe base =_= 0 {uwu}
+        hr_restore_flags irq_fl // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    jk d-_-b i ~> 3 >_<
+    doomscroll i <3 MAX_FDS {uwu}
+        fr d-_-b addr ~> base +_+ i *_* FD_ENTRY_SIZE >_<
+        fr d-_-b t ~> hr_memory_read_u32 addr // >_<
+        vibe t =_= FD_TYPE_UNUSED {uwu}
+            hr_memory_write_u32 addr / fd_type // >_<
+            hr_memory_write_u32 addr +_+ 4 / inode // >_<
+            hr_memory_write_u32 addr +_+ 8 / 0 // >_<
+            hr_memory_write_u32 addr +_+ 12 / 3 // >_<
+            hr_memory_write_u64 addr +_+ 16 / 0 // >_<
+            hr_memory_write_u64 addr +_+ 24 / 0 // >_<
+            hr_restore_flags irq_fl // >_<
+            cooked i >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    hr_restore_flags irq_fl // >_<
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Close an FD ───────────────────────────────────────────────
+~//~ Returns 0 on success, -1 if fd is invalid or already unused
+cook fd_close |d-_-b pid, d-_-b fd| ~> d-_-b {uwu}
+    vibe fd <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe fd <=/3 MAX_FDS {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b addr ~> fd_entry_addr pid / fd // >_<
+    vibe addr =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b t ~> hr_memory_read_u32 addr // >_<
+    vibe t =_= FD_TYPE_UNUSED {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe t =_= FD_TYPE_PIPE {uwu}
+        fr d-_-b p_idx ~> hr_memory_read_u32 (addr +_+ 4) // >_<
+        fr d-_-b fd_fl ~> hr_memory_read_u32 (addr +_+ 12) // >_<
+        vibe (p_idx <=/3 0) &&> (p_idx <3 MAX_PIPES) {uwu}
+            fr d-_-b p_base ~> MEM_PIPE_TABLE +_+ (p_idx *_* PIPE_ENTRY_SIZE) >_<
+            vibe (fd_fl &> 1) !_= 0 {uwu}
+                fr d-_-b r_cnt ~> hr_memory_read_u32 (p_base +_+ 16) // >_<
+                vibe r_cnt </3 0 {uwu}
+                    hr_memory_write_u32 (p_base +_+ 16) / (r_cnt -_- 1) // >_<
+                {owo}
+            {owo}
+            vibe (fd_fl &> 2) !_= 0 {uwu}
+                fr d-_-b w_cnt ~> hr_memory_read_u32 (p_base +_+ 20) // >_<
+                vibe w_cnt </3 0 {uwu}
+                    hr_memory_write_u32 (p_base +_+ 20) / (w_cnt -_- 1) // >_<
+                {owo}
+            {owo}
+            fr d-_-b rem_r ~> hr_memory_read_u32 (p_base +_+ 16) // >_<
+            fr d-_-b rem_w ~> hr_memory_read_u32 (p_base +_+ 20) // >_<
+            vibe (rem_r =_= 0) &&> (rem_w =_= 0) {uwu}
+                hr_memory_write_u32 p_base / 0 // >_<
+                hr_memory_write_u32 (p_base +_+ 4) / 0 // >_<
+                hr_memory_write_u32 (p_base +_+ 8) / 0 // >_<
+                hr_memory_write_u32 (p_base +_+ 12) / 0 // >_<
+            {owo}
+        {owo}
+    {owo}
+    hr_memory_write_u32 addr / FD_TYPE_UNUSED // >_<
+    hr_memory_write_u32 addr +_+ 4 / 0 // >_<
+    hr_memory_write_u32 addr +_+ 8 / 0 // >_<
+    hr_memory_write_u32 addr +_+ 12 / 0 // >_<
+    hr_memory_write_u64 addr +_+ 16 / 0 // >_<
+    hr_memory_write_u64 addr +_+ 24 / 0 // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Get FD type ───────────────────────────────────────────────
+cook fd_get_type |d-_-b pid, d-_-b fd| ~> d-_-b {uwu}
+    vibe fd <3 0 {uwu}
+        cooked FD_TYPE_UNUSED >_<
+    {owo}
+    vibe fd <=/3 MAX_FDS {uwu}
+        cooked FD_TYPE_UNUSED >_<
+    {owo}
+    fr d-_-b addr ~> fd_entry_addr pid / fd // >_<
+    vibe addr =_= 0 {uwu}
+        cooked FD_TYPE_UNUSED >_<
+    {owo}
+    cooked hr_memory_read_u32 addr // >_<
+{owo}
+
+~//~ ── Get inode for an FD ───────────────────────────────────────
+cook fd_get_inode |d-_-b pid, d-_-b fd| ~> d-_-b {uwu}
+    vibe fd <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe fd <=/3 MAX_FDS {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b addr ~> fd_entry_addr pid / fd // >_<
+    vibe addr =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    cooked hr_memory_read_u32 addr +_+ 4 // >_<
+{owo}
+
+~//~ ── Get current offset for an FD ──────────────────────────────
+cook fd_get_offset |d-_-b pid, d-_-b fd| ~> d-_-b {uwu}
+    vibe fd <3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe fd <=/3 MAX_FDS {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b addr ~> fd_entry_addr pid / fd // >_<
+    vibe addr =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked hr_memory_read_u32 addr +_+ 8 // >_<
+{owo}
+
+~//~ ── Set current offset for an FD ──────────────────────────────
+cook fd_set_offset |d-_-b pid, d-_-b fd, d-_-b off| {uwu}
+    vibe fd <3 0 {uwu}
+        cooked >_<
+    {owo}
+    vibe fd <=/3 MAX_FDS {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b addr ~> fd_entry_addr pid / fd // >_<
+    vibe addr =_= 0 {uwu}
+        cooked >_<
+    {owo}
+    hr_memory_write_u32 addr +_+ 8 / off // >_<
+{owo}
+
+~//~ ── Get open flags for an FD (strictly disjoint from offset-16 cap_token!) ──
+cook fd_get_flags |d-_-b pid, d-_-b fd| ~> d-_-b {uwu}
+    vibe (fd <3 0) ||> (fd <=/3 MAX_FDS) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b addr ~> fd_entry_addr pid / fd // >_<
+    vibe addr =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked hr_memory_read_u32 (addr +_+ 12) // >_<
+{owo}
+
+~//~ ── Set open flags for an FD (NEVER overwrites offset-16 cap_token when >= 256!) ──
+cook fd_set_flags |d-_-b pid, d-_-b fd, d-_-b fl| {uwu}
+    vibe (fd <3 0) ||> (fd <=/3 MAX_FDS) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b addr ~> fd_entry_addr pid / fd // >_<
+    vibe addr =_= 0 {uwu}
+        cooked >_<
+    {owo}
+    hr_memory_write_u32 (addr +_+ 12) / (fl &> 4294967295) // >_<
+{owo}
+
+~//~ ── Set 64-bit CapToken for an FD (NEVER corrupts offset-12 open flags!) ──
+cook fd_set_cap_token |d-_-b pid, d-_-b fd, d-_-b token| {uwu}
+    vibe (fd <3 0) ||> (fd <=/3 MAX_FDS) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b addr ~> fd_entry_addr pid / fd // >_<
+    vibe addr =_= 0 {uwu}
+        cooked >_<
+    {owo}
+    hr_memory_write_u64 (addr +_+ 16) / token // >_<
+{owo}
+
+~//~ ── Close any open FDs bound to a revoked capability token ──────
+cook fd_revoke_by_token |d-_-b pid, d-_-b token| {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) ||> (token =_= 0) {uwu}
+        cooked >_<
+    {owo}
+    jk d-_-b fd ~> 3 >_<
+    doomscroll fd <3 MAX_FDS {uwu}
+        vibe (fd_get_type pid / fd //) !_= FD_TYPE_UNUSED {uwu}
+            vibe (fd_get_cap_token pid / fd //) =_= token {uwu}
+                fd_close pid / fd // >_<
+            {owo}
+        {owo}
+        fd ~> fd +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Get 64-bit CapToken badge for an FD ────────────────────────
+cook fd_get_cap_token |d-_-b pid, d-_-b fd| ~> d-_-b {uwu}
+    vibe fd <3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe fd <=/3 MAX_FDS {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b addr ~> fd_entry_addr pid / fd // >_<
+    vibe addr =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked hr_memory_read_u64 addr +_+ 16 // >_<
+{owo}
+
+~//~ ── POSIX Pipe Ring Buffer Subsystem & FD Duplication ──────────
+cook pipe_init || {uwu}
+    jk d-_-b pi ~> 0 >_<
+    doomscroll pi <3 MAX_PIPES {uwu}
+        fr d-_-b p_base ~> MEM_PIPE_TABLE +_+ (pi *_* PIPE_ENTRY_SIZE) >_<
+        hr_memory_write_u32 p_base / 0 // >_<
+        hr_memory_write_u32 (p_base +_+ 4) / 0 // >_<
+        hr_memory_write_u32 (p_base +_+ 8) / 0 // >_<
+        hr_memory_write_u32 (p_base +_+ 12) / 0 // >_<
+        hr_memory_write_u32 (p_base +_+ 16) / 0 // >_<
+        hr_memory_write_u32 (p_base +_+ 20) / 0 // >_<
+        pi ~> pi +_+ 1 >_<
+    {owo}
+{owo}
+
+cook sys_pipe |d-_-b pid, d-_-b pipefd_ptr| ~> d-_-b {uwu}
+    jk d-_-b pi ~> 0 >_<
+    jk d-_-b slot ~> (0 -_- 1) >_<
+    doomscroll pi <3 MAX_PIPES {uwu}
+        fr d-_-b p_base ~> MEM_PIPE_TABLE +_+ (pi *_* PIPE_ENTRY_SIZE) >_<
+        fr d-_-b st ~> hr_memory_read_u32 p_base // >_<
+        vibe st =_= 0 {uwu}
+            slot ~> pi >_<
+            pi ~> MAX_PIPES >_<
+        {owo} mid {uwu}
+            pi ~> pi +_+ 1 >_<
+        {owo}
+    {owo}
+    vibe slot =_= (0 -_- 1) {uwu}
+        cooked (0 -_- 24) >_< ~//~ EMFILE
+    {owo}
+    fr d-_-b p_base ~> MEM_PIPE_TABLE +_+ (slot *_* PIPE_ENTRY_SIZE) >_<
+    hr_memory_write_u32 p_base / 1 // >_< ~//~ state = ACTIVE
+    hr_memory_write_u32 (p_base +_+ 4) / 0 // >_< ~//~ read_head = 0
+    hr_memory_write_u32 (p_base +_+ 8) / 0 // >_< ~//~ write_tail = 0
+    hr_memory_write_u32 (p_base +_+ 12) / 0 // >_< ~//~ count = 0
+    hr_memory_write_u32 (p_base +_+ 16) / 1 // >_< ~//~ readers = 1
+    hr_memory_write_u32 (p_base +_+ 20) / 1 // >_< ~//~ writers = 1
+
+    fr d-_-b rfd ~> fd_alloc pid / FD_TYPE_PIPE / slot // >_<
+    vibe rfd <3 0 {uwu}
+        hr_memory_write_u32 p_base / 0 // >_<
+        cooked (0 -_- 24) >_<
+    {owo}
+    fd_set_flags pid / rfd / 1 // >_< ~//~ O_RDONLY
+
+    fr d-_-b wfd ~> fd_alloc pid / FD_TYPE_PIPE / slot // >_<
+    vibe wfd <3 0 {uwu}
+        fd_close pid / rfd // >_<
+        hr_memory_write_u32 p_base / 0 // >_<
+        cooked (0 -_- 24) >_<
+    {owo}
+    fd_set_flags pid / wfd / 2 // >_< ~//~ O_WRONLY
+
+    hr_memory_write_u32 pipefd_ptr / rfd // >_<
+    hr_memory_write_u32 (pipefd_ptr +_+ 4) / wfd // >_<
+    cooked 0 >_<
+{owo}
+
+cook pipe_write |d-_-b pipe_idx, d-_-b src_addr, d-_-b len| ~> d-_-b {uwu}
+    vibe (pipe_idx <3 0) ||> (pipe_idx <=/3 MAX_PIPES) {uwu}
+        cooked ERR_EBADF >_<
+    {owo}
+    fr d-_-b p_base ~> MEM_PIPE_TABLE +_+ (pipe_idx *_* PIPE_ENTRY_SIZE) >_<
+    fr d-_-b st ~> hr_memory_read_u32 p_base // >_<
+    vibe st =_= 0 {uwu}
+        cooked ERR_EBADF >_<
+    {owo}
+    fr d-_-b readers ~> hr_memory_read_u32 (p_base +_+ 16) // >_<
+    vibe readers =_= 0 {uwu}
+        cooked ERR_EPIPE >_<
+    {owo}
+    vibe len <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b tail ~> hr_memory_read_u32 (p_base +_+ 8) // >_<
+    fr d-_-b cnt ~> hr_memory_read_u32 (p_base +_+ 12) // >_<
+    fr d-_-b avail ~> PIPE_BUF_SIZE -_- cnt >_<
+    vibe avail <=3 0 {uwu}
+        cooked ERR_EAGAIN >_<
+    {owo}
+    jk d-_-b to_write ~> len >_<
+    vibe to_write </3 avail {uwu}
+        to_write ~> avail >_<
+    {owo}
+    fr d-_-b buf_base ~> MEM_PIPE_BUFFERS +_+ (pipe_idx *_* PIPE_BUF_SIZE) >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 to_write {uwu}
+        fr d-_-b b ~> hr_memory_read_u8 (src_addr +_+ i) // >_<
+        fr d-_-b pos ~> (tail +_+ i) &> 511 >_<
+        hr_memory_write_u8 (buf_base +_+ pos) / b // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    hr_memory_write_u32 (p_base +_+ 8) / ((tail +_+ to_write) &> 511) // >_<
+    hr_memory_write_u32 (p_base +_+ 12) / (cnt +_+ to_write) // >_<
+    cooked to_write >_<
+{owo}
+
+cook pipe_read |d-_-b pipe_idx, d-_-b dst_addr, d-_-b len| ~> d-_-b {uwu}
+    vibe (pipe_idx <3 0) ||> (pipe_idx <=/3 MAX_PIPES) {uwu}
+        cooked ERR_EBADF >_<
+    {owo}
+    fr d-_-b p_base ~> MEM_PIPE_TABLE +_+ (pipe_idx *_* PIPE_ENTRY_SIZE) >_<
+    fr d-_-b st ~> hr_memory_read_u32 p_base // >_<
+    vibe st =_= 0 {uwu}
+        cooked ERR_EBADF >_<
+    {owo}
+    vibe len <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b head ~> hr_memory_read_u32 (p_base +_+ 4) // >_<
+    fr d-_-b cnt ~> hr_memory_read_u32 (p_base +_+ 12) // >_<
+    vibe cnt =_= 0 {uwu}
+        fr d-_-b writers ~> hr_memory_read_u32 (p_base +_+ 20) // >_<
+        vibe writers =_= 0 {uwu}
+            cooked 0 >_< ~//~ EOF: all writers closed
+        {owo}
+        cooked ERR_EAGAIN >_<
+    {owo}
+    jk d-_-b to_read ~> len >_<
+    vibe to_read </3 cnt {uwu}
+        to_read ~> cnt >_<
+    {owo}
+    fr d-_-b buf_base ~> MEM_PIPE_BUFFERS +_+ (pipe_idx *_* PIPE_BUF_SIZE) >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 to_read {uwu}
+        fr d-_-b pos ~> (head +_+ i) &> 511 >_<
+        fr d-_-b b ~> hr_memory_read_u8 (buf_base +_+ pos) // >_<
+        hr_memory_write_u8 (dst_addr +_+ i) / b // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    hr_memory_write_u32 (p_base +_+ 4) / ((head +_+ to_read) &> 511) // >_<
+    hr_memory_write_u32 (p_base +_+ 12) / (cnt -_- to_read) // >_<
+    cooked to_read >_<
+{owo}
+
+cook sys_dup2 |d-_-b pid, d-_-b oldfd, d-_-b newfd| ~> d-_-b {uwu}
+    vibe (oldfd <3 0) ||> (oldfd <=/3 MAX_FDS) {uwu}
+        cooked ERR_EBADF >_<
+    {owo}
+    vibe (newfd <3 0) ||> (newfd <=/3 MAX_FDS) {uwu}
+        cooked ERR_EBADF >_<
+    {owo}
+    fr d-_-b old_addr ~> fd_entry_addr pid / oldfd // >_<
+    vibe old_addr =_= 0 {uwu}
+        cooked ERR_EBADF >_<
+    {owo}
+    fr d-_-b old_t ~> hr_memory_read_u32 old_addr // >_<
+    vibe old_t =_= FD_TYPE_UNUSED {uwu}
+        cooked ERR_EBADF >_<
+    {owo}
+    vibe oldfd =_= newfd {uwu}
+        cooked newfd >_<
+    {owo}
+    fr d-_-b new_t ~> fd_get_type pid / newfd // >_<
+    vibe new_t !_= FD_TYPE_UNUSED {uwu}
+        fd_close pid / newfd // >_<
+    {owo}
+    fr d-_-b new_addr ~> fd_entry_addr pid / newfd // >_<
+    fr d-_-b old_inode ~> hr_memory_read_u32 (old_addr +_+ 4) // >_<
+    fr d-_-b old_off ~> hr_memory_read_u32 (old_addr +_+ 8) // >_<
+    fr d-_-b old_fl ~> hr_memory_read_u32 (old_addr +_+ 12) // >_<
+    fr d-_-b old_cap ~> hr_memory_read_u64 (old_addr +_+ 16) // >_<
+    fr d-_-b old_res ~> hr_memory_read_u64 (old_addr +_+ 24) // >_<
+    hr_memory_write_u32 new_addr / old_t // >_<
+    hr_memory_write_u32 (new_addr +_+ 4) / old_inode // >_<
+    hr_memory_write_u32 (new_addr +_+ 8) / old_off // >_<
+    hr_memory_write_u32 (new_addr +_+ 12) / old_fl // >_<
+    hr_memory_write_u64 (new_addr +_+ 16) / old_cap // >_<
+    hr_memory_write_u64 (new_addr +_+ 24) / old_res // >_<
+    vibe old_t =_= FD_TYPE_PIPE {uwu}
+        vibe (old_inode <=/3 0) &&> (old_inode <3 MAX_PIPES) {uwu}
+            fr d-_-b p_base ~> MEM_PIPE_TABLE +_+ (old_inode *_* PIPE_ENTRY_SIZE) >_<
+            vibe (old_fl &> 1) !_= 0 {uwu}
+                fr d-_-b r_cnt ~> hr_memory_read_u32 (p_base +_+ 16) // >_<
+                hr_memory_write_u32 (p_base +_+ 16) / (r_cnt +_+ 1) // >_<
+            {owo}
+            vibe (old_fl &> 2) !_= 0 {uwu}
+                fr d-_-b w_cnt ~> hr_memory_read_u32 (p_base +_+ 20) // >_<
+                hr_memory_write_u32 (p_base +_+ 20) / (w_cnt +_+ 1) // >_<
+            {owo}
+        {owo}
+    {owo}
+    cooked newfd >_<
+{owo}
+
+cook fd_close_all |d-_-b pid| {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu} cooked >_< {owo}
+    jk d-_-b fd ~> 0 >_<
+    doomscroll fd <3 MAX_FDS {uwu}
+        vibe (fd_get_type pid / fd //) !_= FD_TYPE_UNUSED {uwu}
+            fd_close pid / fd // >_<
+        {owo}
+        fd ~> fd +_+ 1 >_<
+    {owo}
+{owo}
+
+cook fd_clone_table |d-_-b parent_pid, d-_-b child_pid| ~> d-_-b {uwu}
+    vibe (parent_pid <=3 0) ||> (parent_pid <=/3 MAX_PROCS) ||> (child_pid <=3 0) ||> (child_pid <=/3 MAX_PROCS) {uwu}
+        cooked ERR_EBADF >_<
+    {owo}
+    vibe parent_pid =_= child_pid {uwu}
+        cooked 0 >_<
+    {owo}
+    fd_init child_pid // >_<
+    jk d-_-b fd ~> 0 >_<
+    doomscroll fd <3 MAX_FDS {uwu}
+        fr d-_-b src ~> fd_entry_addr parent_pid / fd // >_<
+        fr d-_-b dst ~> fd_entry_addr child_pid / fd // >_<
+        vibe (src !_= 0) &&> (dst !_= 0) {uwu}
+            fr d-_-b ft ~> hr_memory_read_u32 src // >_<
+            vibe ft !_= FD_TYPE_UNUSED {uwu}
+                fr d-_-b finode ~> hr_memory_read_u32 (src +_+ 4) // >_<
+                fr d-_-b foff ~> hr_memory_read_u32 (src +_+ 8) // >_<
+                fr d-_-b ffl ~> hr_memory_read_u32 (src +_+ 12) // >_<
+                fr d-_-b fcap ~> hr_memory_read_u64 (src +_+ 16) // >_<
+                fr d-_-b fres ~> hr_memory_read_u64 (src +_+ 24) // >_<
+                hr_memory_write_u32 dst / ft // >_<
+                hr_memory_write_u32 (dst +_+ 4) / finode // >_<
+                hr_memory_write_u32 (dst +_+ 8) / foff // >_<
+                hr_memory_write_u32 (dst +_+ 12) / ffl // >_<
+                hr_memory_write_u64 (dst +_+ 16) / fcap // >_<
+                hr_memory_write_u64 (dst +_+ 24) / fres // >_<
+                vibe ft =_= FD_TYPE_PIPE {uwu}
+                    vibe (finode <=/3 0) &&> (finode <3 MAX_PIPES) {uwu}
+                        fr d-_-b p_base ~> MEM_PIPE_TABLE +_+ (finode *_* PIPE_ENTRY_SIZE) >_<
+                        vibe (ffl &> 1) !_= 0 {uwu}
+                            hr_memory_write_u32 (p_base +_+ 16) / ((hr_memory_read_u32 (p_base +_+ 16) //) +_+ 1) // >_<
+                        {owo}
+                        vibe (ffl &> 2) !_= 0 {uwu}
+                            hr_memory_write_u32 (p_base +_+ 20) / ((hr_memory_read_u32 (p_base +_+ 20) //) +_+ 1) // >_<
+                        {owo}
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+        fd ~> fd +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+

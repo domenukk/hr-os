@@ -1,0 +1,369 @@
+~//~ ═══════════════════════════════════════════════════════════════════════════
+~//~  boot/src/kernel/vma_fork.hr — VMA Registry, Atomic Refcounts, #PF & Fork
+~//~  Companion module included by kernel/vmo.hr.
+~//~ ═══════════════════════════════════════════════════════════════════════════
+
+~//~ ── VMA Subsystem & Atomic Physical Frame Refcounts ─────────────────────────
+cook vma_create |d-_-b pid, d-_-b vaddr_start, d-_-b vaddr_end, d-_-b vma_type, d-_-b flags, d-_-b file_inode| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (vaddr_end <=3 vaddr_start) {uwu} cooked ERR_EINVAL >_< {owo}
+    vibe ((flags &> VMA_WRITE) !_= 0) &&> ((flags &> VMA_EXEC) !_= 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe (userslice_is_allowed_user_va_range vaddr_start / (vaddr_end -_- vaddr_start) //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    jk d-_-b slot ~> (0 -_- 1) >_<
+    grind vi <-- 0..MAX_VMAS {uwu}
+        vibe (hr_memory_read_u32 (MEM_VMA_TABLE +_+ (vi *_* VMA_ENTRY_SIZE)) //) =_= 0 {uwu}
+            slot ~> vi >_<
+            dip >_<
+        {owo}
+    {owo}
+    vibe slot =_= (0 -_- 1) {uwu} cooked ERR_ENOMEM >_< {owo}
+    fr d-_-b vma_id ~> slot +_+ 1 >_<
+    fr d-_-b entry ~> MEM_VMA_TABLE +_+ (slot *_* VMA_ENTRY_SIZE) >_<
+    hr_memory_write_u32 entry / vma_id // >_<
+    hr_memory_write_u32 (entry +_+ 4) / pid // >_<
+    hr_memory_write_u64 (entry +_+ 8) / vaddr_start // >_<
+    hr_memory_write_u64 (entry +_+ 16) / vaddr_end // >_<
+    hr_memory_write_u16 (entry +_+ 24) / vma_type // >_<
+    hr_memory_write_u16 (entry +_+ 26) / flags // >_<
+    hr_memory_write_u32 (entry +_+ 28) / file_inode // >_<
+    cooked vma_id >_<
+{owo}
+
+cook vma_find |d-_-b pid, d-_-b vaddr| ~> d-_-b {uwu}
+    grind vi <-- 0..MAX_VMAS {uwu}
+        fr d-_-b base ~> MEM_VMA_TABLE +_+ (vi *_* VMA_ENTRY_SIZE) >_<
+        vibe ((hr_memory_read_u32 base //) !_= 0) &&> ((hr_memory_read_u32 (base +_+ 4) //) =_= pid) {uwu}
+            fr d-_-b vstart ~> hr_memory_read_u64 (base +_+ 8) // >_<
+            fr d-_-b vend ~> hr_memory_read_u64 (base +_+ 16) // >_<
+            vibe (vaddr <=/3 vstart) &&> (vaddr <3 vend) {uwu}
+                cooked base >_<
+            {owo}
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook vma_overlaps_other |d-_-b pid, d-_-b vstart, d-_-b vend, d-_-b allow_vmo_id| ~> d-_-b {uwu}
+    grind vi <-- 0..MAX_VMAS {uwu}
+        fr d-_-b base ~> MEM_VMA_TABLE +_+ (vi *_* VMA_ENTRY_SIZE) >_<
+        vibe ((hr_memory_read_u32 base //) !_= 0) &&> ((hr_memory_read_u32 (base +_+ 4) //) =_= pid) {uwu}
+            fr d-_-b es ~> hr_memory_read_u64 (base +_+ 8) // >_<
+            fr d-_-b ee ~> hr_memory_read_u64 (base +_+ 16) // >_<
+            fr d-_-b evmo ~> hr_memory_read_u32 (base +_+ 28) // >_<
+            vibe (vstart <3 ee) &&> (vend </3 es) {uwu}
+                vibe (allow_vmo_id <=3 0) ||> (evmo !_= allow_vmo_id) ||> (es !_= vstart) ||> (ee !_= vend) {uwu}
+                    cooked 1 >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook vma_overlaps |d-_-b pid, d-_-b vstart, d-_-b vend| ~> d-_-b {uwu}
+    cooked vma_overlaps_other pid / vstart / vend / 0 // >_<
+{owo}
+
+cook vma_destroy_all |d-_-b pid| {uwu}
+    grind vi <-- 0..MAX_VMAS {uwu}
+        fr d-_-b base ~> MEM_VMA_TABLE +_+ (vi *_* VMA_ENTRY_SIZE) >_<
+        vibe (hr_memory_read_u32 (base +_+ 4) //) =_= pid {uwu}
+            hr_memory_write_u32 base / 0 // >_<
+            hr_memory_write_u32 (base +_+ 4) / 0 // >_<
+        {owo}
+    {owo}
+{owo}
+
+cook frame_refcount_slot_idx |d-_-b phys| ~> d-_-b {uwu}
+    vibe (phys <=/3 FRAME_REFCOUNT_MIN_PHYS) &&> (phys <3 FRAME_REFCOUNT_MAX_PHYS) {uwu}
+        cooked (phys -_- FRAME_REFCOUNT_MIN_PHYS) /_/ PAGE_SIZE_4K >_<
+    {owo}
+    vibe (phys <=/3 0) &&> (phys <3 425684992) {uwu}
+        cooked 131072 +_+ (phys /_/ PAGE_SIZE_4K) >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook frame_refcount_get |d-_-b phys| ~> d-_-b {uwu}
+    vibe phys <3 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b idx ~> frame_refcount_slot_idx phys // >_<
+    vibe (idx <=/3 0) &&> (idx <3 FRAME_REFCOUNT_MAX_ENTRIES) {uwu}
+        cooked hr_memory_read_u32 (MEM_FRAME_REFCOUNT +_+ (idx *_* FRAME_REFCOUNT_ENTRY_SIZE)) // >_<
+    {owo}
+    fr d-_-b pfn_base ~> pfndb_get_entry phys // >_<
+    vibe pfn_base !_= 0 {uwu}
+        cooked hr_memory_read_u32 (pfn_base +_+ PFN_OFF_REFCOUNT) // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook frame_refcount_sync_pfndb |d-_-b phys, d-_-b count| {uwu}
+    fr d-_-b pfn_base ~> pfndb_get_entry phys // >_<
+    vibe pfn_base !_= 0 {uwu}
+        hr_memory_write_u32 (pfn_base +_+ PFN_OFF_REFCOUNT) / count // >_<
+        vibe count <=3 0 {uwu}
+            hr_memory_write_u32 (pfn_base +_+ PFN_OFF_FLAGS) / PFN_FREE // >_<
+        {owo} hold (hr_memory_read_u32 (pfn_base +_+ PFN_OFF_FLAGS) //) =_= PFN_FREE {uwu}
+            hr_memory_write_u32 (pfn_base +_+ PFN_OFF_FLAGS) / PFN_ACTIVE // >_<
+        {owo}
+    {owo}
+{owo}
+
+cook frame_refcount_set |d-_-b phys, d-_-b count| {uwu}
+    vibe phys <3 0 {uwu} cooked >_< {owo}
+    frame_refcount_sync_pfndb phys / count // >_<
+    fr d-_-b idx ~> frame_refcount_slot_idx phys // >_<
+    vibe (idx <=/3 0) &&> (idx <3 FRAME_REFCOUNT_MAX_ENTRIES) {uwu}
+        hr_memory_write_u32 (MEM_FRAME_REFCOUNT +_+ (idx *_* FRAME_REFCOUNT_ENTRY_SIZE)) / count // >_<
+    {owo}
+{owo}
+
+~//~ Atomic physical frame refcount increment/decrement via runtime_nostd FFI!
+cook frame_refcount_inc |d-_-b phys| ~> d-_-b {uwu}
+    vibe phys <3 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b next_c ~> hr_frame_ref_inc phys // >_<
+    frame_refcount_sync_pfndb phys / next_c // >_<
+    cooked next_c >_<
+{owo}
+
+cook frame_refcount_dec |d-_-b phys| ~> d-_-b {uwu}
+    vibe phys <3 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b next_c ~> hr_frame_ref_dec phys // >_<
+    frame_refcount_sync_pfndb phys / next_c // >_<
+    cooked next_c >_<
+{owo}
+
+~//~ ── Page Fault (#PF) Trap Handler & CoW Resolution ──────────────────────────
+cook handle_page_fault_for_pid |d-_-b pid, d-_-b fault_addr, d-_-b error_code, d-_-b rip| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (fault_addr <3 PAGE_SIZE_4K) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (fault_addr <=/3 USER_GUARD_VADDR) &&> (fault_addr <3 (USER_GUARD_VADDR +_+ PAGE_SIZE_4K)) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (pager_dispatch_fault pid / fault_addr / error_code / rip //) =_= 1 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b vma_base ~> vma_find pid / fault_addr // >_<
+    vibe vma_base =_= 0 {uwu} cooked (0 -_- 1) >_< {owo}
+
+    fr d-_-b vma_type ~> hr_memory_read_u16 (vma_base +_+ 24) // >_<
+    fr d-_-b vma_flags ~> hr_memory_read_u16 (vma_base +_+ 26) // >_<
+    fr d-_-b slot ~> proc_alloc_pml4_slot pid // >_<
+    vibe (slot <3 0) ||> (slot <=/3 MAX_USER_PML4) {uwu} cooked (0 -_- 1) >_< {owo}
+    fr d-_-b pml4 ~> MEM_USER_PML4_POOL +_+ (slot *_* PAGE_SIZE_4K) >_<
+    fr d-_-b page_vaddr ~> fault_addr &> PAGE_MASK_4K >_<
+
+    vibe (error_code &> 1) =_= 0 {uwu}
+        vibe ((vma_flags &> VMA_LAZY) !_= 0) ||> (vma_type =_= VMA_TYPE_STACK) {uwu}
+            fr d-_-b phys ~> hr_buddy_alloc MEM_BUDDY_METADATA / 0 // >_<
+            vibe phys =_= 0 {uwu} cooked (0 -_- 1) >_< {owo}
+            vmo_zero_bytes phys / PAGE_SIZE_4K // >_<
+            frame_refcount_set phys / 1 // >_<
+            jk d-_-b pte_flags ~> PTE_USER_RO >_<
+            vibe vma_type =_= VMA_TYPE_STACK {uwu}
+                pte_flags ~> PTE_USER_RW >_<
+            {owo} hold (vma_flags &> VMA_EXEC) !_= 0 {uwu}
+                pte_flags ~> PTE_USER_RX >_<
+            {owo} hold (vma_flags &> VMA_WRITE) !_= 0 {uwu}
+                pte_flags ~> PTE_USER_RW >_<
+            {owo}
+            hr_page_map pml4 / page_vaddr / phys / pte_flags / MEM_BUDDY_METADATA // >_<
+            hr_tlb_flush_range page_vaddr / PAGE_SIZE_4K // >_<
+            cooked 0 >_<
+        {owo}
+    {owo}
+
+    vibe (vma_flags &> VMA_COW) !_= 0 {uwu}
+        fr d-_-b pte ~> hr_page_get_pte pml4 / page_vaddr // >_<
+        vibe (pte &> PTE_PRESENT) !_= 0 {uwu}
+            fr d-_-b phys_frame ~> pte &> PTE_PHYS_ADDR_MASK >_<
+            fr d-_-b ref_cnt ~> frame_refcount_get phys_frame // >_<
+            fr d-_-b vma_start ~> hr_memory_read_u64 (vma_base +_+ 8) // >_<
+            fr d-_-b vma_vmo_id ~> hr_memory_read_u32 (vma_base +_+ 28) // >_<
+            fr d-_-b page_idx ~> (page_vaddr -_- vma_start) /_/ PAGE_SIZE_4K >_<
+            jk d-_-b must_copy ~> 0 >_<
+            vibe ref_cnt </3 1 {uwu} must_copy ~> 1 >_< {owo}
+            vibe (vma_vmo_id </3 0) &&> (vma_vmo_id <=3 MAX_VMOS) {uwu}
+                fr d-_-b vmo_eb ~> vmo_find_entry vma_vmo_id // >_<
+                vibe vmo_eb !_= 0 {uwu}
+                    vibe ((hr_memory_read_u32 (vmo_eb +_+ 24) //) &> VMO_FLAG_WRITABLE) =_= 0 {uwu}
+                        cooked (0 -_- 1) >_<
+                    {owo}
+                {owo}
+                vibe (vmo_radix_lookup vma_vmo_id / page_idx //) =_= 0 {uwu}
+                    must_copy ~> 1 >_<
+                {owo}
+            {owo}
+            vibe must_copy =_= 0 {uwu}
+                hr_page_map pml4 / page_vaddr / phys_frame / PTE_USER_RW / MEM_BUDDY_METADATA // >_<
+                hr_tlb_flush_range page_vaddr / PAGE_SIZE_4K // >_<
+                cooked 0 >_<
+            {owo}
+            fr d-_-b new_phys ~> hr_buddy_alloc MEM_BUDDY_METADATA / 0 // >_<
+            vibe new_phys =_= 0 {uwu} cooked (0 -_- 1) >_< {owo}
+            hr_memcpy new_phys / phys_frame / PAGE_SIZE_4K // >_<
+            frame_refcount_dec phys_frame // >_<
+            frame_refcount_set new_phys / 1 // >_<
+            vibe (vma_vmo_id </3 0) &&> (vma_vmo_id <=3 MAX_VMOS) {uwu}
+                fr d-_-b p_cbase ~> vmo_clone_entry_base vma_vmo_id // >_<
+                vibe (p_cbase !_= 0) &&> ((hr_memory_read_u32 (p_cbase +_+ VMO_CLONE_OFF_CHILD_COUNT) //) </3 0) {uwu}
+                    fr d-_-b byte_off ~> page_idx *_* PAGE_SIZE_4K >_<
+                    grind cvi <-- 0..MAX_VMOS {uwu}
+                        fr d-_-b cv_id ~> cvi +_+ 1 >_<
+                        fr d-_-b cv_cb ~> vmo_clone_entry_base cv_id // >_<
+                        vibe (hr_memory_read_u32 (cv_cb +_+ VMO_CLONE_OFF_PARENT_ID) //) =_= vma_vmo_id {uwu}
+                            fr d-_-b cv_off ~> hr_memory_read_u64 (cv_cb +_+ VMO_CLONE_OFF_PARENT_OFFSET) // >_<
+                            fr d-_-b cv_eb ~> vmo_find_entry cv_id // >_<
+                            vibe (cv_eb !_= 0) &&> (byte_off <=/3 cv_off) {uwu}
+                                fr d-_-b cv_sz ~> hr_memory_read_u64 (cv_eb +_+ 8) // >_<
+                                fr d-_-b cv_pg ~> (byte_off -_- cv_off) /_/ PAGE_SIZE_4K >_<
+                                vibe (cv_sz </3 0) &&> (cv_pg <3 ((cv_sz +_+ 4095) /_/ PAGE_SIZE_4K)) &&> ((vmo_radix_lookup cv_id / cv_pg //) =_= 0) {uwu}
+                                    vmo_radix_insert cv_id / cv_pg / phys_frame // >_<
+                                {owo}
+                            {owo}
+                        {owo}
+                    {owo}
+                {owo}
+                vmo_radix_insert vma_vmo_id / page_idx / new_phys // >_<
+            {owo}
+            hr_page_map pml4 / page_vaddr / new_phys / PTE_USER_RW / MEM_BUDDY_METADATA // >_<
+            hr_tlb_flush_range page_vaddr / PAGE_SIZE_4K // >_<
+            cooked 0 >_<
+        {owo}
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook handle_page_fault |d-_-b fault_addr, d-_-b error_code, d-_-b rip| ~> d-_-b {uwu}
+    cooked handle_page_fault_for_pid (syscall_current_pid //) / fault_addr / error_code / rip // >_<
+{owo}
+
+~//~ ── Copy-on-Write Process Cloning (SYS_FORK: VMA_COW on BOTH parent & child!) ──
+cook fork_inherit_job |d-_-b parent_pid, d-_-b child_pid, d-_-b rollback| ~> d-_-b {uwu}
+    fr d-_-b p_job ~> hr_memory_read_u32 (MEM_PROC_JOB_MAP +_+ (parent_pid *_* 4)) // >_<
+    vibe p_job =_= 0 {uwu} cooked 0 >_< {owo}
+    jk d-_-b jid ~> p_job >_<
+    jk d-_-b jd ~> 0 >_<
+    vibe rollback !_= 0 {uwu}
+        doomscroll (jid </3 0) &&> (jid <=3 64) &&> (jd <3 16) {uwu}
+            fr d-_-b jb ~> MEM_JOB_CONTAINER_TABLE +_+ ((jid -_- 1) *_* 64) >_<
+            fr d-_-b ap ~> hr_memory_read_u32 (jb +_+ JCONT_OFF_ACTIVE_PROCS) // >_<
+            vibe ap </3 0 {uwu} hr_memory_write_u32 (jb +_+ JCONT_OFF_ACTIVE_PROCS) / (ap -_- 1) // >_< {owo}
+            jid ~> hr_memory_read_u32 (jb +_+ JCONT_OFF_PARENT_ID) // >_<
+            jd ~> jd +_+ 1 >_<
+        {owo}
+        hr_memory_write_u32 (MEM_PROC_JOB_MAP +_+ (child_pid *_* 4)) / 0 // >_<
+        cooked 0 >_<
+    {owo}
+    doomscroll (jid </3 0) &&> (jid <=3 64) &&> (jd <3 16) {uwu}
+        fr d-_-b cb ~> MEM_JOB_CONTAINER_TABLE +_+ ((jid -_- 1) *_* 64) >_<
+        vibe (hr_memory_read_u32 (cb +_+ JCONT_OFF_STATE) //) =_= JCONT_STATE_KILLED {uwu} cooked ERR_EPERM >_< {owo}
+        fr d-_-b mp ~> hr_memory_read_u32 (cb +_+ JCONT_OFF_MAX_PROCS) // >_<
+        vibe (mp </3 0) &&> ((hr_memory_read_u32 (cb +_+ JCONT_OFF_ACTIVE_PROCS) //) <=/3 mp) {uwu} cooked ERR_ENOMEM >_< {owo}
+        jid ~> hr_memory_read_u32 (cb +_+ JCONT_OFF_PARENT_ID) // >_<
+        jd ~> jd +_+ 1 >_<
+    {owo}
+    jid ~> p_job >_<
+    jd ~> 0 >_<
+    doomscroll (jid </3 0) &&> (jid <=3 64) &&> (jd <3 16) {uwu}
+        fr d-_-b cb ~> MEM_JOB_CONTAINER_TABLE +_+ ((jid -_- 1) *_* 64) >_<
+        hr_memory_write_u32 (cb +_+ JCONT_OFF_ACTIVE_PROCS) / ((hr_memory_read_u32 (cb +_+ JCONT_OFF_ACTIVE_PROCS) //) +_+ 1) // >_<
+        jid ~> hr_memory_read_u32 (cb +_+ JCONT_OFF_PARENT_ID) // >_<
+        jd ~> jd +_+ 1 >_<
+    {owo}
+    hr_memory_write_u32 (MEM_PROC_JOB_MAP +_+ (child_pid *_* 4)) / p_job // >_<
+    cooked 0 >_<
+{owo}
+
+cook fork_abort_child |d-_-b parent_pid, d-_-b child_pid, d-_-b undo_job| {uwu}
+    vibe undo_job !_= 0 {uwu} fork_inherit_job parent_pid / child_pid / 1 // >_< {owo}
+    sandbox_cleanup child_pid // >_<
+    fd_close_all child_pid // >_<
+    fr d-_-b cbase ~> proc_find_base child_pid // >_<
+    vibe cbase !_= 0 {uwu}
+        hr_memory_write_u32 (cbase +_+ 4) / PROC_STATE_UNUSED // >_<
+        hr_memory_write_u32 cbase / 0 // >_<
+        hr_memory_write_u32 (MEM_PID_SLOT_MAP +_+ ((child_pid &> 63) *_* 4)) / 0 // >_<
+    {owo}
+{owo}
+
+cook sys_fork |d-_-b parent_pid| ~> d-_-b {uwu}
+    vibe (parent_pid <=3 0) ||> (parent_pid <=/3 MAX_PROCS) {uwu} cooked ERR_EINVAL >_< {owo}
+    fr d-_-b child_pid ~> proc_create {{fork_child}} // >_<
+    vibe child_pid <=3 0 {uwu} cooked ERR_EPERM >_< {owo}
+    proc_set_parent child_pid / parent_pid // >_<
+    vibe (sandbox_clone_to_child parent_pid / child_pid //) <3 0 {uwu}
+        fork_abort_child parent_pid / child_pid / 0 // >_<
+        cooked ERR_ENOMEM >_<
+    {owo}
+    fr d-_-b job_rc ~> fork_inherit_job parent_pid / child_pid / 0 // >_<
+    vibe job_rc <3 0 {uwu}
+        fork_abort_child parent_pid / child_pid / 0 // >_<
+        cooked job_rc >_<
+    {owo}
+    fd_clone_table parent_pid / child_pid // >_<
+    fr d-_-b child_slot ~> pml4_alloc_slot // >_<
+    vibe child_slot =_= (0 -_- 1) {uwu}
+        fork_abort_child parent_pid / child_pid / 1 // >_<
+        cooked ERR_ENOMEM >_<
+    {owo}
+    fr d-_-b child_pml4 ~> hr_pml4_create MEM_USER_PML4_POOL / child_slot // >_<
+    vibe child_pml4 =_= 0 {uwu}
+        pml4_free_slot child_slot // >_<
+        fork_abort_child parent_pid / child_pid / 1 // >_<
+        cooked ERR_ENOMEM >_<
+    {owo}
+    proc_set_pml4_slot child_pid / child_slot // >_<
+    fr d-_-b parent_slot ~> proc_alloc_pml4_slot parent_pid // >_<
+    vibe (parent_slot <3 0) ||> (parent_slot <=/3 MAX_USER_PML4) {uwu}
+        hr_pml4_destroy child_pml4 / MEM_BUDDY_METADATA // >_<
+        pml4_free_slot child_slot // >_<
+        proc_set_pml4_slot child_pid / NO_PML4_SLOT_U32 // >_<
+        fork_abort_child parent_pid / child_pid / 1 // >_<
+        cooked ERR_ENOMEM >_<
+    {owo}
+    fr d-_-b parent_pml4 ~> MEM_USER_PML4_POOL +_+ (parent_slot *_* PAGE_SIZE_4K) >_<
+
+    grind vi <-- 0..MAX_VMAS {uwu}
+        fr d-_-b base ~> MEM_VMA_TABLE +_+ (vi *_* VMA_ENTRY_SIZE) >_<
+        vibe ((hr_memory_read_u32 base //) !_= 0) &&> ((hr_memory_read_u32 (base +_+ 4) //) =_= parent_pid) {uwu}
+            fr d-_-b vstart ~> hr_memory_read_u64 (base +_+ 8) // >_<
+            fr d-_-b vend ~> hr_memory_read_u64 (base +_+ 16) // >_<
+            fr d-_-b vtype ~> hr_memory_read_u16 (base +_+ 24) // >_<
+            fr d-_-b vflags ~> hr_memory_read_u16 (base +_+ 26) // >_<
+            fr d-_-b finode ~> hr_memory_read_u32 (base +_+ 28) // >_<
+            jk d-_-b new_flags ~> vflags >_<
+            vibe (vflags &> VMA_WRITE) !_= 0 {uwu}
+                new_flags ~> vflags |> VMA_COW >_<
+                ~//~ Mark BOTH parent AND child VMAs VMA_COW so parent write faults CoW-copy safely!
+                hr_memory_write_u16 (base +_+ 26) / new_flags // >_<
+            {owo}
+            vma_create child_pid / vstart / vend / vtype / new_flags / finode // >_<
+
+            jk d-_-b va ~> vstart >_<
+            doomscroll va <3 vend {uwu}
+                fr d-_-b pte ~> hr_page_get_pte parent_pml4 / va // >_<
+                vibe (pte &> PTE_PRESENT) !_= 0 {uwu}
+                    fr d-_-b phys_frame ~> pte &> PTE_PHYS_ADDR_MASK >_<
+                    jk d-_-b cow_flags ~> PTE_USER_RO >_<
+                    vibe (vflags &> VMA_EXEC) !_= 0 {uwu}
+                        cow_flags ~> PTE_USER_RX >_<
+                    {owo} hold (vflags &> VMA_WRITE) !_= 0 {uwu}
+                        cow_flags ~> PTE_USER_RO |> PTE_COW >_<
+                    {owo}
+                    hr_page_map parent_pml4 / va / phys_frame / cow_flags / MEM_BUDDY_METADATA // >_<
+                    hr_page_map child_pml4 / va / phys_frame / cow_flags / MEM_BUDDY_METADATA // >_<
+                    frame_refcount_inc phys_frame // >_<
+                    hr_tlb_flush_range va / PAGE_SIZE_4K // >_<
+                {owo}
+                va ~> va +_+ PAGE_SIZE_4K >_<
+            {owo}
+        {owo}
+    {owo}
+    hr_broadcast_tlb_flush // >_<
+    cooked child_pid >_<
+{owo}

@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>HR-OS Servo E2E Media & Layout Test Suite</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'DejaVu Sans', sans-serif;
+    margin: 0;
+    padding: 0;
+    background-color: #0f172a;
+    color: #f8fafc;
+    line-height: 1.5;
+  }
+  .header-banner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #1e293b;
+    border-bottom: 3px solid #38bdf8;
+    padding: 12px 24px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 20px;
+    font-weight: bold;
+    color: #38bdf8;
+  }
+  .brand-badge {
+    background: #0284c7;
+    color: #ffffff;
+    padding: 4px 12px;
+    border-radius: 6px;
+    font-size: 14px;
+  }
+  .nav-controls {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .input-text {
+    background: #334155;
+    border: 1px solid #475569;
+    color: #ffffff;
+    padding: 6px 12px;
+    border-radius: 4px;
+    font-size: 14px;
+  }
+  .btn-primary {
+    background-color: #0284c7;
+    color: #ffffff;
+    border: none;
+    padding: 8px 16px;
+    border-radius: 4px;
+    font-weight: bold;
+    cursor: pointer;
+    font-size: 14px;
+  }
+  .btn-secondary {
+    background-color: #f8f9fa;
+    color: #1e293b;
+    border: 1px solid #cbd5e1;
+    padding: 8px 16px;
+    border-radius: 4px;
+    font-weight: bold;
+    font-size: 14px;
+  }
+  .main-container {
+    padding: 24px;
+    max-width: 1000px;
+    margin: 0 auto;
+  }
+  .grid-layout {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+    margin-top: 20px;
+  }
+  .card {
+    background-color: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 10px;
+    padding: 20px;
+    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3);
+  }
+  .card h2 {
+    margin-top: 0;
+    font-size: 18px;
+    color: #38bdf8;
+    border-bottom: 2px solid #334155;
+    padding-bottom: 8px;
+  }
+  .card p {
+    color: #94a3b8;
+    font-size: 14px;
+  }
+  .media-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-top: 12px;
+  }
+  .media-item {
+    text-align: center;
+    font-size: 12px;
+    color: #cbd5e1;
+  }
+  .media-item img, .media-item svg {
+    border-radius: 6px;
+    border: 2px solid #475569;
+    background: #0f172a;
+    padding: 4px;
+  }
+  .status-box {
+    background-color: #334155;
+    border-left: 4px solid #e94560;
+    padding: 12px 16px;
+    border-radius: 4px;
+    margin-top: 16px;
+    font-weight: bold;
+  }
+  .badge-success {
+    background-color: #10b981;
+    color: #064e3b;
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: bold;
+    display: inline-block;
+  }
+  .full-width-card {
+    grid-column: 1 / -1;
+    background-color: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 10px;
+    padding: 20px;
+    margin-top: 10px;
+  }
+</style>
+</head>
+<body>
+
+  <header class="header-banner">
+    <div class="brand">
+      <span class="brand-badge">HR-OS</span>
+      <span>Servo Visual Parity Suite</span>
+    </div>
+    <div class="nav-controls">
+      <input type="text" class="input-text" value="http://10.0.2.2:8000/test_media_page.html" id="url-input">
+      <input type="button" class="btn-primary" value="Navigate" id="btn-nav">
+      <button class="btn-secondary" id="btn-sec">Settings</button>
+    </div>
+  </header>
+
+  <main class="main-container">
+    <h1>Desktop-Grade Visual & E2E Verification Page</h1>
+    <p>Validating CSS Layouts, Custom Typography, Inlined/Remote Media, and JavaScript Engine Execution.</p>
+
+    <div class="grid-layout">
+      <!-- Card 1: Layout & Typography -->
+      <div class="card">
+        <h2>1. CSS Grid & Typography</h2>
+        <p>Testing anti-aliased font rendering, grid positioning, card background colors (#1e293b), and borders.</p>
+        <div style="background-color: #0284c7; color: #ffffff; padding: 10px; border-radius: 6px; margin-top: 10px; font-weight: bold;">
+          Flexbox & Colored Containers OK
+        </div>
+        <div style="margin-top: 12px; font-size: 13px; color: #e2e8f0;">
+          Font Family: <strong>DejaVu Sans, sans-serif</strong>
+        </div>
+      </div>
+
+      <!-- Card 2: Media & Graphics -->
+      <div class="card">
+        <h2>2. Media & SVG Graphics</h2>
+        <p>Testing inlined Base64 PNGs, remote image assets, and SVG icons.</p>
+        <div class="media-row">
+          <div class="media-item">
+            <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAABcklEQVR4nNXaPU7EMBCG4TeWKCm4CSUNV+A+cAEuBdVeYG9CQYNEAcUiYJ1kYzvz+1WxZEvzaMaVM32+XAHA/fROwpTfr8PXtWMdwyn/FxkNpZqcdIbCbPpzGX5GKK/h7w4kNZxd4oyGUq3TGWoA2QwLAFIZlgHkMawCSGK4BCCDYQNAeMM2gNiG6e71o3FrVffb8618OQA8PB3aNzd14JSqDzePx/azeukAENLQB2A2Oe6GbgDBDCMAIhkGAYQxjAOIYdgFIIBhLwBvgwAAV4MMAD+DGAAngyQAD4MwAHODPABbgwoAQ4MWACuDIgATgy4AfYM6AGWDBQBNgxEANYMdAB2DKQAFgzUAaYMDAFGDDwA5gxsAIYMnAAmDM4DdBn8AM0PX+0MIADsMHQ8cBqnqbvkHK0oHThl4y4oFoN8QDkCnISKAHkNQAM2GuADaDKEBNBiiA9gyJABw0ZADwLohDYAVQyYAS4ZkAGaGfADODd94isBFBRmDygAAAABJRU5ErkJggg==" width="48" height="48" alt="Base64 PNG">
+            <div>Inline PNG</div>
+          </div>
+          <div class="media-item">
+            <img src="logo.png" width="48" height="48" alt="Remote Logo">
+            <div>Remote Logo</div>
+          </div>
+          <div class="media-item">
+            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <path d="M12 8v4l3 3"></path>
+            </svg>
+            <div>Inline SVG</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 3: Dynamic JavaScript Execution -->
+      <div class="full-width-card">
+        <h2>3. Embedded JavaScript DOM Manipulation</h2>
+        <p>Verifying SpiderMonkey JS engine runtime, dynamic element updates, and style mutation.</p>
+        <div id="js-target-box" class="status-box">
+          [JS PENDING] Waiting for SpiderMonkey DOM execution...
+        </div>
+        <div style="margin-top: 12px; display: flex; justify-content: space-between; align-items: center;">
+          <span id="js-status-badge" class="badge-success" style="background-color: #ef4444; color: #ffffff;">JS Initializing</span>
+          <span style="font-size: 12px; color: #94a3b8;">SpiderMonkey Servo Integration</span>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    // Embedded JavaScript DOM manipulations
+    console.log("Starting SpiderMonkey DOM Manipulation Test...");
+    var targetBox = document.getElementById('js-target-box');
+    var statusBadge = document.getElementById('js-status-badge');
+    var navInput = document.getElementById('url-input');
+
+    if (targetBox) {
+      targetBox.innerHTML = "✨ [JS VERIFIED] Dynamic DOM Manipulation Succeeded! SpiderMonkey engine is fully operational. ✨";
+      targetBox.style.backgroundColor = "#065f46";
+      targetBox.style.borderLeftColor = "#34d399";
+      targetBox.style.color = "#ecfdf5";
+    }
+
+    if (statusBadge) {
+      statusBadge.textContent = "JS EXECUTION ACTIVE";
+      statusBadge.style.backgroundColor = "#10b981";
+      statusBadge.style.color = "#064e3b";
+    }
+
+    if (navInput) {
+      navInput.style.borderColor = "#38bdf8";
+    }
+  </script>
+</body>
+</html>

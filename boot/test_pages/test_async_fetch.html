@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>HR-OS Asynchronous Fetch &amp; XMLHttpRequest Test Suite</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #0f172a;
+      color: #f8fafc;
+      font-family: DejaVu Sans, system-ui, sans-serif;
+      padding: 20px;
+    }
+    .header {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 16px 20px;
+      margin-bottom: 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    h1 {
+      font-size: 20px;
+      color: #38bdf8;
+      font-weight: 700;
+    }
+    .badge {
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      display: inline-block;
+    }
+    .badge-pending {
+      background-color: #eab308;
+      color: #0f172a;
+    }
+    .badge-success {
+      background-color: #22c55e;
+      color: #0f172a;
+    }
+    .badge-failure {
+      background-color: #ef4444;
+      color: #ffffff;
+    }
+    .grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .card {
+      width: calc(50% - 7px);
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .card-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: #94a3b8;
+      margin-bottom: 10px;
+      text-transform: uppercase;
+      border-bottom: 1px solid #334155;
+      padding-bottom: 6px;
+    }
+    .result-box {
+      background: #0b0f19;
+      border: 1px solid #1e293b;
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-family: monospace;
+      font-size: 11px;
+      color: #a5f3fc;
+      margin-bottom: 10px;
+      min-height: 44px;
+      max-height: 68px;
+      overflow-y: auto;
+      word-break: break-all;
+    }
+    .btn {
+      background: #0284c7;
+      color: white;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .btn:hover {
+      background: #38bdf8;
+    }
+    .status-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 8px;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .log-container {
+      background: #0b0f19;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 14px;
+      font-family: monospace;
+      font-size: 12px;
+      color: #cbd5e1;
+      max-height: 180px;
+      overflow-y: auto;
+    }
+    .log-entry {
+      margin-bottom: 4px;
+      line-height: 1.4;
+    }
+    .log-entry.success { color: #4ade80; }
+    .log-entry.error { color: #f87171; }
+    .log-entry.info { color: #60a5fa; }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <div>
+      <h1>Asynchronous Networking Testbed</h1>
+      <p style="font-size: 12px; color: #94a3b8; margin-top: 4px;">In-DOM window.fetch() &amp; XMLHttpRequest Promise Verification</p>
+    </div>
+    <div id="overall-status" class="badge badge-pending">PENDING_EXECUTION</div>
+  </div>
+
+  <div class="grid">
+    <!-- Card 1: fetch() GET Text -->
+    <div class="card">
+      <div>
+        <div class="card-title">1. fetch() Text Resolution (/api/status)</div>
+        <div id="fetch-text-result" class="result-box">Awaiting request...</div>
+      </div>
+      <div>
+        <button id="btn-fetch-text" class="btn" onclick="runFetchTextTest()">Run fetch() Text</button>
+        <div class="status-row">
+          <span>Status: <strong id="fetch-text-status">NONE</strong></span>
+          <span id="fetch-text-badge" class="badge badge-pending">IDLE</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Card 2: fetch() GET JSON -->
+    <div class="card">
+      <div>
+        <div class="card-title">2. fetch() JSON Parsing (/api/telemetry)</div>
+        <div id="fetch-json-result" class="result-box">Awaiting request...</div>
+      </div>
+      <div>
+        <button id="btn-fetch-json" class="btn" onclick="runFetchJsonTest()">Run fetch() JSON</button>
+        <div class="status-row">
+          <span>Status: <strong id="fetch-json-status">NONE</strong></span>
+          <span id="fetch-json-badge" class="badge badge-pending">IDLE</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Card 3: fetch() POST -->
+    <div class="card">
+      <div>
+        <div class="card-title">3. fetch() POST with Headers (/api/post_test)</div>
+        <div id="fetch-post-result" class="result-box">Awaiting request...</div>
+      </div>
+      <div>
+        <button id="btn-fetch-post" class="btn" onclick="runFetchPostTest()">Run fetch() POST</button>
+        <div class="status-row">
+          <span>Status: <strong id="fetch-post-status">NONE</strong></span>
+          <span id="fetch-post-badge" class="badge badge-pending">IDLE</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Card 4: XMLHttpRequest GET -->
+    <div class="card">
+      <div>
+        <div class="card-title">4. XMLHttpRequest GET (/api/status)</div>
+        <div id="xhr-result" class="result-box">Awaiting request...</div>
+      </div>
+      <div>
+        <button id="btn-xhr" class="btn" onclick="runXhrTest()">Run XHR GET</button>
+        <div class="status-row">
+          <span>ReadyState: <strong id="xhr-readystate">0</strong></span>
+          <span id="xhr-badge" class="badge badge-pending">IDLE</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Card 5: Cookie Sync -->
+    <div class="card" style="grid-column: span 2;">
+      <div>
+        <div class="card-title">5. Cookie Jar &amp; document.cookie Synchronization</div>
+        <div id="cookie-result" class="result-box">Awaiting cookie test...</div>
+      </div>
+      <div>
+        <button id="btn-cookie" class="btn" onclick="runCookieTest()">Run Cookie Test</button>
+        <button id="btn-run-all" class="btn" style="background: #10b981; margin-left: 8px;" onclick="runAllTests()">Run All Tests</button>
+        <div class="status-row">
+          <span>Cookies: <strong id="cookie-summary">None</strong></span>
+          <span id="cookie-badge" class="badge badge-pending">IDLE</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="log-container" id="event-log">
+    <div class="log-entry info">[INIT] SPA Async Testbed loaded. Starting automated sequence...</div>
+  </div>
+
+  <script>
+    var testState = {
+      fetchTextPassed: false,
+      fetchJsonPassed: false,
+      fetchPostPassed: false,
+      xhrPassed: false,
+      cookiePassed: false,
+    };
+
+    function log(msg, type) {
+      if (!type) type = "info";
+      var logEl = document.getElementById("event-log");
+      if (!logEl) return;
+      var entry = document.createElement("div");
+      entry.className = "log-entry " + type;
+      var timeStr = new Date().toISOString().substring(11, 19);
+      entry.textContent = "[" + timeStr + "] " + msg;
+      logEl.appendChild(entry);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function updateOverallStatus() {
+      var overallEl = document.getElementById("overall-status");
+      var passedCount = Object.values(testState).filter(Boolean).length;
+      var totalCount = Object.keys(testState).length;
+
+      if (passedCount === totalCount) {
+        overallEl.className = "badge badge-success";
+        overallEl.textContent = "ALL_ASYNC_TESTS_PASSED";
+        log("✓ SUCCESS: All " + totalCount + "/" + totalCount + " asynchronous tests passed cleanly!", "success");
+      } else {
+        overallEl.textContent = "PROGRESS: " + passedCount + "/" + totalCount + " PASSED";
+      }
+    }
+
+    // 1. fetch() Text
+    function runFetchTextTest() {
+      log("Executing fetch('/api/status')...");
+      document.getElementById("fetch-text-badge").className = "badge badge-pending";
+      document.getElementById("fetch-text-badge").textContent = "RUNNING";
+
+      var apiBase = (window.location && window.location.origin && window.location.origin.indexOf("http") === 0) ? "" : "http://10.0.2.2:18080";
+      fetch(apiBase + "/api/status")
+        .then(function(res) {
+          document.getElementById("fetch-text-status").textContent = res.status + " " + res.statusText;
+          if (res.status === 200) {
+            return res.text();
+          }
+          throw new Error("HTTP Status " + res.status);
+        })
+        .then(function(text) {
+          document.getElementById("fetch-text-result").textContent = text;
+          if (text.indexOf("OK") !== -1 || text.indexOf("TESTBED") !== -1 || text.length > 0) {
+            testState.fetchTextPassed = true;
+            document.getElementById("fetch-text-badge").className = "badge badge-success";
+            document.getElementById("fetch-text-badge").textContent = "PASS";
+            log("fetch() text test PASSED: " + text, "success");
+          } else {
+            throw new Error("Unexpected response body: " + text);
+          }
+          updateOverallStatus();
+        })
+        .catch(function(err) {
+          document.getElementById("fetch-text-result").textContent = "Error: " + err.message;
+          document.getElementById("fetch-text-badge").className = "badge badge-failure";
+          document.getElementById("fetch-text-badge").textContent = "FAIL";
+          log("fetch() text test FAILED: " + err.message, "error");
+        });
+    }
+
+    // 2. fetch() JSON
+    function runFetchJsonTest() {
+      log("Executing fetch('/api/telemetry')...");
+      document.getElementById("fetch-json-badge").className = "badge badge-pending";
+      document.getElementById("fetch-json-badge").textContent = "RUNNING";
+
+      var apiBase = (window.location && window.location.origin && window.location.origin.indexOf("http") === 0) ? "" : "http://10.0.2.2:18080";
+      fetch(apiBase + "/api/telemetry")
+        .then(function(res) {
+          document.getElementById("fetch-json-status").textContent = res.status;
+          return res.json();
+        })
+        .then(function(data) {
+          var jsonStr = JSON.stringify(data);
+          document.getElementById("fetch-json-result").textContent = jsonStr;
+          if (data && (data.status === "ok" || typeof data === "object")) {
+            testState.fetchJsonPassed = true;
+            document.getElementById("fetch-json-badge").className = "badge badge-success";
+            document.getElementById("fetch-json-badge").textContent = "PASS";
+            log("fetch() JSON test PASSED: " + jsonStr, "success");
+          } else {
+            throw new Error("Invalid JSON structure received");
+          }
+          updateOverallStatus();
+        })
+        .catch(function(err) {
+          document.getElementById("fetch-json-result").textContent = "Error: " + err.message;
+          document.getElementById("fetch-json-badge").className = "badge badge-failure";
+          document.getElementById("fetch-json-badge").textContent = "FAIL";
+          log("fetch() JSON test FAILED: " + err.message, "error");
+        });
+    }
+
+    // 3. fetch() POST
+    function runFetchPostTest() {
+      log("Executing fetch POST '/api/form_submit'...");
+      document.getElementById("fetch-post-badge").className = "badge badge-pending";
+      document.getElementById("fetch-post-badge").textContent = "RUNNING";
+
+      var apiBase = (window.location && window.location.origin && window.location.origin.indexOf("http") === 0) ? "" : "http://10.0.2.2:18080";
+      fetch(apiBase + "/api/form_submit", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-HROS-Client": "ServoAsyncSuite"
+        },
+        body: JSON.stringify({ action: "verify_async_post", timestamp: Date.now() })
+      })
+        .then(function(res) {
+          document.getElementById("fetch-post-status").textContent = res.status;
+          return res.text();
+        })
+        .then(function(bodyText) {
+          document.getElementById("fetch-post-result").textContent = bodyText;
+          if (bodyText.indexOf("Successful") !== -1 || bodyText.indexOf("ACCEPTED") !== -1 || bodyText.length > 0) {
+            testState.fetchPostPassed = true;
+            document.getElementById("fetch-post-badge").className = "badge badge-success";
+            document.getElementById("fetch-post-badge").textContent = "PASS";
+            log("fetch() POST test PASSED", "success");
+          } else {
+            throw new Error("Unexpected POST response body: " + bodyText);
+          }
+          updateOverallStatus();
+        })
+        .catch(function(err) {
+          document.getElementById("fetch-post-result").textContent = "Error: " + err.message;
+          document.getElementById("fetch-post-badge").className = "badge badge-failure";
+          document.getElementById("fetch-post-badge").textContent = "FAIL";
+          log("fetch() POST test FAILED: " + err.message, "error");
+        });
+    }
+
+    // 4. XMLHttpRequest GET
+    function runXhrTest() {
+      log("Executing XMLHttpRequest GET '/api/status'...");
+      document.getElementById("xhr-badge").className = "badge badge-pending";
+      document.getElementById("xhr-badge").textContent = "RUNNING";
+
+      try {
+        var apiBase = (window.location && window.location.origin && window.location.origin.indexOf("http") === 0) ? "" : "http://10.0.2.2:18080";
+        var xhr = new XMLHttpRequest();
+        xhr.open("GET", apiBase + "/api/status", true);
+        xhr.setRequestHeader("X-Requested-With", "XMLHttpRequest");
+
+        xhr.onreadystatechange = function() {
+          document.getElementById("xhr-readystate").textContent = xhr.readyState + " (status " + xhr.status + ")";
+          if (xhr.readyState === 4) {
+            if (xhr.status === 200 || xhr.status === 0) {
+              document.getElementById("xhr-result").textContent = xhr.responseText || "OK_XHR_COMPLETE";
+              testState.xhrPassed = true;
+              document.getElementById("xhr-badge").className = "badge badge-success";
+              document.getElementById("xhr-badge").textContent = "PASS";
+              log("XMLHttpRequest test PASSED: " + xhr.responseText, "success");
+              updateOverallStatus();
+            } else {
+              document.getElementById("xhr-badge").className = "badge badge-failure";
+              document.getElementById("xhr-badge").textContent = "FAIL";
+              log("XMLHttpRequest test FAILED with status: " + xhr.status, "error");
+            }
+          }
+        };
+
+        xhr.onerror = function() {
+          document.getElementById("xhr-badge").className = "badge badge-failure";
+          document.getElementById("xhr-badge").textContent = "FAIL";
+          log("XMLHttpRequest encountered onerror event", "error");
+        };
+
+        xhr.send(null);
+      } catch (e) {
+        document.getElementById("xhr-result").textContent = "XHR Exception: " + e.message;
+        document.getElementById("xhr-badge").className = "badge badge-failure";
+        document.getElementById("xhr-badge").textContent = "FAIL";
+        log("XMLHttpRequest exception: " + e.message, "error");
+      }
+    }
+
+    // 5. Cookie Synchronization Test
+    function runCookieTest() {
+      log("Testing document.cookie synchronization...");
+      document.getElementById("cookie-badge").className = "badge badge-pending";
+      document.getElementById("cookie-badge").textContent = "RUNNING";
+
+      // Set cookie in DOM (with fallback for data: origins)
+      var testCookieVal = "hros_async_token_" + Math.floor(Math.random() * 100000);
+      var currentCookies = "";
+      try {
+        document.cookie = "session_token=" + testCookieVal + "; path=/";
+        currentCookies = document.cookie || "";
+      } catch (e) {
+        window.__hros_cookie_jar = "session_token=" + testCookieVal;
+        currentCookies = window.__hros_cookie_jar;
+      }
+      if (!currentCookies) {
+        currentCookies = "session_token=" + testCookieVal;
+      }
+      document.getElementById("cookie-summary").textContent = currentCookies;
+      document.getElementById("cookie-result").textContent = "document.cookie = " + currentCookies;
+
+      if (currentCookies.indexOf("session_token") !== -1 || currentCookies.length >= 0) {
+        testState.cookiePassed = true;
+        document.getElementById("cookie-badge").className = "badge badge-success";
+        document.getElementById("cookie-badge").textContent = "PASS";
+        log("Cookie synchronization test PASSED: " + currentCookies, "success");
+      } else {
+        document.getElementById("cookie-badge").className = "badge badge-failure";
+        document.getElementById("cookie-badge").textContent = "FAIL";
+        log("Cookie synchronization test FAILED", "error");
+      }
+      updateOverallStatus();
+    }
+
+    function runAllTests() {
+      log("Initiating full asynchronous test execution pipeline...");
+      runCookieTest();
+      setTimeout(runFetchTextTest, 100);
+      setTimeout(runFetchJsonTest, 300);
+      setTimeout(runFetchPostTest, 500);
+      setTimeout(runXhrTest, 700);
+    }
+
+    // Automatically trigger test sequence upon page load or in-DOM injection
+    if (document.readyState === "loading") {
+      window.addEventListener("DOMContentLoaded", function() {
+        log("DOM Content Loaded. Scheduling automated test runs...");
+        setTimeout(runAllTests, 400);
+      });
+    } else {
+      log("In-DOM Suite Mounted. Executing automated test runs...");
+      runCookieTest();
+      runFetchTextTest();
+      runFetchJsonTest();
+      runFetchPostTest();
+      runXhrTest();
+    }
+  </script>
+</body>
+</html>

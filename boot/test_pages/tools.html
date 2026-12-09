@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Tools Hub</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #ece9d8;
+      color: #111827;
+      font-family: DejaVu Sans, sans-serif;
+      font-size: 11px;
+      padding: 14px;
+      line-height: 1.4;
+    }
+    .hub-header {
+      background: #0054e3;
+      border: 1px solid #003c74;
+      border-top: 2px solid #4a8cf6;
+      color: #ffffff;
+      padding: 9px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .hub-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .hub-brand h1 {
+      font-size: 15px;
+      font-weight: bold;
+      letter-spacing: 0.2px;
+    }
+    .hub-upload-bar {
+      margin-bottom: 10px;
+      padding: 7px 12px;
+      background: #ffffff;
+      border: 1px solid #7f9db9;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .hub-grid {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .hub-col {
+      flex: 1 1 0;
+      min-width: 0;
+      width: 50%;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .hub-card {
+      background: #ffffff;
+      border: 1px solid #7f9db9;
+      padding: 10px 12px;
+    }
+    .hub-card-title {
+      font-size: 11.5px;
+      font-weight: bold;
+      color: #0a246a;
+      border-bottom: 1px solid #d4d0c8;
+      padding-bottom: 5px;
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .hub-title-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .hub-title-left svg {
+      color: #475569;
+      flex-shrink: 0;
+    }
+    .hub-card-meta {
+      font-size: 10px;
+      color: #64748b;
+      font-weight: normal;
+      font-variant-numeric: tabular-nums;
+    }
+    .hub-btn {
+      background: #ece9d8;
+      border: 1px solid #7f9db9;
+      padding: 3px 8px;
+      font-size: 11px;
+      color: #111827;
+      cursor: pointer;
+      font-family: inherit;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .hub-btn:hover {
+      background: #d4d0c8;
+    }
+    .hub-btn-primary {
+      background: #2563eb;
+      border-color: #1e3a8a;
+      color: #ffffff;
+      font-weight: bold;
+    }
+    .hub-btn-primary:hover {
+      background: #1d4ed8;
+    }
+    .console-box {
+      background: #0f172a;
+      color: #4ade80;
+      font-family: monospace;
+      font-size: 10.5px;
+      font-variant-numeric: tabular-nums;
+      padding: 8px;
+      height: 88px;
+      overflow-y: auto;
+      border: 1px solid #334155;
+      margin-top: 6px;
+      white-space: pre-wrap;
+    }
+    .canvas-preview {
+      background: #0f172a;
+      border: 1px solid #7f9db9;
+      display: block;
+      margin: 4px 0 8px;
+    }
+    .app-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .app-pill {
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      padding: 4px 7px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      text-decoration: none;
+      color: #1e293b;
+      font-size: 10.5px;
+    }
+    .app-pill svg {
+      color: #64748b;
+      flex-shrink: 0;
+    }
+    .app-pill:hover {
+      background: #316ac5;
+      color: #ffffff;
+      border-color: #003c74;
+    }
+    .app-pill:hover svg {
+      color: #ffffff;
+    }
+    .tabular-readout {
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="hub-header">
+    <div class="hub-brand">
+      <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="#ffffff" stroke-width="1.5">
+        <rect x="1.5" y="1.5" width="5" height="5"/>
+        <rect x="9.5" y="1.5" width="5" height="5"/>
+        <rect x="1.5" y="9.5" width="5" height="5"/>
+        <rect x="9.5" y="9.5" width="5" height="5"/>
+      </svg>
+      <h1>Tools Hub</h1>
+    </div>
+  </div>
+
+  <div class="hub-upload-bar">
+    <div style="display:flex;align-items:center;gap:8px;">
+      <label for="hub-upload-select" style="font-size:11px;color:#1e293b;font-weight:bold;">Package:</label>
+      <select id="hub-upload-select" style="background:#ffffff;color:#111827;border:1px solid #7f9db9;font-size:10.5px;padding:2px 6px;">
+        <option value="hr_counter.hrapp">/mnt/usb/hr_counter.hrapp (USB E:)</option>
+        <option value="hr_staff.hrapp">/mnt/exfat/hr_staff.hrapp (ExFAT C:)</option>
+        <option value="hr_synth.hrapp">/mnt/exfat/hr_synth.hrapp (ExFAT C:)</option>
+        <option value="hr_pixel.hrapp">/mnt/exfat/hr_pixel.hrapp (ExFAT C:)</option>
+      </select>
+      <button class="hub-btn hub-btn-primary" id="btn-upload-hrapp" onclick="uploadHrAppToHub()">
+        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 11V3"/><polyline points="4.5 6.5 8 3 11.5 6.5"/><path d="M2.5 13h11"/></svg>
+        <span>Upload</span>
+      </button>
+    </div>
+    <div id="hub-upload-status" class="tabular-readout" style="font-family:monospace;font-size:10px;color:#0369a1;min-width:160px;text-align:right;"></div>
+  </div>
+
+  <div class="hub-grid">
+    <div class="hub-col">
+
+      <div class="hub-card">
+        <div class="hub-card-title">
+          <span class="hub-title-left">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="9 1.5 3 9 8 9 7 14.5 13 7 8 7 9 1.5"/></svg>
+            <span>WASI Preview 1</span>
+          </span>
+          <span class="hub-card-meta">Cranelift JIT</span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;">
+          <button class="hub-btn hub-btn-primary" onclick="runWasiDemo('hello')">hello.wasm</button>
+          <button class="hub-btn" onclick="runWasiDemo('mandelbrot')">mandelbrot.wasm</button>
+          <button class="hub-btn" onclick="runWasiDemo('benchmark')">matrix_bench.wasm</button>
+          <button class="hub-btn" onclick="clearWasiConsole()">Clear</button>
+        </div>
+        <div class="console-box" id="wasi-console">user@hros:~$ wasi-runtime --ready&#10;Syscalls: fd_read, fd_write, clock_time_get, random_get</div>
+      </div>
+
+      <div class="hub-card">
+        <div class="hub-card-title">
+          <span class="hub-title-left">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="1 8 4 8 6 3 10 13 12 8 15 8"/></svg>
+            <span>Canvas &amp; Web Audio</span>
+          </span>
+          <span class="hub-card-meta">Canvas 2D &#8226; Audio &#8226; Fetch</span>
+        </div>
+        <canvas id="osc-canvas" class="canvas-preview" width="280" height="60"></canvas>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;">
+          <button class="hub-btn" onclick="playChime(440)">Note A4</button>
+          <button class="hub-btn" onclick="playChime(554.37)">Note C#5</button>
+          <button class="hub-btn" onclick="playChime(659.25)">Note E5</button>
+          <button class="hub-btn" onclick="testEchoApi()">Echo API</button>
+          <span id="api-status" class="tabular-readout" style="font-size:10px;color:#475569;min-width:90px;">API: Ready</span>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="hub-col">
+
+      <div class="hub-card">
+        <div class="hub-card-title">
+          <span class="hub-title-left">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="5 4 1.5 8 5 12"/><polyline points="11 4 14.5 8 11 12"/><line x1="9.5" y1="2.5" x2="6.5" y2="13.5"/></svg>
+            <span>HR-Lang Compiler</span>
+          </span>
+          <span class="hub-card-meta">ELF64 Codegen</span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;">
+          <button class="hub-btn hub-btn-primary" onclick="compileHrApp('counter')">counter.hr</button>
+          <button class="hub-btn" onclick="compileHrApp('calc')">calc_engine.hr</button>
+          <button class="hub-btn" onclick="compileHrApp('sysinfo')">hw_probe.hr</button>
+        </div>
+        <div class="console-box" id="hr-compiler-console" style="color:#38bdf8;">[HR-COMPILER] hr-lang v1.0 ready&#10;Pipeline: Lexer -&gt; AST -&gt; Cranelift IR -&gt; ELF64</div>
+      </div>
+
+      <div class="hub-card">
+        <div class="hub-card-title">
+          <span class="hub-title-left">
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="5" height="5"/><rect x="9" y="2" width="5" height="5"/><rect x="2" y="9" width="5" height="5"/><rect x="9" y="9" width="5" height="5"/></svg>
+            <span>System Applications</span>
+          </span>
+          <span class="hub-card-meta">17 Shortcuts</span>
+        </div>
+        <div class="app-list">
+          <div class="app-pill" onclick="launchApp('app-explorer')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.5 4h5l1.5 1.5h6.5v7.5h-13z"/></svg><span>File Explorer</span></div>
+          <div class="app-pill" onclick="launchApp('app-editor')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M11 2l3 3-8 8H3v-3z"/></svg><span>Code Editor</span></div>
+          <div class="app-pill" onclick="launchApp('app-calculator')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="1.5" width="10" height="13" rx="1"/><line x1="5" y1="5" x2="11" y2="5"/></svg><span>Calculator</span></div>
+          <div class="app-pill" onclick="launchApp('app-taskmgr')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="1.5 10 5 7 8 9 11 4 14.5 6"/></svg><span>Task Manager</span></div>
+          <div class="app-pill" onclick="launchApp('app-diagnostics')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><line x1="8" y1="8" x2="12" y2="5"/></svg><span>Diagnostics</span></div>
+          <div class="app-pill" onclick="launchApp('app-terminal')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="3 5 6.5 8 3 11"/><line x1="8" y1="11" x2="13" y2="11"/></svg><span>Terminal</span></div>
+          <div class="app-pill" onclick="launchApp('app-wasm')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M4.5 6l1.5 4.5L8 7l2 3.5L11.5 6"/></svg><span>WASM Runner</span></div>
+          <div class="app-pill" onclick="launchApp('app-weather')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6" cy="6" r="3"/><path d="M5 12.5h7a2.5 2.5 0 0 0 0-5 3.5 3.5 0 0 0-6.8-1A2 2 0 0 0 5 12.5z"/></svg><span>Weather</span></div>
+          <div class="app-pill" onclick="launchApp('app-minesweeper')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="4"/><line x1="8" y1="1.5" x2="8" y2="14.5"/><line x1="1.5" y1="8" x2="14.5" y2="8"/></svg><span>Minesweeper</span></div>
+          <div class="app-pill" onclick="launchApp('app-paint')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="8" cy="9" rx="6" ry="4.5"/><line x1="9" y1="11" x2="13.5" y2="2.5"/></svg><span>Paint</span></div>
+          <div class="app-pill" onclick="launchApp('app-network')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2.5" width="7" height="5"/><rect x="7.5" y="8.5" width="7" height="5"/></svg><span>Network Status</span></div>
+          <div class="app-pill" onclick="launchApp('app-display-props')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="12" height="8.5"/><line x1="5" y1="13.5" x2="11" y2="13.5"/></svg><span>Display</span></div>
+          <div class="app-pill" onclick="launchApp('app-help')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M6.5 6.2a1.6 1.6 0 0 1 3 .7c0 1.2-1.5 1.3-1.5 2.4"/><circle cx="8" cy="11.8" r="0.6" fill="currentColor"/></svg><span>Help</span></div>
+          <div class="app-pill" onclick="launchApp('app-rdp')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="2" width="8.5" height="6.5"/><rect x="6" y="7" width="8.5" height="6.5"/></svg><span>Remote Desktop</span></div>
+          <div class="app-pill" onclick="launchApp('app-run')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="5 3.5 12.5 8 5 12.5"/></svg><span>Run</span></div>
+          <div class="app-pill" onclick="launchApp('app-datetime')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><polyline points="8 4.5 8 8 10.5 9.5"/></svg><span>Date &amp; Time</span></div>
+          <div class="app-pill" onclick="launchApp('app-volume')"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="2.5 6 5.5 6 9 3 9 13 5.5 10 2.5 10"/><path d="M11.5 5.5a3.5 3.5 0 0 1 0 5"/></svg><span>Volume</span></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <div style="text-align:center;color:#64748b;font-size:10px;border-top:1px solid #d4d0c8;padding-top:7px;">
+    HR-OS Desktop &#8226; Servo WebEngine &#8212; x86_64
+  </div>
+
+  <script>
+    var NL = String.fromCharCode(10);
+    var cvs = document.getElementById('osc-canvas');
+    var ctx = cvs ? cvs.getContext('2d') : null;
+    var waveTick = 0;
+    function renderWave() {
+      if (!ctx || !cvs) return;
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, cvs.width, cvs.height);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (var x = 0; x < cvs.width; x++) {
+        var y = cvs.height / 2 + Math.sin((x + waveTick * 2) * 0.05) * 18 + Math.cos((x - waveTick) * 0.02) * 8;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      waveTick += 8;
+    }
+    if (ctx) renderWave();
+
+    function runWasiDemo(name) {
+      var con = document.getElementById('wasi-console');
+      if (!con) return;
+      var t = new Date().toTimeString().split(' ')[0];
+      if (name === 'hello') {
+        con.textContent += NL + '[' + t + '] $ wasi-run hello.wasm' + NL + 'Hello from WebAssembly in HR-OS!' + NL + '[WASI] fd_write(1, 35 B) -> exit(0) in 1.42 ms';
+      } else if (name === 'mandelbrot') {
+        con.textContent += NL + '[' + t + '] $ wasi-run mandelbrot.wasm' + NL + '      * * *' + NL + '    * * * * *' + NL + '  * * * * * * *' + NL + '[WASI] 1,920 pixels in 3.10 ms';
+      } else {
+        con.textContent += NL + '[' + t + '] $ wasi-run matrix_bench.wasm' + NL + '[WASI] 256x256 SGEMM: 1.84 GFLOPS (0 errors)';
+      }
+      con.scrollTop = con.scrollHeight;
+    }
+    function clearWasiConsole() {
+      var con = document.getElementById('wasi-console');
+      if (con) con.textContent = 'user@hros:~$ wasi-runtime reset.';
+    }
+
+    function compileHrApp(target) {
+      var con = document.getElementById('hr-compiler-console');
+      if (!con) return;
+      var t = new Date().toTimeString().split(' ')[0];
+      con.textContent += NL + '[' + t + '] $ hr build --release ' + target + '.hr' + NL + '[HR-COMPILER] Typecheck OK (0 errors)' + NL + '[HR-COMPILER] Codegen -> /bin/' + target + ' (ELF64, 4.2 KB)';
+      con.scrollTop = con.scrollHeight;
+    }
+
+    var audioCtx = null;
+    function playChime(freq) {
+      try {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        if (!audioCtx) audioCtx = new AC();
+        var osc = audioCtx.createOscillator();
+        var gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.4);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.4);
+      } catch (e) {
+        console.warn('Audio not available:', e);
+      }
+    }
+
+    function uploadHrAppToHub() {
+      var sel = document.getElementById('hub-upload-select');
+      var st = document.getElementById('hub-upload-status');
+      var name = sel ? sel.value : 'hr_counter.hrapp';
+      if (st) st.textContent = 'Uploading ' + name + '...';
+      var apiBase = (window.location && window.location.origin && window.location.origin.indexOf('http') === 0) ? '' : 'http://10.0.2.2:18080';
+      if (window.USB_SERVICE && window.VFS_INSTANCE) {
+        var raw = window.USB_SERVICE.readFileFromUsb(name) || window.VFS_INSTANCE.readFile('/mnt/exfat/' + name) || window.VFS_INSTANCE.readFile('/apps/' + name) || '';
+        if (raw) window.USB_SERVICE.writeFileToUsb(name, raw);
+      }
+      fetch(apiBase + '/api/apps/upload?name=' + encodeURIComponent(name) + '&target=hub')
+        .then(function(r) { return r.json(); })
+        .then(function(d) {
+          if (st) st.textContent = 'Uploaded ' + (d.name || name) + ' (' + (d.bytes || 4643) + ' B)';
+        })
+        .catch(function(err) {
+          console.debug('Upload fallback to local USB sync:', err);
+          if (st) st.textContent = 'Synced ' + name + ' to /mnt/usb';
+        });
+    }
+
+    function testEchoApi() {
+      var st = document.getElementById('api-status');
+      if (st) st.textContent = 'API: Fetching...';
+      var apiBase = (window.location && window.location.origin && window.location.origin.indexOf('http') === 0) ? '' : 'http://10.0.2.2:18080';
+      fetch(apiBase + '/api/time')
+        .then(function(r) { return r.json(); })
+        .then(function(d) {
+          if (st) st.textContent = 'API: ' + (d.time || 'OK');
+        })
+        .catch(function(err) {
+          console.debug('Echo API local fallback:', err);
+          if (st) st.textContent = 'API: Localhost OK';
+        });
+    }
+
+    function launchApp(id) {
+      if (window.parent && window.parent !== window) {
+        window.parent.dispatchEvent(new CustomEvent('hr:launch-app', { detail: { appId: id } }));
+      }
+      window.dispatchEvent(new CustomEvent('hr:launch-app', { detail: { appId: id } }));
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  serial.hr — COM1 serial port driver (OOP via satisfy)
+~//~  For when you need to scream into the void.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax constants >_<
+
+~//~ Factory function — creates a SerialPort handle
+cook serial_create || ~> SerialPort {uwu}
+    ~//~ Initialize COM1 at 115200 baud, 8N1
+    iz_mem8 COM1_IER / 0  // >_<
+    iz_mem8 COM1_LCR / 128  // >_<
+    iz_mem8 COM1_DATA / 1  // >_<
+    iz_mem8 COM1_IER / 0  // >_<
+    iz_mem8 COM1_LCR / 3  // >_<
+    iz_mem8 COM1_FIFO / 199  // >_<
+    iz_mem8 COM1_MCR / 11  // >_<
+
+    cooked SerialPort {| data_port: COM1_DATA, lsr_port: COM1_LSR |} >_<
+{owo}
+
+lock_in SerialPort {uwu}
+    ~//~ Send one byte, waiting for the transmit buffer
+    cook putchar |me, d-_-b c| {uwu}
+        jk d-_-b ready ~> 0 >_<
+        doomscroll ready =_= 0 {uwu}
+            ready ~> can_haz_mem8 (my lsr_port) // &> 32 >_<
+        {owo}
+        iz_mem8 my data_port / c  // >_<
+    {owo}
+
+    ~//~ Write a null-terminated string
+    cook print |me, $_$ msg| {uwu}
+        jk d-_-b addr ~> msg ~~~> d-_-b >_<
+        jk d-_-b c ~> 67 addr >_<
+        doomscroll c !_= 0 {uwu}
+            my putchar c // >_<
+            addr ~> addr +_+ 1 >_<
+            c ~> 67 addr >_<
+        {owo}
+    {owo}
+
+    ~//~ Write a null-terminated string with newline
+    cook println |me, $_$ msg| {uwu}
+        my print msg // >_<
+        my putchar 10 // >_<
+        my putchar 13 // >_<
+    {owo}
+
+    ~//~ Write a number as decimal digits
+    cook print_num |me, d-_-b num| {uwu}
+        jk d-_-b n ~> num >_<
+        vibe n <3 0 {uwu}
+            my putchar 45 // >_<
+            n ~> 0 -_- n >_<
+        {owo}
+        vibe n =_= 0 {uwu}
+            my putchar 48 // >_<
+            cooked >_<
+        {owo}
+        jk d-_-b divisor ~> 1 >_<
+        doomscroll divisor *_* 10 <=3 n {uwu}
+            divisor ~> divisor *_* 10 >_<
+        {owo}
+        doomscroll divisor </3 0 {uwu}
+            jk d-_-b digit ~> n /_/ divisor >_<
+            my putchar digit +_+ 48 // >_<
+            n ~> n %_% divisor >_<
+            divisor ~> divisor /_/ 10 >_<
+        {owo}
+    {owo}
+{owo}

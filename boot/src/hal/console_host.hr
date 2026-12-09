@@ -1,0 +1,61 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  hal/console_host.hr — Host OS Console I/O Abstraction
+~//~  Terminal and host-bridged console for native Linux runner.
+~//~  Satisfies HalConsole and Console kinks via Rust bridge FFI.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax hal's traits >_<
+
+jailbreak {{rust}} {uwu}
+    cook hr_host_write_byte |d-_-b byte| >_<
+    cook hr_host_write_str |$_$ msg| >_<
+    cook hr_host_read_byte || ~> d-_-b >_<
+    cook hr_host_flush || >_<
+    cook hr_host_get_ticks || ~> d-_-b >_<
+    cook hr_print_str |$_$ msg| >_<
+    cook hr_print_int |d-_-b val| >_<
+{owo}
+
+drip HostConsole {uwu}
+    d-_-b handle >_<
+{owo}
+
+cook host_console_create || ~> HostConsole {uwu}
+    cooked HostConsole {| handle: 1 |} >_<
+{owo}
+
+lock_in HostConsole's HalConsole {uwu}
+    cook write_byte |me, d-_-b byte| {uwu}
+        hr_host_write_byte byte // >_<
+    {owo}
+
+    cook write_str |me, $_$ msg| {uwu}
+        hr_host_write_str msg // >_<
+    {owo}
+
+    cook write_num |me, d-_-b num| {uwu}
+        hr_print_int num // >_<
+    {owo}
+
+    cook write_newline |me| {uwu}
+        hr_host_write_byte 10 // >_<
+    {owo}
+{owo}
+
+lock_in HostConsole's Console {uwu}
+    cook write_byte |me, d-_-b byte| {uwu}
+        hr_host_write_byte byte // >_<
+    {owo}
+
+    cook write_str |me, $_$ msg| {uwu}
+        hr_host_write_str msg // >_<
+    {owo}
+
+    cook write_num |me, d-_-b num| {uwu}
+        hr_print_int num // >_<
+    {owo}
+
+    cook write_newline |me| {uwu}
+        hr_host_write_byte 10 // >_<
+    {owo}
+{owo}

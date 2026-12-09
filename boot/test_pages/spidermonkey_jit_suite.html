@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>SpiderMonkey X64 JIT &amp; Wasm Trap Suite</title>
+  <style>
+    .jit-root { font-family: DejaVu Sans, sans-serif; background-color: #0f172a; color: #f8fafc; padding: 14px 16px; min-height: 100%; box-sizing: border-box; }
+    .jit-banner { display: flex; align-items: center; justify-content: space-between; background-color: #1e293b; border: 2px solid #38bdf8; padding: 10px 14px; margin-bottom: 12px; }
+    .jit-title { font-size: 15px; font-weight: bold; color: #38bdf8; margin: 0 0 3px 0; }
+    .jit-sub { font-size: 11px; color: #cbd5e1; margin: 0; }
+    .jit-badge { padding: 5px 12px; font-size: 12px; font-weight: bold; background-color: #eab308; color: #0f172a; border: 1px solid #facc15; }
+    .jit-badge-pass { background-color: #22c55e; color: #052e16; border-color: #86efac; }
+    .jit-badge-fail { background-color: #ef4444; color: #ffffff; border-color: #fca5a5; }
+    .jit-grid { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+    .jit-card { flex: 1 1 46%; min-width: 240px; background-color: #1e293b; border: 1px solid #334155; padding: 10px 12px; box-sizing: border-box; }
+    .jit-card-hdr { font-size: 11.5px; font-weight: bold; color: #93c5fd; margin-bottom: 6px; border-bottom: 1px solid #334155; padding-bottom: 4px; }
+    .jit-metric { font-family: 'DejaVu Sans Mono', monospace; font-size: 10.5px; color: #e2e8f0; line-height: 1.5; word-break: break-all; }
+    .jit-footer { background-color: #0b1120; border: 1px solid #334155; padding: 8px 12px; font-family: 'DejaVu Sans Mono', monospace; font-size: 10.5px; color: #a7f3d0; }
+  </style>
+</head>
+<body>
+<div class="jit-root" id="jit-suite-root">
+  <div class="jit-banner" id="jit-banner">
+    <div>
+      <div class="jit-title">SpiderMonkey JS_CODEGEN_X64 &amp; Wasm Trap Verification</div>
+      <div class="jit-sub">BaselineJIT + Warp/Ion + Irregexp + WasmIon + IST3 #PF/#UD/#DE Trap Recovery</div>
+    </div>
+    <div class="jit-badge" id="jit-overall-badge">RUNNING...</div>
+  </div>
+
+  <div class="jit-grid">
+    <div class="jit-card">
+      <div class="jit-card-hdr">1. Hot JS BaselineJIT + Warp/Ion (100,000 iters)</div>
+      <div class="jit-metric" id="jit-card-js">Executing polymorphic + closure + TypedArray loop...</div>
+    </div>
+    <div class="jit-card">
+      <div class="jit-card-hdr">2. Native Irregexp X64 JIT (25,000 iters)</div>
+      <div class="jit-metric" id="jit-card-regex">Executing lookahead + backreference RegExp loop...</div>
+    </div>
+    <div class="jit-card">
+      <div class="jit-card-hdr">3. Native Wasm (60,000 iters) + hr_frontend.wasm</div>
+      <div class="jit-metric" id="jit-card-wasm">Executing linear-memory prime sieve + HR compiler...</div>
+    </div>
+    <div class="jit-card">
+      <div class="jit-card-hdr">4. Hardware #PF / #UD / #DE WasmTrapHandler</div>
+      <div class="jit-metric" id="jit-card-traps">Executing 6GiB guard-page OOB + ud2 + div0 traps...</div>
+    </div>
+    <div class="jit-card">
+      <div class="jit-card-hdr">5. Cross-Origin /api/kernel RPC &amp; JSONP Guard</div>
+      <div class="jit-metric" id="jit-card-sec">Verifying external, backslash, and empty JSONP blocks...</div>
+    </div>
+  </div>
+
+  <div class="jit-footer" id="jit-telemetry-status">Initializing telemetry reporter...</div>
+</div>
+
+<script>
+(function() {
+  var COMPUTE_WASM_BYTES = new Uint8Array([
+    0,97,115,109,1,0,0,0,1,12,2,96,1,127,1,127,96,2,127,124,1,124,2,13,1,3,101,110,118,3,109,101,109,2,1,2,16,3,3,2,0,1,7,34,2,13,115,105,101,118,101,95,97,110,100,95,109,105,120,0,0,14,102,54,52,95,100,111,116,95,107,101,114,110,101,108,0,1,10,157,4,2,239,2,1,6,127,65,0,33,1,2,64,3,64,32,1,65,128,32,78,13,1,32,1,65,0,58,0,0,32,1,65,1,106,33,1,12,0,11,11,65,0,65,1,58,0,0,65,1,65,1,58,0,0,65,2,33,1,2,64,3,64,32,1,32,1,108,65,128,32,78,13,1,32,1,45,0,0,69,4,64,32,1,32,1,108,33,2,2,64,3,64,32,2,65,128,32,78,13,1,32,2,65,1,58,0,0,32,2,32,1,106,33,2,12,0,11,11,11,32,1,65,1,106,33,1,12,0,11,11,65,0,33,3,65,2,33,1,2,64,3,64,32,1,65,128,32,78,13,1,32,1,45,0,0,69,4,64,32,3,65,1,106,33,3,11,32,1,65,1,106,33,1,12,0,11,11,65,128,34,32,3,54,2,0,65,0,33,1,2,64,3,64,32,1,65,192,0,78,13,1,65,128,32,32,1,65,2,116,106,32,1,65,185,243,221,241,121,108,54,2,0,32,1,65,1,106,33,1,12,0,11,11,32,3,65,187,190,246,34,108,33,4,65,27,33,5,65,0,33,1,2,64,3,64,32,1,32,0,78,13,1,32,5,65,1,76,4,127,32,1,65,255,1,113,65,19,106,5,32,5,65,1,113,4,127,32,5,65,3,108,65,1,106,5,32,5,65,1,118,11,11,33,5,65,128,32,32,1,65,63,113,65,2,116,106,33,6,32,4,32,6,40,2,0,115,65,141,204,229,0,108,32,5,106,32,1,106,33,4,32,6,32,4,32,4,65,13,118,115,54,2,0,32,1,65,1,106,33,1,12,0,11,11,32,4,32,3,115,11,169,1,2,2,127,2,124,65,0,33,2,2,64,3,64,32,2,65,8,78,13,1,65,128,192,0,32,2,65,3,116,106,32,1,32,2,183,68,0,0,0,0,0,0,192,63,162,160,57,3,0,32,2,65,1,106,33,2,12,0,11,11,32,1,33,4,65,0,33,2,2,64,3,64,32,2,32,0,78,13,1,65,128,192,0,32,2,65,7,113,65,3,116,106,33,3,32,3,43,3,0,68,0,0,0,0,0,255,239,63,162,68,0,0,0,0,0,0,64,63,160,33,5,32,3,32,5,57,3,0,32,4,32,5,68,0,0,0,0,0,0,240,63,161,68,0,0,0,0,0,0,176,63,162,160,33,4,32,2,65,1,106,33,2,12,0,11,11,32,4,11
+  ]);
+
+  var TRAP_WASM_BYTES = new Uint8Array([
+    0,97,115,109,1,0,0,0,1,26,5,96,1,127,1,127,96,2,127,127,0,96,0,0,96,2,127,127,1,127,96,2,124,127,1,124,2,13,1,3,101,110,118,3,109,101,109,2,1,1,1,3,6,5,0,1,2,3,4,7,73,5,8,105,51,50,95,108,111,97,100,0,0,9,105,51,50,95,115,116,111,114,101,0,1,16,116,114,97,112,95,117,110,114,101,97,99,104,97,98,108,101,0,2,9,105,51,50,95,100,105,118,95,115,0,3,15,120,109,109,95,97,114,111,117,110,100,95,108,111,97,100,0,4,10,53,5,7,0,32,0,40,2,0,11,9,0,32,0,32,1,54,2,0,11,3,0,0,11,7,0,32,0,32,1,109,11,21,0,32,0,68,0,0,0,0,0,0,9,64,162,32,1,40,2,0,183,160,11
+  ]);
+
+  function resolveApiUrl(path) {
+    if (typeof window !== 'undefined' && window.location && /^https?:/i.test(window.location.protocol)) {
+      return window.location.origin + path;
+    }
+    if (typeof document !== 'undefined') {
+      var omni = document.getElementById('bnav-url');
+      if (omni && omni.value) {
+        var m = String(omni.value).match(/^(https?:\/\/[^\/]+)/i);
+        if (m && m[1]) return m[1] + path;
+      }
+    }
+    return 'http://10.0.2.2:18080' + path;
+  }
+
+  function decodeBase64Bytes(b64) {
+    var clean = String(b64 || '').replace(/[^A-Za-z0-9+/=]/g, '');
+    if (typeof atob === 'function') {
+      var bin = atob(clean);
+      var out = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i) & 0xff;
+      return out;
+    }
+    return new Uint8Array(0);
+  }
+
+  function runJsJitSuite(iters) {
+    var i32Arr = new Int32Array(64);
+    var f64Arr = new Float64Array(64);
+    for (var k = 0; k < 64; k++) {
+      i32Arr[k] = Math.imul(k + 1, 0x9e3779b1);
+      f64Arr[k] = (k + 1) * 0.03125;
+    }
+    var shapes = [
+      { kind: 0, weight: 3, bias: 7 },
+      { kind: 1, weight: 5, bias: 11, scale: 2 },
+      { kind: 2, weight: 7, bias: 13, tag: 19 }
+    ];
+    function makeClosure(seed) {
+      var state = seed | 0;
+      return function(x, obj) {
+        var bonus = obj.kind === 1 ? obj.scale : (obj.kind === 2 ? obj.tag : 1);
+        state = (Math.imul(state ^ x, 1664525) + 1013904223 + bonus) | 0;
+        return (state ^ Math.imul(obj.weight, x + obj.bias)) | 0;
+      };
+    }
+    var stepClosure = makeClosure(0x13579bdf);
+    var acc = 0x2468ace0 | 0;
+    var facc = 1.5;
+    for (var i = 0; i < iters; i++) {
+      var idx = i & 63;
+      var obj = shapes[i % 3];
+      var mixed = stepClosure(i ^ i32Arr[idx], obj);
+      i32Arr[idx] = (i32Arr[idx] + mixed) | 0;
+      acc = (Math.imul(acc ^ mixed, 2246822519) + (i >>> 3)) | 0;
+      var fv = f64Arr[idx] * 0.9990234375 + ((mixed & 255) * 0.0009765625);
+      f64Arr[idx] = fv;
+      facc += (fv - 0.125) * 0.015625;
+    }
+    var typedSum = 0;
+    for (var j = 0; j < 64; j++) typedSum = (typedSum + i32Arr[j]) | 0;
+    var checksumU32 = (acc ^ typedSum) >>> 0;
+    var floatScaled = Math.round(facc * 1000000);
+    return {
+      iterations: iters,
+      checksum_u32: checksumU32,
+      float_scaled: floatScaled,
+      passed: checksumU32 === 1189299252 && floatScaled === 97526224470
+    };
+  }
+
+  function runRegexJitSuite(iters) {
+    var re1 = /^(?:svc|kern|jit)-([a-z]{3,6}):(\d{2,4})-(?=[0-9a-f]{4}\b)([0-9a-f]{4})\/(?:\1|fallback)(?!-bad)-ok$/;
+    var re2 = /\[([A-Z]{2,5})#(\d{3})\](?:~([a-z0-9_]+))?:(?=\d)(42|99|108)/g;
+    var inputs1 = [
+      'jit-warp:1500-cafe/warp-ok',
+      'kern-ist:4096-beef/fallback-ok',
+      'svc-wasm:0064-dead/wasm-bad-ok',
+      'jit-ion:2048-abcd/other-ok',
+      'svc-trap:0512-f00d/trap-ok'
+    ];
+    var inputs2 = [
+      '[JIT#101]~baseline_x64:42 [WASM#202]~huge_guard:108 [REG#303]:99',
+      '[ERR#999]~skip:17 [ION#404]~warp_tier:42'
+    ];
+    var matches = 0;
+    var hash = 0x811c9dc5 | 0;
+    for (var i = 0; i < iters; i++) {
+      var m1 = re1.exec(inputs1[i % inputs1.length]);
+      if (m1) {
+        matches++;
+        hash = Math.imul(hash ^ m1[1].length ^ parseInt(m1[2], 10) ^ parseInt(m1[3], 16), 16777619) | 0;
+      }
+      re2.lastIndex = 0;
+      var s2 = inputs2[i & 1];
+      var m2;
+      while ((m2 = re2.exec(s2)) !== null) {
+        matches++;
+        hash = Math.imul(hash ^ m2[1].charCodeAt(0) ^ parseInt(m2[2], 10) ^ parseInt(m2[4], 10), 16777619) | 0;
+      }
+    }
+    var hashU32 = hash >>> 0;
+    return {
+      iterations: iters,
+      match_count: matches,
+      hash_u32: hashU32,
+      passed: matches === 65000 && hashU32 === 4170943493
+    };
+  }
+
+  function runWasmComputeKernel(compInst, compMem, iters) {
+    var u32 = compInst.exports.sieve_and_mix(iters) >>> 0;
+    var primes = new DataView(compMem.buffer).getInt32(4352, true);
+    var f64Scaled = Math.round(compInst.exports.f64_dot_kernel(iters, 1.25) * 1000000);
+    return {
+      iterations: iters,
+      checksum_u32: u32,
+      prime_count: primes,
+      f64_scaled: f64Scaled,
+      passed: u32 === 2957938857 && primes === 564 && f64Scaled === 5571424963
+    };
+  }
+
+  function runHardwareTrapSuite() {
+    var trapMem = new WebAssembly.Memory({ initial: 1, maximum: 1 });
+    var trapMod = new WebAssembly.Module(TRAP_WASM_BYTES);
+    var trapInst = new WebAssembly.Instance(trapMod, { env: { mem: trapMem } });
+    trapInst.exports.i32_store(4, 0);
+    trapInst.exports.i32_store(65532, 0xcafebabe | 0);
+    var inBoundsBefore = trapInst.exports.i32_load(65532) >>> 0;
+    var divOk = trapInst.exports.i32_div_s(144, 12) | 0;
+    var xmmInBounds = trapInst.exports.xmm_around_load(4.0, 4);
+
+    var pfTraps = 0;
+    var udTraps = 0;
+    var deTraps = 0;
+    var nonRuntimeErrors = 0;
+    var xmmSentinels = new Float64Array([3.141592653589793, 2.718281828459045, 12345.67890123, -9876.54321098]);
+    var xmmBaseline = new Float64Array(xmmSentinels);
+    var liveF64 = 42.125;
+
+    for (var r = 0; r < 6; r++) {
+      var pfCases = [
+        function() { return trapInst.exports.i32_load(65536); },
+        function() { return trapInst.exports.i32_load(0x00100000 + r * 4096); },
+        function() { trapInst.exports.i32_store(65536 + r * 64, 0xdeadbeef | 0); return 0; },
+        function() { return trapInst.exports.xmm_around_load(xmmSentinels[r & 3], 65536 + r * 4096); }
+      ];
+      for (var c = 0; c < pfCases.length; c++) {
+        liveF64 = liveF64 * 1.0 + 0.25;
+        try {
+          pfCases[c]();
+        } catch (e) {
+          if (e instanceof WebAssembly.RuntimeError) pfTraps++;
+          else nonRuntimeErrors++;
+        }
+      }
+
+      try {
+        trapInst.exports.trap_unreachable();
+      } catch (e) {
+        if (e instanceof WebAssembly.RuntimeError) udTraps++;
+        else nonRuntimeErrors++;
+      }
+
+      try {
+        trapInst.exports.i32_div_s(100 + r, 0);
+      } catch (e) {
+        if (e instanceof WebAssembly.RuntimeError) deTraps++;
+        else nonRuntimeErrors++;
+      }
+
+      try {
+        trapInst.exports.i32_div_s(-2147483648, -1);
+      } catch (e) {
+        if (e instanceof WebAssembly.RuntimeError) deTraps++;
+        else nonRuntimeErrors++;
+      }
+    }
+
+    var xmmPreserved = liveF64 === 48.125 && trapInst.exports.xmm_around_load(4.0, 4) === 12.5;
+    for (var s = 0; s < 4; s++) {
+      if (xmmSentinels[s] !== xmmBaseline[s]) xmmPreserved = false;
+    }
+    var inBoundsAfter = trapInst.exports.i32_load(65532) >>> 0;
+
+    return {
+      in_bounds_before_u32: inBoundsBefore,
+      in_bounds_after_u32: inBoundsAfter,
+      div_in_bounds: divOk,
+      xmm_in_bounds: xmmInBounds,
+      pf_oob_traps: pfTraps,
+      ud_unreachable_traps: udTraps,
+      de_div_traps: deTraps,
+      total_traps: pfTraps + udTraps + deTraps,
+      non_runtime_errors: nonRuntimeErrors,
+      xmm_preserved: xmmPreserved,
+      passed: (
+        inBoundsBefore === 0xcafebabe &&
+        inBoundsAfter === 0xcafebabe &&
+        divOk === 12 &&
+        xmmInBounds === 12.5 &&
+        pfTraps === 24 &&
+        udTraps === 6 &&
+        deTraps === 12 &&
+        nonRuntimeErrors === 0 &&
+        xmmPreserved
+      )
+    };
+  }
+
+  function compileAndRunViaHrFrontendBytes(wasmBytes) {
+    var hrSrc = [
+      'og d-_-b STEP_MUL ~> 3 >_<',
+      'cook compute_step |d-_-b x| ~> d-_-b {uwu}',
+      '  fr d-_-b y ~> (x *_* STEP_MUL) +_+ 7 >_<',
+      '  cooked y >_<',
+      '{owo}'
+    ].join('\n');
+
+    var usedBackend = false;
+    if (typeof window !== 'undefined' && window.HR_WASM_BACKEND && typeof window.HR_WASM_BACKEND.loadRustCompilerFromBytes === 'function') {
+      if (wasmBytes && wasmBytes.length > 1024) {
+        window.HR_WASM_BACKEND.loadRustCompilerFromBytes(wasmBytes);
+      }
+      if (window.HR_WASM_BACKEND.isRustCompilerLoaded()) {
+        var mod = window.HR_WASM_BACKEND.compileAndInstantiate(hrSrc);
+        if (mod && mod.report && mod.report.success && mod.report.usedRustWasmFrontend && mod.instance) {
+          var v = 5;
+          for (var i = 0; i < 8; i++) v = mod.invokeHandler('compute_step', v);
+          usedBackend = true;
+          return {
+            loaded: true,
+            used_rust_wasm_frontend: true,
+            used_shell_backend: usedBackend,
+            emitted_wasm_bytes: mod.report.wasmBytes,
+            result: v,
+            passed: v === 55765 && mod.report.wasmBytes > 64
+          };
+        }
+      }
+    }
+
+    if (!wasmBytes || wasmBytes.length < 1024) {
+      return {
+        loaded: false,
+        used_rust_wasm_frontend: false,
+        used_shell_backend: false,
+        emitted_wasm_bytes: 0,
+        result: 0,
+        passed: false
+      };
+    }
+
+    var compilerInst = new WebAssembly.Instance(new WebAssembly.Module(wasmBytes), {});
+    var enc = new TextEncoder().encode(hrSrc);
+    var ptr = compilerInst.exports.hr_wasm_alloc(enc.length);
+    new Uint8Array(compilerInst.exports.memory.buffer, ptr, enc.length).set(enc);
+    var ok = compilerInst.exports.hr_wasm_compile_source(ptr, enc.length);
+    if (ok !== 1) {
+      return {
+        loaded: true,
+        used_rust_wasm_frontend: false,
+        used_shell_backend: false,
+        emitted_wasm_bytes: 0,
+        result: -1,
+        passed: false
+      };
+    }
+    var outPtr = compilerInst.exports.hr_wasm_get_output_ptr();
+    var outLen = compilerInst.exports.hr_wasm_get_output_len();
+    var emitted = new Uint8Array(compilerInst.exports.memory.buffer.slice(outPtr, outPtr + outLen));
+    var guestInst = new WebAssembly.Instance(new WebAssembly.Module(emitted), {
+      env: {
+        ui_set_text: function() {},
+        ui_notify: function() {},
+        vfs_sync: function() {},
+        hr_print_i32: function() {},
+        hr_print_str: function() {}
+      }
+    });
+    var acc = 5;
+    for (var step = 0; step < 8; step++) acc = guestInst.exports.compute_step(acc) | 0;
+    return {
+      loaded: true,
+      used_rust_wasm_frontend: true,
+      used_shell_backend: false,
+      emitted_wasm_bytes: outLen,
+      result: acc,
+      passed: acc === 55765 && outLen > 64
+    };
+  }
+
+  function loadHrFrontendWasm() {
+    if (typeof window !== 'undefined' && window.HR_WASM_BACKEND && window.HR_WASM_BACKEND.isRustCompilerLoaded()) {
+      return Promise.resolve(new Uint8Array(0));
+    }
+    var b64Url = resolveApiUrl('/api/wasm/hr_frontend.b64');
+    return window.fetch(b64Url)
+      .then(function(resp) {
+        if (!resp.ok) throw new Error('b64 status ' + resp.status);
+        return resp.text();
+      })
+      .then(function(txt) {
+        var bytes = decodeBase64Bytes(txt);
+        if (bytes.length < 1024) throw new Error('short b64');
+        return bytes;
+      })
+      .catch(function() {
+        var binUrl = resolveApiUrl('/api/wasm/hr_frontend.wasm');
+        return window.fetch(binUrl)
+          .then(function(resp) {
+            if (!resp.ok) throw new Error('wasm status ' + resp.status);
+            return resp.arrayBuffer();
+          })
+          .then(function(buf) { return new Uint8Array(buf); });
+      });
+  }
+
+  function expectFetchRejected(targetUrl) {
+    return Promise.resolve()
+      .then(function() { return window.fetch(targetUrl); })
+      .then(
+        function() { return false; },
+        function() { return true; }
+      );
+  }
+
+  function runSecurityIsolationSuite() {
+    return Promise.all([
+      expectFetchRejected('https://evil.example/api/kernel/proc/kill?pid=1'),
+      expectFetchRejected('http://evil.example\\x/api/kernel/proc/kill?pid=1'),
+      expectFetchRejected('http://10.0.2.2:18080/api/jsonp_fetch?foo=bar')
+    ]).then(function(flags) {
+      var extBlocked = flags[0] === true;
+      var bsBlocked = flags[1] === true;
+      var emptyJsonpBlocked = flags[2] === true;
+      return {
+        external_kill_blocked: extBlocked,
+        backslash_kill_blocked: bsBlocked,
+        empty_jsonp_blocked: emptyJsonpBlocked,
+        passed: extBlocked && bsBlocked && emptyJsonpBlocked
+      };
+    });
+  }
+
+  function postTelemetryReport(reportObj) {
+    var submitUrl = resolveApiUrl('/api/submit');
+    var payloadStr = JSON.stringify(reportObj);
+    if (
+      typeof window !== 'undefined' &&
+      Array.isArray(window.__hros_fetch_queue) &&
+      typeof window.__hros_pending_fetches === 'object' &&
+      window.__hros_pending_fetches !== null
+    ) {
+      window.__hros_drain_queue = function() {
+        var q = window.__hros_fetch_queue;
+        if (!q || q.length === 0) return '';
+        window.__hros_fetch_queue = [];
+        return JSON.stringify(q);
+      };
+      return new Promise(function(resolve, reject) {
+        var reqId = (window.__hros_fetch_id = (window.__hros_fetch_id || 0) + 1);
+        window.__hros_pending_fetches[reqId] = { resolve: resolve, reject: reject, url: submitUrl };
+        window.__hros_fetch_queue.push({
+          type: 'fetch',
+          id: reqId,
+          url: submitUrl,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payloadStr
+        });
+      });
+    }
+    return window.fetch(submitUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payloadStr
+    });
+  }
+
+  function setText(id, text) {
+    var el = document.getElementById(id);
+    if (el) el.textContent = text;
+  }
+
+  var stage = 'js_jit';
+  try {
+    var tStart = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    var jsBefore = runJsJitSuite(100000);
+    stage = 'regex_jit';
+    var regexRes = runRegexJitSuite(25000);
+
+    stage = 'wasm_2_new_Memory';
+    var compMem = new WebAssembly.Memory({ initial: 2, maximum: 16 });
+    stage = 'wasm_3_new_Module';
+    var compMod = new WebAssembly.Module(COMPUTE_WASM_BYTES);
+    stage = 'wasm_4_new_Instance';
+    var compInst = new WebAssembly.Instance(compMod, { env: { mem: compMem } });
+    stage = 'wasm_5_exec_kernel';
+    var wasmBefore = runWasmComputeKernel(compInst, compMem, 60000);
+
+    stage = 'wasm_traps';
+    var trapRes = runHardwareTrapSuite();
+
+    stage = 'post_trap';
+    var wasmAfter = runWasmComputeKernel(compInst, compMem, 60000);
+    var jsAfter = runJsJitSuite(100000);
+    var postTrapConsistent = (
+      wasmAfter.passed &&
+      jsAfter.passed &&
+      wasmAfter.checksum_u32 === wasmBefore.checksum_u32 &&
+      wasmAfter.f64_scaled === wasmBefore.f64_scaled &&
+      jsAfter.checksum_u32 === jsBefore.checksum_u32 &&
+      jsAfter.float_scaled === jsBefore.float_scaled
+    );
+
+    setText(
+      'jit-card-js',
+      (jsBefore.passed ? 'PASS' : 'FAIL') +
+        ' | u32=' + jsBefore.checksum_u32 +
+        ' | f64=' + jsBefore.float_scaled +
+        ' | post_trap=' + (jsAfter.checksum_u32 === jsBefore.checksum_u32 ? 'EXACT' : 'MISMATCH')
+    );
+    setText(
+      'jit-card-regex',
+      (regexRes.passed ? 'PASS' : 'FAIL') +
+        ' | matches=' + regexRes.match_count +
+        ' | fnv=' + regexRes.hash_u32
+    );
+    setText(
+      'jit-card-traps',
+      (trapRes.passed ? 'PASS' : 'FAIL') +
+        ' | #PF=' + trapRes.pf_oob_traps +
+        ' #UD=' + trapRes.ud_unreachable_traps +
+        ' #DE=' + trapRes.de_div_traps +
+        ' | XMM=' + (trapRes.xmm_preserved ? 'OK' : 'CORRUPT')
+    );
+
+    stage = 'hr_frontend_wasm';
+    Promise.all([
+      loadHrFrontendWasm()
+        .then(function(wasmBytes) {
+          return compileAndRunViaHrFrontendBytes(wasmBytes);
+        })
+        .catch(function(err) {
+          return {
+            loaded: false,
+            used_rust_wasm_frontend: false,
+            used_shell_backend: false,
+            emitted_wasm_bytes: 0,
+            result: 0,
+            error: String(err),
+            passed: false
+          };
+        }),
+      runSecurityIsolationSuite()
+    ])
+      .then(function(pair) {
+        var hrRes = pair[0];
+        var secRes = pair[1];
+        var elapsedMs = Math.round(((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - tStart);
+        var allPassed = Boolean(
+          jsBefore.passed &&
+          regexRes.passed &&
+          wasmBefore.passed &&
+          trapRes.passed &&
+          postTrapConsistent &&
+          hrRes.passed &&
+          secRes.passed
+        );
+
+        setText(
+          'jit-card-wasm',
+          (wasmBefore.passed && hrRes.passed ? 'PASS' : 'FAIL') +
+            ' | sieve_u32=' + wasmBefore.checksum_u32 +
+            ' primes=' + wasmBefore.prime_count +
+            ' | hr_frontend=' + hrRes.result + ' (' + hrRes.emitted_wasm_bytes + 'B)'
+        );
+        setText(
+          'jit-card-sec',
+          (secRes.passed ? 'PASS' : 'FAIL') +
+            ' | ext_kill=' + (secRes.external_kill_blocked ? 'BLOCKED' : 'LEAK') +
+            ' | bslash=' + (secRes.backslash_kill_blocked ? 'BLOCKED' : 'LEAK') +
+            ' | empty_jsonp=' + (secRes.empty_jsonp_blocked ? 'BLOCKED' : 'LEAK')
+        );
+
+        var badge = document.getElementById('jit-overall-badge');
+        if (badge) {
+          badge.textContent = allPassed ? 'ALL SUITES PASSED' : 'SUITE FAILURE';
+          badge.className = 'jit-badge ' + (allPassed ? 'jit-badge-pass' : 'jit-badge-fail');
+        }
+
+        var report = {
+          suite: 'spidermonkey_jit_x64_live',
+          all_passed: allPassed,
+          elapsed_ms: elapsedMs,
+          js_jit: jsBefore,
+          regex_jit: regexRes,
+          wasm_compute: wasmBefore,
+          hr_frontend_wasm: hrRes,
+          wasm_traps: trapRes,
+          post_trap_consistency: {
+            passed: postTrapConsistent,
+            wasm_after_u32: wasmAfter.checksum_u32,
+            wasm_after_f64_scaled: wasmAfter.f64_scaled,
+            js_after_u32: jsAfter.checksum_u32,
+            js_after_f64_scaled: jsAfter.float_scaled
+          },
+          security_isolation: secRes
+        };
+        window.__SPIDERMONKEY_JIT_REPORT__ = report;
+        setText('jit-telemetry-status', 'Posting JSON telemetry report to /api/submit...');
+        return postTelemetryReport(report).then(
+          function() {
+            setText(
+              'jit-telemetry-status',
+              'TELEMETRY_SUBMITTED_OK | all_passed=' + allPassed +
+                ' | traps=' + trapRes.total_traps +
+                ' | elapsed=' + elapsedMs + 'ms'
+            );
+          },
+          function(postErr) {
+            setText('jit-telemetry-status', 'TELEMETRY_POST_ERR: ' + String(postErr));
+          }
+        );
+      });
+  } catch (fatalErr) {
+    var bootLogs = (typeof window !== 'undefined' && Array.isArray(window.__hros_logs)) ? window.__hros_logs.slice(-4).join(' || ') : '';
+    setText('jit-telemetry-status', 'FATAL [' + stage + ']: ' + String(fatalErr) + (bootLogs ? ' | logs=' + bootLogs : ''));
+    window.fetch(
+      resolveApiUrl(
+        '/api/echo?fatal_stage=' + encodeURIComponent(stage) +
+        '&err=' + encodeURIComponent(String(fatalErr)) +
+        '&logs=' + encodeURIComponent(bootLogs)
+      )
+    );
+  }
+})();
+</script>
+</body>
+</html>

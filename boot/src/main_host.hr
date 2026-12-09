@@ -1,0 +1,29 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  main_host.hr — Host OS native entry point
+~//~  Boots HR-OS as a native Linux process with HostPlatform HAL.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax hal's traits >_<
+tax hal's console_host >_<
+tax hal's platform_host >_<
+
+cook main || {uwu}
+    fr console ~> host_console_create // >_<
+    fr platform ~> host_platform_create // >_<
+    fr timer ~> host_timer_create // >_<
+
+    console's write_str {{[HR-OS Host] 🚀 Booting HR-OS natively on Linux host...}} // >_<
+    console's write_newline // >_<
+    console's write_str {{[HR-OS Host] Platform ID: }} // >_<
+    fr d-_-b disp ~> platform's get_display // >_<
+    console's write_num disp // >_<
+    console's write_newline // >_<
+    console's write_str {{[HR-OS Host] Monotonic ticks: }} // >_<
+    fr d-_-b ticks ~> timer's get_ticks // >_<
+    console's write_num ticks // >_<
+    console's write_newline // >_<
+    console's write_str {{[HR-OS Host] Kernel Host Runner initialized successfully. no cap 🧢}} // >_<
+    console's write_newline // >_<
+{owo}
+
+main // >_<

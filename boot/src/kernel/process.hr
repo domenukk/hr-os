@@ -1,0 +1,813 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/process.hr — Process management in HR-Lang
+~//~  Because even a kernel needs to know who's working.
+~//~ ═══════════════════════════════════════════════════════════════
+
+
+~//~ Process entry layout in memory (64 bytes per entry):
+~//~   offset 0: pid (4 bytes via u32)
+~//~   offset 4: state (4 bytes)
+~//~   offset 8-39: name (32 bytes, null-terminated string)
+
+~//~ ── O(1) Process Table Slot Lookup (MEM_PID_SLOT_MAP) ─────────
+cook proc_find_base |d-_-b pid| ~> d-_-b {uwu}
+    vibe pid <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b map_addr ~> MEM_PID_SLOT_MAP +_+ ((pid &> 63) *_* 4) >_<
+    fr d-_-b cached ~> hr_memory_read_u32 map_addr // >_<
+    vibe cached </3 0 {uwu}
+        fr d-_-b c_idx ~> cached -_- 1 >_<
+        vibe c_idx <3 MAX_PROCS {uwu}
+            fr d-_-b c_base ~> MEM_PROC_TABLE +_+ (c_idx *_* PROC_ENTRY_SIZE) >_<
+            vibe (hr_memory_read_u32 c_base //) =_= pid {uwu}
+                vibe (hr_memory_read_u32 (c_base +_+ 4) //) !_= PROC_STATE_UNUSED {uwu}
+                    cooked c_base >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+    jk d-_-b pi ~> 0 >_<
+    doomscroll (pi <3 count) &&> (pi <3 MAX_PROCS) {uwu}
+        fr d-_-b base ~> MEM_PROC_TABLE +_+ (pi *_* PROC_ENTRY_SIZE) >_<
+        vibe (hr_memory_read_u32 base //) =_= pid {uwu}
+            vibe (hr_memory_read_u32 (base +_+ 4) //) !_= PROC_STATE_UNUSED {uwu}
+                hr_memory_write_u32 map_addr / (pi +_+ 1) // >_<
+                cooked base >_<
+            {owo}
+        {owo}
+        pi ~> pi +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Initialize the process table ──────────────────────────────
+cook proc_init || {uwu}
+    hr_memory_write_u32 MEM_PROC_COUNT / 0 // >_<
+    hr_memory_write_u32 MEM_NEXT_PID / 1 // >_<
+    jk d-_-b mi ~> 0 >_<
+    doomscroll mi <3 64 {uwu}
+        hr_memory_write_u32 (MEM_PID_SLOT_MAP +_+ (mi *_* 4)) / 0 // >_<
+        hr_memory_write_u32 (MEM_PID_GEN_TABLE +_+ (mi *_* 4)) / 0 // >_<
+        mi ~> mi +_+ 1 >_<
+    {owo}
+    sandbox_init // >_<
+    ~//~ Create the kernel process (PID 1) and active CpuLocal PID
+    proc_create {{kernel}} // >_<
+    hr_set_current_pid 1 // >_<
+    ~//~ Create the shell process (PID 2)
+    proc_create {{shell}} // >_<
+{owo}
+
+cook proc_bump_generation |d-_-b pid| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b g_addr ~> MEM_PID_GEN_TABLE +_+ ((pid &> 63) *_* 4) >_<
+    fr d-_-b next_g ~> ((hr_memory_read_u32 g_addr //) +_+ 1) &> 2147483647 >_<
+    hr_memory_write_u32 g_addr / next_g // >_<
+    cooked next_g >_<
+{owo}
+
+cook proc_get_generation |d-_-b pid| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked hr_memory_read_u32 (MEM_PID_GEN_TABLE +_+ ((pid &> 63) *_* 4)) // >_<
+{owo}
+
+~//~ ── Create a new process entry (with zombie slot recycling & PID generation) ───
+cook proc_create |$_$ name| ~> d-_-b {uwu}
+    fr d-_-b irq_fl ~> hr_save_cli // >_<
+    fr d-_-b count ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+    jk d-_-b slot_idx ~> (0 -_- 1) >_<
+    jk d-_-b si ~> 0 >_<
+    doomscroll (si <3 count) &&> (si <3 (MAX_PROCS -_- 1)) {uwu}
+        fr d-_-b sbase ~> MEM_PROC_TABLE +_+ (si *_* PROC_ENTRY_SIZE) >_<
+        vibe (hr_memory_read_u32 (sbase +_+ 4) //) =_= PROC_STATE_UNUSED {uwu}
+            slot_idx ~> si >_<
+            si ~> count >_<
+        {owo}
+        si ~> si +_+ 1 >_<
+    {owo}
+    vibe slot_idx <3 0 {uwu}
+        vibe count <=/3 (MAX_PROCS -_- 1) {uwu}
+            hr_restore_flags irq_fl // >_<
+            cooked (0 -_- 1) >_<
+        {owo}
+        slot_idx ~> count >_<
+        hr_memory_write_u32 MEM_PROC_COUNT / (count +_+ 1) // >_<
+    {owo}
+    fr d-_-b pid ~> slot_idx +_+ 1 >_<
+    fr d-_-b cur_next ~> hr_memory_read_u32 MEM_NEXT_PID // >_<
+    vibe (pid +_+ 1) </3 cur_next {uwu}
+        hr_memory_write_u32 MEM_NEXT_PID / (pid +_+ 1) // >_<
+    {owo}
+    proc_bump_generation pid // >_<
+    fr d-_-b base ~> MEM_PROC_TABLE +_+ (slot_idx *_* PROC_ENTRY_SIZE) >_<
+    hr_memory_write_u32 base / pid // >_<
+    hr_memory_write_u32 (base +_+ 4) / PROC_STATE_RUNNING // >_<
+    jk d-_-b name_addr ~> name ~~~> d-_-b >_<
+    fr d-_-b dest ~> base +_+ 8 >_<
+    jk d-_-b ci ~> 0 >_<
+    vibe name_addr </3 0 {uwu}
+        jk d-_-b nc ~> hr_memory_read_u8 name_addr // >_<
+        doomscroll (nc !_= 0) &&> (ci <3 30) {uwu}
+            hr_memory_write_u8 (dest +_+ ci) / nc // >_<
+            ci ~> ci +_+ 1 >_<
+            nc ~> hr_memory_read_u8 (name_addr +_+ ci) // >_<
+        {owo}
+    {owo}
+    hr_memory_write_u8 (dest +_+ ci) / 0 // >_<
+    ~//~ Initialize brk fields to valid user VA (0x3800_0000, NEVER 32 MiB inside kernel .text!)
+    hr_memory_write_u32 (base +_+ 40) / USER_BRK_DEFAULT_BASE // >_<
+    hr_memory_write_u32 (base +_+ 44) / 0 // >_<
+    hr_memory_write_u32 (base +_+ 48) / USER_BRK_DEFAULT_BASE // >_<
+    hr_memory_write_u32 (base +_+ 52) / NO_PML4_SLOT_U32 // >_<
+    hr_memory_write_u32 (base +_+ 56) / 0 // >_<
+    jk d-_-b parent_pid ~> 0 >_<
+    vibe pid </3 2 {uwu}
+        parent_pid ~> 1 >_<
+    {owo}
+    hr_memory_write_u32 (base +_+ 60) / parent_pid // >_<
+    hr_memory_write_u32 (MEM_PID_SLOT_MAP +_+ ((pid &> 63) *_* 4)) / (slot_idx +_+ 1) // >_<
+    fd_init pid // >_<
+    sig_queue_init pid // >_<
+    hr_memory_write_u32 (MEM_PROC_JOB_MAP +_+ (pid *_* 4)) / 0 // >_<
+    trapframe_init pid / PRIO_NORMAL // >_<
+    hr_restore_flags irq_fl // >_<
+    cooked pid >_<
+{owo}
+
+~//~ ── List all processes to serial port ─────────────────────────
+~//~ Outputs process table in human-readable format via serial_putchar
+cook proc_list |SerialPort serial| {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+    serial's println {{PID  STATE    NAME}} // >_<
+    serial's println {{---  -----    ----}} // >_<
+    jk d-_-b pi ~> 0 >_<
+    doomscroll pi <3 count {uwu}
+        fr d-_-b base ~> MEM_PROC_TABLE +_+ pi *_* PROC_ENTRY_SIZE >_<
+        fr d-_-b pid ~> hr_memory_read_u32 base // >_<
+        fr d-_-b state ~> hr_memory_read_u32 base +_+ 4 // >_<
+        serial's print_num pid // >_<
+        serial's print {{    }} // >_<
+        vibe state =_= PROC_STATE_RUNNING {uwu}
+            serial's print {{running  }} // >_<
+        {owo}
+        vibe state =_= PROC_STATE_READY {uwu}
+            serial's print {{ready    }} // >_<
+        {owo}
+        vibe state =_= PROC_STATE_DONE {uwu}
+            serial's print {{done     }} // >_<
+        {owo}
+        vibe state =_= PROC_STATE_BLOCKED_IRQ {uwu}
+            serial's print {{blk_irq  }} // >_<
+        {owo}
+        vibe state !_= PROC_STATE_RUNNING {uwu}
+            vibe state !_= PROC_STATE_READY {uwu}
+                vibe state !_= PROC_STATE_DONE {uwu}
+                    vibe state !_= PROC_STATE_BLOCKED_IRQ {uwu}
+                        serial's print {{unknown  }} // >_<
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+        ~//~ Print name byte by byte
+        fr d-_-b name_base ~> base +_+ 8 >_<
+        jk d-_-b ni ~> 0 >_<
+        jk d-_-b nb ~> hr_memory_read_u8 name_base // >_<
+        doomscroll nb !_= 0 {uwu}
+            serial's putchar nb // >_<
+            ni ~> ni +_+ 1 >_<
+            nb ~> hr_memory_read_u8 name_base +_+ ni // >_<
+        {owo}
+        serial's newline // >_<
+        pi ~> pi +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Associate an IPC port with a process (O(1)) ───────────────
+cook proc_add_port |d-_-b pid, d-_-b port_id| {uwu}
+    fr d-_-b base ~> proc_find_base pid // >_<
+    vibe base !_= 0 {uwu}
+        hr_memory_write_u32 (base +_+ 56) / port_id // >_<
+    {owo}
+{owo}
+
+~//~ ── Get the IPC port associated with a process (O(1)) ─────────
+cook proc_get_port |d-_-b pid| ~> d-_-b {uwu}
+    fr d-_-b base ~> proc_find_base pid // >_<
+    vibe base !_= 0 {uwu}
+        cooked hr_memory_read_u32 (base +_+ 56) // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Set PML4 directory slot for a process (MEM-02, O(1)) ──────
+cook proc_set_pml4_slot |d-_-b pid, d-_-b slot| {uwu}
+    fr d-_-b base ~> proc_find_base pid // >_<
+    vibe base !_= 0 {uwu}
+        hr_memory_write_u32 (base +_+ 52) / slot // >_<
+    {owo}
+{owo}
+
+cook proc_get_state |d-_-b pid| ~> d-_-b {uwu}
+    fr d-_-b base ~> proc_find_base pid // >_<
+    vibe base !_= 0 {uwu}
+        cooked hr_memory_read_u32 (base +_+ 4) // >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Get PML4 directory slot for a process (MEM-02, O(1)) ──────
+cook proc_get_pml4_slot |d-_-b pid| ~> d-_-b {uwu}
+    vibe pid <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b base ~> proc_find_base pid // >_<
+    vibe base =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b slot ~> hr_memory_read_u32 (base +_+ 52) // >_<
+    vibe (slot =_= NO_PML4_SLOT_U32) ||> (slot <3 0) ||> (slot <=/3 MAX_USER_PML4) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    cooked slot >_<
+{owo}
+
+cook proc_free_pml4_slot_bitmap |d-_-b slot| {uwu}
+    vibe (slot <=/3 0) &&> (slot <3 MAX_USER_PML4) {uwu}
+        fr d-_-b bitmap ~> hr_memory_read_u32 ADDRSPACE_SLOT_COUNT_ADDR // >_<
+        fr d-_-b mask ~> (0 -_- 1) ^> (1 <<> slot) >_<
+        hr_memory_write_u32 ADDRSPACE_SLOT_COUNT_ADDR / (bitmap &> mask) // >_<
+    {owo}
+{owo}
+
+cook proc_alloc_pml4_slot |d-_-b pid| ~> d-_-b {uwu}
+    fr d-_-b cur ~> proc_get_pml4_slot pid // >_<
+    vibe (cur <=/3 0) &&> (cur <3 MAX_USER_PML4) {uwu}
+        cooked cur >_<
+    {owo}
+    fr d-_-b base ~> proc_find_base pid // >_<
+    vibe base =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b bitmap ~> hr_memory_read_u32 ADDRSPACE_SLOT_COUNT_ADDR // >_<
+    jk d-_-b slot ~> (0 -_- 1) >_<
+    jk d-_-b si ~> 0 >_<
+    doomscroll si <3 MAX_USER_PML4 {uwu}
+        fr d-_-b mask ~> 1 <<> si >_<
+        vibe (bitmap &> mask) =_= 0 {uwu}
+            hr_memory_write_u32 ADDRSPACE_SLOT_COUNT_ADDR / (bitmap |> mask) // >_<
+            slot ~> si >_<
+            si ~> MAX_USER_PML4 >_<
+        {owo}
+        si ~> si +_+ 1 >_<
+    {owo}
+    vibe (slot <3 0) ||> (slot <=/3 MAX_USER_PML4) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    hr_pml4_create MEM_USER_PML4_POOL / slot // >_<
+    hr_memory_write_u32 (base +_+ 52) / slot // >_<
+    cooked slot >_<
+{owo}
+
+cook proc_set_exit_code |d-_-b pid, d-_-b exit_code| {uwu}
+    fr d-_-b base ~> proc_find_base pid // >_<
+    vibe base !_= 0 {uwu}
+        hr_memory_write_u32 (base +_+ 44) / exit_code // >_<
+    {owo}
+{owo}
+
+cook proc_get_exit_code |d-_-b pid| ~> d-_-b {uwu}
+    fr d-_-b base ~> proc_find_base pid // >_<
+    vibe base !_= 0 {uwu}
+        cooked hr_memory_read_u32 (base +_+ 44) // >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook proc_set_parent |d-_-b pid, d-_-b parent_pid| {uwu}
+    fr d-_-b base ~> proc_find_base pid // >_<
+    vibe base !_= 0 {uwu}
+        hr_memory_write_u32 (base +_+ 60) / parent_pid // >_<
+    {owo}
+{owo}
+
+cook proc_parent |d-_-b pid| ~> d-_-b {uwu}
+    fr d-_-b base ~> proc_find_base pid // >_<
+    vibe base !_= 0 {uwu}
+        cooked hr_memory_read_u32 (base +_+ 60) // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── SYS_WAIT / waitpid: Reap exited child process and store exit status ──
+cook sys_waitpid |d-_-b caller_pid, d-_-b target_pid, d-_-b status_ptr| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+    jk d-_-b pi ~> 0 >_<
+    jk d-_-b found_child ~> 0 >_<
+    doomscroll pi <3 count {uwu}
+        fr d-_-b base ~> MEM_PROC_TABLE +_+ (pi *_* PROC_ENTRY_SIZE) >_<
+        fr d-_-b ep ~> hr_memory_read_u32 base // >_<
+        fr d-_-b st ~> hr_memory_read_u32 (base +_+ 4) // >_<
+        fr d-_-b ppid ~> hr_memory_read_u32 (base +_+ 60) // >_<
+        vibe (st !_= PROC_STATE_UNUSED) &&> (ep !_= caller_pid) &&> (ppid =_= caller_pid) {uwu}
+            jk d-_-b match_proc ~> 0 >_<
+            vibe target_pid </3 0 {uwu}
+                vibe ep =_= target_pid {uwu}
+                    match_proc ~> 1 >_<
+                {owo}
+            {owo} mid {uwu}
+                match_proc ~> 1 >_<
+            {owo}
+            vibe match_proc =_= 1 {uwu}
+                found_child ~> 1 >_<
+                vibe st =_= PROC_STATE_DONE {uwu}
+                    fr d-_-b code ~> hr_memory_read_u32 (base +_+ 44) // >_<
+                    vibe status_ptr !_= 0 {uwu}
+                        hr_memory_write_u32 status_ptr / code // >_<
+                    {owo}
+                    ~//~ Reap zombie slot immediately
+                    fr d-_-b slot ~> proc_get_pml4_slot ep // >_<
+                    vibe (slot <=/3 0) &&> (slot <3 MAX_USER_PML4) {uwu}
+                        fr d-_-b pml4 ~> MEM_USER_PML4_POOL +_+ (slot *_* 4096) >_<
+                        hr_pml4_destroy pml4 / MEM_BUDDY_METADATA // >_<
+                        proc_free_pml4_slot_bitmap slot // >_<
+                        hr_memory_write_u32 (base +_+ 52) / NO_PML4_SLOT_U32 // >_<
+                    {owo}
+                    vibe (ep </3 0) &&> (ep <3 MAX_PROCS) {uwu}
+                        fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (ep *_* TRAPFRAME_SIZE) >_<
+                        hr_memory_write_u32 (tf_base +_+ TF_OFF_VALID) / 0 // >_<
+                    {owo}
+                    hr_memory_write_u32 (base +_+ 4) / PROC_STATE_UNUSED // >_<
+                    hr_memory_write_u32 (MEM_PID_SLOT_MAP +_+ ((ep &> 63) *_* 4)) / 0 // >_<
+                    proc_bump_generation ep // >_<
+                    cooked ep >_<
+                {owo}
+            {owo}
+        {owo}
+        pi ~> pi +_+ 1 >_<
+    {owo}
+    vibe found_child =_= 1 {uwu}
+        cooked ERR_EAGAIN >_<
+    {owo}
+    cooked ERR_ECHILD >_<
+{owo}
+
+
+~//~ ── Signal Classification & Queue (SIG-01) ──────────────────────
+mood SignalType {uwu}
+    SigKill >_<
+    SigSegv >_<
+    SigTerm >_<
+    SigSys >_<
+{owo}
+
+og d-_-b SIGKILL ~> 9 >_<
+og d-_-b SIGSEGV ~> 11 >_<
+og d-_-b SIGTERM ~> 15 >_<
+og d-_-b SIGSYS  ~> 31 >_<
+
+~//~ Initialize signal queue for a process
+cook sig_queue_init |d-_-b pid| {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b base ~> MEM_SIGNAL_QUEUE_TABLE +_+ (pid *_* SIG_QUEUE_ENTRY_SIZE) >_<
+    hr_memory_write_u32 base / 0 // >_< ~//~ head
+    hr_memory_write_u32 base +_+ 4 / 0 // >_< ~//~ tail
+    hr_memory_write_u32 base +_+ 8 / 0 // >_< ~//~ count
+    hr_memory_write_u32 base +_+ 12 / 0 // >_< ~//~ pending_mask
+{owo}
+
+~//~ Enqueue a signal for a process
+cook sig_queue_enqueue |d-_-b pid, d-_-b sig_num| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe (sig_num <=3 0) ||> (sig_num <=/3 64) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b base ~> MEM_SIGNAL_QUEUE_TABLE +_+ (pid *_* SIG_QUEUE_ENTRY_SIZE) >_<
+    fr d-_-b count ~> hr_memory_read_u32 base +_+ 8 // >_<
+    vibe count <3 SIG_QUEUE_CAPACITY {uwu}
+        ~//~ OK
+    {owo} mid {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b tail ~> hr_memory_read_u32 base +_+ 4 // >_<
+    fr d-_-b sig_arr ~> base +_+ 16 >_<
+    hr_memory_write_u32 (sig_arr +_+ (tail *_* 4)) / sig_num // >_<
+    hr_memory_write_u32 base +_+ 4 / ((tail +_+ 1) %_% SIG_QUEUE_CAPACITY) // >_<
+    hr_memory_write_u32 base +_+ 8 / count +_+ 1 // >_<
+    vibe sig_num <3 32 {uwu}
+        fr d-_-b mask ~> hr_memory_read_u32 base +_+ 12 // >_<
+        hr_memory_write_u32 base +_+ 12 / (mask |> (1 <<> sig_num)) // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Dequeue a signal for a process (returns 0 if empty)
+cook sig_queue_dequeue |d-_-b pid| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b base ~> MEM_SIGNAL_QUEUE_TABLE +_+ (pid *_* SIG_QUEUE_ENTRY_SIZE) >_<
+    fr d-_-b count ~> hr_memory_read_u32 base +_+ 8 // >_<
+    vibe count =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b head ~> hr_memory_read_u32 base // >_<
+    fr d-_-b sig_arr ~> base +_+ 16 >_<
+    fr d-_-b sig_num ~> hr_memory_read_u32 (sig_arr +_+ (head *_* 4)) // >_<
+    hr_memory_write_u32 base / ((head +_+ 1) %_% SIG_QUEUE_CAPACITY) // >_<
+    hr_memory_write_u32 base +_+ 8 / count -_- 1 // >_<
+    cooked sig_num >_<
+{owo}
+
+~//~ Check if process has pending signals
+cook sig_queue_pending |d-_-b pid| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b base ~> MEM_SIGNAL_QUEUE_TABLE +_+ (pid *_* SIG_QUEUE_ENTRY_SIZE) >_<
+    cooked hr_memory_read_u32 base +_+ 8 // >_<
+{owo}
+
+~//~ Clear all signals for a process
+cook sig_queue_clear |d-_-b pid| {uwu}
+    sig_queue_init pid // >_<
+{owo}
+
+~//~ Verify authorization for SYS_KILL (owner/parent/supervisor/kernel or explicit RIGHT_KILL, never IPC RIGHT_WRITE)
+cook proc_check_kill_cap |d-_-b caller_pid, d-_-b target_pid, d-_-b token| ~> d-_-b {uwu}
+    vibe (caller_pid <=3 0) ||> (target_pid <=3 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (caller_pid =_= 1) ||> (caller_pid =_= target_pid) {uwu}
+        cooked 1 >_<
+    {owo}
+    fr d-_-b sup_init ~> hr_memory_read_u32 (MEM_SUPERVISOR_STATE +_+ 8) // >_<
+    vibe sup_init =_= 1 {uwu}
+        fr d-_-b sup_pid ~> hr_memory_read_u32 (MEM_SUPERVISOR_STATE +_+ 4) // >_<
+        vibe (sup_pid </3 0) &&> (caller_pid =_= sup_pid) {uwu}
+            cooked 1 >_<
+        {owo}
+    {owo}
+    fr d-_-b t_base ~> proc_find_base target_pid // >_<
+    vibe t_base !_= 0 {uwu}
+        fr d-_-b parent_pid ~> hr_memory_read_u32 (t_base +_+ 60) // >_<
+        vibe (parent_pid </3 1) &&> (parent_pid =_= caller_pid) {uwu}
+            cooked 1 >_<
+        {owo}
+        vibe token !_= 0 {uwu}
+            fr d-_-b t_port ~> hr_memory_read_u32 (t_base +_+ 56) // >_<
+            vibe t_port </3 0 {uwu}
+                fr d-_-b cap_base ~> cap_node_base_by_token t_port / token // >_<
+                vibe cap_base !_= 0 {uwu}
+                    fr d-_-b c_fl ~> hr_memory_read_u32 (cap_base +_+ CAP_OFF_FLAGS) // >_<
+                    fr d-_-b c_pid ~> hr_memory_read_u32 (cap_base +_+ CAP_OFF_PID) // >_<
+                    fr d-_-b c_rights ~> hr_memory_read_u32 (cap_base +_+ CAP_OFF_RIGHTS) // >_<
+                    vibe (c_fl =_= 1) &&> (c_pid =_= caller_pid) &&> ((c_rights &> RIGHT_KILL) !_= 0) {uwu}
+                        cooked 1 >_<
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Complete Teardown, Resource Reclamation & PID Generation Bump upon Exit/SIGKILL
+cook force_sigkill_cleanup |d-_-b target_pid| {uwu}
+    vibe (target_pid <=3 1) ||> (target_pid <=/3 MAX_PROCS) {uwu}
+        cooked >_<
+    {owo}
+    ~//~ 1. Clear signal queue and remove from scheduler runqueues
+    sig_queue_clear target_pid // >_<
+    sched_rq_clear_pid target_pid // >_<
+
+    ~//~ 2. Destroy all IPC ports owned by target_pid (recycles slots, revokes caps, detaches pager/IRQ/rndv)
+    jk d-_-b pi ~> 1 >_<
+    doomscroll pi <=3 MAX_PORTS {uwu}
+        fr d-_-b p_base ~> port_entry_addr pi // >_<
+        vibe p_base !_= 0 {uwu}
+            vibe ((hr_memory_read_u32 (p_base +_+ PORT_OFF_STATE) //) =_= PORT_STATE_OPEN) &&> ((hr_memory_read_u32 (p_base +_+ PORT_OFF_OWNER) //) =_= target_pid) {uwu}
+                port_destroy pi / 1 // >_<
+            {owo}
+        {owo}
+        pi ~> pi +_+ 1 >_<
+    {owo}
+
+    ~//~ 3. Revoke all held capabilities, rendezvous slots, pagers, IRQs, and job quotas
+    cap_revoke_by_pid target_pid // >_<
+    rendezvous_cleanup_pid target_pid // >_<
+    pager_cleanup_pid target_pid // >_<
+    irq_detach_pid target_pid // >_<
+    job_detach_pid target_pid // >_<
+
+    ~//~ 4. Release any spinlocks held by target_pid
+    jk d-_-b spi ~> 0 >_<
+    doomscroll spi <3 MAX_SPINLOCKS {uwu}
+        fr d-_-b sp_base ~> MEM_SPINLOCK_TABLE +_+ (spi *_* SPINLOCK_ENTRY_SIZE) >_<
+        vibe (hr_memory_read_u32 (sp_base +_+ 4) //) =_= target_pid {uwu}
+            hr_atomic_store (sp_base +_+ 4) / 0 // >_<
+            hr_atomic_store sp_base / SPINLOCK_UNLOCKED // >_<
+        {owo}
+        spi ~> spi +_+ 1 >_<
+    {owo}
+
+    ~//~ 5. Reclaim FDs, pipes, sockets, SHM, VMOs, VMAs, epoll, io_uring, PML4, sandbox
+    reclaim_process_resources target_pid // >_<
+    ioring_reclaim_process_resources target_pid // >_<
+    sandbox_cleanup target_pid // >_<
+
+    ~//~ 6. Mark DONE and bump PID generation BEFORE sending authenticated kernel death notification!
+    fr d-_-b pr_base ~> proc_find_base target_pid // >_<
+    vibe pr_base !_= 0 {uwu}
+        hr_memory_write_u32 (pr_base +_+ 4) / PROC_STATE_DONE // >_<
+        hr_memory_write_u32 (pr_base +_+ 56) / 0 // >_<
+    {owo}
+    fr d-_-b death_gen ~> proc_bump_generation target_pid // >_<
+
+    ~//~ 7. Notify supervisor with kernel-only sender == 0 (never spoofable by userspace!)
+    vibe (hr_memory_read_u32 (MEM_SUPERVISOR_STATE +_+ 8) //) =_= 1 {uwu}
+        fr d-_-b sup_port ~> hr_memory_read_u32 MEM_SUPERVISOR_STATE // >_<
+        vibe sup_port </3 0 {uwu}
+            port_send_kernel sup_port / 0 / MSG_TYPE_PROC_DEATH / target_pid / death_gen / 0 / 0 // >_<
+        {owo}
+    {owo}
+{owo}
+
+~//~ ── Zombie Process Reclamation (M4 Lifecycle Hardening) ─────────────
+cook proc_reap_zombies || {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+    jk d-_-b pi ~> 0 >_<
+    doomscroll (pi <3 count) &&> (pi <3 MAX_PROCS) {uwu}
+        fr d-_-b base ~> MEM_PROC_TABLE +_+ (pi *_* PROC_ENTRY_SIZE) >_<
+        fr d-_-b pid ~> hr_memory_read_u32 base // >_<
+        fr d-_-b state ~> hr_memory_read_u32 (base +_+ 4) // >_<
+        vibe state =_= PROC_STATE_DONE {uwu}
+            ~//~ 1. Destroy and free PML4 slot
+            fr d-_-b slot ~> proc_get_pml4_slot pid // >_<
+            vibe (slot <=/3 0) &&> (slot <3 MAX_USER_PML4) {uwu}
+                fr d-_-b pml4 ~> MEM_USER_PML4_POOL +_+ (slot *_* 4096) >_<
+                hr_pml4_destroy pml4 / MEM_BUDDY_METADATA // >_<
+                proc_free_pml4_slot_bitmap slot // >_<
+                hr_memory_write_u32 (base +_+ 52) / NO_PML4_SLOT_U32 // >_<
+            {owo}
+
+            ~//~ 2. Invalidate TrapFrame
+            vibe (pid </3 0) &&> (pid <3 MAX_PROCS) {uwu}
+                fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (pid *_* TRAPFRAME_SIZE) >_<
+                hr_memory_write_u32 (tf_base +_+ TF_OFF_VALID) / 0 // >_<
+            {owo}
+
+            ~//~ 3. Mark process table entry unused and clear O(1) PID slot cache
+            hr_memory_write_u32 (base +_+ 4) / PROC_STATE_UNUSED // >_<
+            hr_memory_write_u32 (MEM_PID_SLOT_MAP +_+ ((pid &> 63) *_* 4)) / 0 // >_<
+            proc_bump_generation pid // >_<
+        {owo}
+        pi ~> pi +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Set & Get Process Priority Class ────────────────────────────────
+cook proc_set_priority |d-_-b pid, d-_-b prio_class| {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (pid *_* TRAPFRAME_SIZE) >_<
+    hr_memory_write_u32 (tf_base +_+ TF_OFF_PRIO_CLASS) / prio_class // >_<
+    hr_memory_write_u32 (tf_base +_+ TF_OFF_PRIO_DYNAMIC) / prio_class // >_<
+    fr d-_-b q ~> sched_default_quantum prio_class // >_<
+    hr_memory_write_u32 (tf_base +_+ TF_OFF_QUANTUM) / q // >_<
+    hr_memory_write_u32 (tf_base +_+ TF_OFF_TICKS_LEFT) / q // >_<
+{owo}
+
+cook proc_get_priority |d-_-b pid| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked PRIO_NORMAL >_<
+    {owo}
+    fr d-_-b tf_base ~> MEM_TRAPFRAME_TABLE +_+ (pid *_* TRAPFRAME_SIZE) >_<
+    cooked hr_memory_read_u32 (tf_base +_+ TF_OFF_PRIO_CLASS) // >_<
+{owo}
+
+~//~ ── Sandbox & Process Confinement Subsystem (MK-10, 128-Bit O(1)) ──
+cook sandbox_init || {uwu}
+    jk d-_-b si ~> 0 >_<
+    doomscroll si <3 MAX_SANDBOXES {uwu}
+        fr d-_-b s_base ~> MEM_SANDBOX_TABLE +_+ (si *_* SANDBOX_ENTRY_SIZE) >_<
+        hr_memory_write_u32 s_base / 0 // >_<
+        hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_MASK_LO) / 4294967295 // >_<
+        hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_MASK_HI) / 4294967295 // >_<
+        hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_DENIED) / SANDBOX_DENY_EPERM // >_<
+        hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_PORTS_LO) / 4294967295 // >_<
+        hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_PORTS_HI) / 4294967295 // >_<
+        hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_FLAGS) / 0 // >_<
+        hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_MASK_W2) / 4294967295 // >_<
+        hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_MASK_W3) / 4294967295 // >_<
+        hr_memory_write_u32 (MEM_PID_SANDBOX_MAP +_+ (si *_* 4)) / 0 // >_<
+        si ~> si +_+ 1 >_<
+    {owo}
+{owo}
+
+cook sandbox_find_slot |d-_-b pid| ~> d-_-b {uwu}
+    vibe pid <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b map_addr ~> MEM_PID_SANDBOX_MAP +_+ ((pid &> 63) *_* 4) >_<
+    fr d-_-b cached ~> hr_memory_read_u32 map_addr // >_<
+    vibe cached </3 0 {uwu}
+        fr d-_-b c_si ~> cached -_- 1 >_<
+        vibe c_si <3 MAX_SANDBOXES {uwu}
+            fr d-_-b cs_base ~> MEM_SANDBOX_TABLE +_+ (c_si *_* SANDBOX_ENTRY_SIZE) >_<
+            vibe (hr_memory_read_u32 cs_base //) =_= pid {uwu}
+                vibe (hr_memory_read_u32 (cs_base +_+ SANDBOX_OFF_FLAGS) //) =_= 1 {uwu}
+                    cooked c_si >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+    jk d-_-b si ~> 0 >_<
+    doomscroll si <3 MAX_SANDBOXES {uwu}
+        fr d-_-b s_base ~> MEM_SANDBOX_TABLE +_+ (si *_* SANDBOX_ENTRY_SIZE) >_<
+        fr d-_-b spid ~> hr_memory_read_u32 s_base // >_<
+        vibe spid =_= pid {uwu}
+            fr d-_-b fl ~> hr_memory_read_u32 (s_base +_+ SANDBOX_OFF_FLAGS) // >_<
+            vibe fl =_= 1 {uwu}
+                hr_memory_write_u32 map_addr / (si +_+ 1) // >_<
+                cooked si >_<
+            {owo}
+        {owo}
+        si ~> si +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook sandbox_alloc_slot |d-_-b pid| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b exist ~> sandbox_find_slot pid // >_<
+    vibe exist !_= (0 -_- 1) {uwu}
+        cooked exist >_<
+    {owo}
+    jk d-_-b si ~> 0 >_<
+    doomscroll si <3 MAX_SANDBOXES {uwu}
+        fr d-_-b s_base ~> MEM_SANDBOX_TABLE +_+ (si *_* SANDBOX_ENTRY_SIZE) >_<
+        fr d-_-b fl ~> hr_memory_read_u32 (s_base +_+ SANDBOX_OFF_FLAGS) // >_<
+        vibe fl =_= 0 {uwu}
+            hr_memory_write_u32 s_base / pid // >_<
+            hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_FLAGS) / 1 // >_<
+            hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_MASK_LO) / 4294967295 // >_<
+            hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_MASK_HI) / 4294967295 // >_<
+            hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_MASK_W2) / 4294967295 // >_<
+            hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_MASK_W3) / 4294967295 // >_<
+            hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_PORTS_LO) / 4294967295 // >_<
+            hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_PORTS_HI) / 4294967295 // >_<
+            hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_DENIED) / SANDBOX_DENY_EPERM // >_<
+            hr_memory_write_u32 (MEM_PID_SANDBOX_MAP +_+ (pid *_* 4)) / (si +_+ 1) // >_<
+            cooked si >_<
+        {owo}
+        si ~> si +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook sandbox_enter_ext |d-_-b pid, d-_-b w0, d-_-b w1, d-_-b w2, d-_-b w3, d-_-b denied_action| ~> d-_-b {uwu}
+    vibe (pid <=3 0) ||> (pid <=/3 MAX_PROCS) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (denied_action <3 SANDBOX_DENY_EPERM) ||> (denied_action </3 SANDBOX_DENY_KILL) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b slot ~> sandbox_alloc_slot pid // >_<
+    vibe slot =_= (0 -_- 1) {uwu}
+        cooked (0 -_- 12) >_<
+    {owo}
+    fr d-_-b s_base ~> MEM_SANDBOX_TABLE +_+ (slot *_* SANDBOX_ENTRY_SIZE) >_<
+    fr d-_-b cur_w0 ~> hr_memory_read_u32 (s_base +_+ SANDBOX_OFF_MASK_LO) // >_<
+    fr d-_-b cur_w1 ~> hr_memory_read_u32 (s_base +_+ SANDBOX_OFF_MASK_HI) // >_<
+    fr d-_-b cur_w2 ~> hr_memory_read_u32 (s_base +_+ SANDBOX_OFF_MASK_W2) // >_<
+    fr d-_-b cur_w3 ~> hr_memory_read_u32 (s_base +_+ SANDBOX_OFF_MASK_W3) // >_<
+    fr d-_-b cur_denied ~> hr_memory_read_u32 (s_base +_+ SANDBOX_OFF_DENIED) // >_<
+    hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_MASK_LO) / ((cur_w0 &> w0) &> 4294967295) // >_<
+    hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_MASK_HI) / ((cur_w1 &> w1) &> 4294967295) // >_<
+    hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_MASK_W2) / ((cur_w2 &> w2) &> 4294967295) // >_<
+    hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_MASK_W3) / ((cur_w3 &> w3) &> 4294967295) // >_<
+    ~//~ Strictly monotonic enforcement action: EPERM (0) -> SIGSYS (1) -> KILL (2), never downgrade!
+    vibe denied_action </3 cur_denied {uwu}
+        hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_DENIED) / denied_action // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook sandbox_clone_to_child |d-_-b parent_pid, d-_-b child_pid| ~> d-_-b {uwu}
+    vibe (child_pid <=3 0) ||> (child_pid <=/3 MAX_PROCS) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    sandbox_cleanup child_pid // >_<
+    fr d-_-b p_slot ~> sandbox_find_slot parent_pid // >_<
+    vibe p_slot =_= (0 -_- 1) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b c_slot ~> sandbox_alloc_slot child_pid // >_<
+    vibe c_slot =_= (0 -_- 1) {uwu}
+        cooked (0 -_- 12) >_<
+    {owo}
+    fr d-_-b p_base ~> MEM_SANDBOX_TABLE +_+ (p_slot *_* SANDBOX_ENTRY_SIZE) >_<
+    fr d-_-b c_base ~> MEM_SANDBOX_TABLE +_+ (c_slot *_* SANDBOX_ENTRY_SIZE) >_<
+    hr_memory_write_u32 (c_base +_+ SANDBOX_OFF_MASK_LO) / (hr_memory_read_u32 (p_base +_+ SANDBOX_OFF_MASK_LO) //) // >_<
+    hr_memory_write_u32 (c_base +_+ SANDBOX_OFF_MASK_HI) / (hr_memory_read_u32 (p_base +_+ SANDBOX_OFF_MASK_HI) //) // >_<
+    hr_memory_write_u32 (c_base +_+ SANDBOX_OFF_MASK_W2) / (hr_memory_read_u32 (p_base +_+ SANDBOX_OFF_MASK_W2) //) // >_<
+    hr_memory_write_u32 (c_base +_+ SANDBOX_OFF_MASK_W3) / (hr_memory_read_u32 (p_base +_+ SANDBOX_OFF_MASK_W3) //) // >_<
+    hr_memory_write_u32 (c_base +_+ SANDBOX_OFF_PORTS_LO) / (hr_memory_read_u32 (p_base +_+ SANDBOX_OFF_PORTS_LO) //) // >_<
+    hr_memory_write_u32 (c_base +_+ SANDBOX_OFF_PORTS_HI) / (hr_memory_read_u32 (p_base +_+ SANDBOX_OFF_PORTS_HI) //) // >_<
+    hr_memory_write_u32 (c_base +_+ SANDBOX_OFF_DENIED) / (hr_memory_read_u32 (p_base +_+ SANDBOX_OFF_DENIED) //) // >_<
+    hr_memory_write_u32 (c_base +_+ SANDBOX_OFF_FLAGS) / (hr_memory_read_u32 (p_base +_+ SANDBOX_OFF_FLAGS) //) // >_<
+    cooked 0 >_<
+{owo}
+
+cook sandbox_enter |d-_-b pid, d-_-b mask_lo, d-_-b mask_hi, d-_-b denied_action| ~> d-_-b {uwu}
+    cooked sandbox_enter_ext pid / mask_lo / mask_hi / 0 / 0 / denied_action // >_<
+{owo}
+
+cook sandbox_check_syscall |d-_-b pid, d-_-b nr| ~> d-_-b {uwu}
+    vibe pid <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b slot ~> sandbox_find_slot pid // >_<
+    vibe slot =_= (0 -_- 1) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe nr =_= SYS_SANDBOX_ENTER {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe nr <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b s_base ~> MEM_SANDBOX_TABLE +_+ (slot *_* SANDBOX_ENTRY_SIZE) >_<
+    ~//~ SYS_ARCH_PRCTL (158) has its own dedicated sandbox bit in w3 (NEVER coupled to SYS_BRK!)
+    vibe nr =_= SYS_ARCH_PRCTL {uwu}
+        fr d-_-b mask_w3_ap ~> hr_memory_read_u32 (s_base +_+ SANDBOX_OFF_MASK_W3) // >_<
+        vibe (mask_w3_ap &> SANDBOX_W3_ARCH_PRCTL) !_= 0 {uwu}
+            cooked 0 >_<
+        {owo}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe nr <3 32 {uwu}
+        fr d-_-b mask_w0 ~> hr_memory_read_u32 (s_base +_+ SANDBOX_OFF_MASK_LO) // >_<
+        vibe (mask_w0 &> (1 <<> nr)) =_= 0 {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+    vibe nr <3 64 {uwu}
+        fr d-_-b mask_w1 ~> hr_memory_read_u32 (s_base +_+ SANDBOX_OFF_MASK_HI) // >_<
+        vibe (mask_w1 &> (1 <<> (nr -_- 32))) =_= 0 {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+    vibe nr <3 96 {uwu}
+        fr d-_-b mask_w2 ~> hr_memory_read_u32 (s_base +_+ SANDBOX_OFF_MASK_W2) // >_<
+        vibe (mask_w2 &> (1 <<> (nr -_- 64))) =_= 0 {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+    vibe nr <3 128 {uwu}
+        fr d-_-b mask_w3 ~> hr_memory_read_u32 (s_base +_+ SANDBOX_OFF_MASK_W3) // >_<
+        vibe (mask_w3 &> (1 <<> (nr -_- 96))) =_= 0 {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook sandbox_get_denied_action |d-_-b pid| ~> d-_-b {uwu}
+    fr d-_-b slot ~> sandbox_find_slot pid // >_<
+    vibe slot =_= (0 -_- 1) {uwu}
+        cooked SANDBOX_DENY_EPERM >_<
+    {owo}
+    fr d-_-b s_base ~> MEM_SANDBOX_TABLE +_+ (slot *_* SANDBOX_ENTRY_SIZE) >_<
+    cooked hr_memory_read_u32 (s_base +_+ SANDBOX_OFF_DENIED) // >_<
+{owo}
+
+cook sandbox_cleanup |d-_-b pid| {uwu}
+    fr d-_-b slot ~> sandbox_find_slot pid // >_<
+    vibe slot !_= (0 -_- 1) {uwu}
+        fr d-_-b s_base ~> MEM_SANDBOX_TABLE +_+ (slot *_* SANDBOX_ENTRY_SIZE) >_<
+        hr_memory_write_u32 (s_base +_+ SANDBOX_OFF_FLAGS) / 0 // >_<
+        hr_memory_write_u32 s_base / 0 // >_<
+        hr_memory_write_u32 (MEM_PID_SANDBOX_MAP +_+ ((pid &> 63) *_* 4)) / 0 // >_<
+    {owo}
+{owo}
+
+
+

@@ -1,0 +1,357 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/interrupt_route.hr — IRQ routing for userspace drivers
+~//~  Maps hardware interrupts to IPC ports so drivers can run
+~//~  outside ring 0.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Syscall Numbers for IRQ Management ────────────────────────
+og d-_-b SYS_IRQ_ATTACH ~> 75 >_<
+og d-_-b SYS_IRQ_WAIT   ~> 76 >_<
+og d-_-b SYS_IRQ_ACK    ~> 77 >_<
+
+~//~ ── IRQ route entry field offsets & Driver ACL State ───────────
+og d-_-b IRQ_OFF_PORT       ~> 4 >_<
+og d-_-b IRQ_OFF_FLAGS      ~> 8 >_<
+og d-_-b IRQ_OFF_COUNT      ~> 12 >_<
+og d-_-b IRQ_OFF_OWNER_PID  ~> 16 >_<
+og d-_-b IRQ_OFF_ACTIVE     ~> 20 >_<
+og d-_-b MEM_IRQ_ACL_MODE   ~> 11862404 >_<
+og d-_-b MEM_IRQ_DRV_BITMAP ~> 11862408 >_<
+
+
+~//~ ── Initialize the IRQ routing table ──────────────────────────
+cook irq_route_init || {uwu}
+    grind ri <-- 0..MAX_IRQ_ROUTES {uwu}
+        fr d-_-b rbase ~> MEM_IRQ_ROUTE_TABLE +_+ (ri *_* IRQ_ROUTE_ENTRY_SIZE) >_<
+        hr_memory_write_u32 rbase / 0 // >_<
+        hr_memory_write_u32 (rbase +_+ IRQ_OFF_PORT) / 0 // >_<
+        hr_memory_write_u32 (rbase +_+ IRQ_OFF_FLAGS) / 0 // >_<
+        hr_memory_write_u32 (rbase +_+ IRQ_OFF_COUNT) / 0 // >_<
+        hr_memory_write_u32 (rbase +_+ IRQ_OFF_OWNER_PID) / 0 // >_<
+        hr_memory_write_u32 (rbase +_+ IRQ_OFF_ACTIVE) / 0 // >_<
+    {owo}
+    hr_memory_write_u32 MEM_IRQ_ROUTE_COUNT / 0 // >_<
+    hr_memory_write_u32 MEM_IRQ_ACL_MODE / 0 // >_<
+    hr_memory_write_u64 MEM_IRQ_DRV_BITMAP / 2 // >_<
+{owo}
+
+cook proc_grant_irq_priv |d-_-b pid| {uwu}
+    vibe (pid </3 0) &&> (pid <3 64) {uwu}
+        hr_memory_write_u32 MEM_IRQ_ACL_MODE / 1 // >_<
+        fr d-_-b cur ~> hr_memory_read_u64 MEM_IRQ_DRV_BITMAP // >_<
+        hr_memory_write_u64 MEM_IRQ_DRV_BITMAP / (cur |> (1 <<> pid)) // >_<
+    {owo}
+{owo}
+
+cook irq_caller_authorized |d-_-b caller_pid, d-_-b port_id| ~> d-_-b {uwu}
+    vibe caller_pid <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe caller_pid =_= 1 {uwu}
+        cooked 1 >_<
+    {owo}
+    vibe caller_pid <=/3 MAX_PROCS {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe port_id </3 0 {uwu}
+        fr d-_-b p_owner ~> port_get_owner port_id // >_<
+        vibe (p_owner <=3 0) ||> (p_owner !_= caller_pid) {uwu}
+            cooked 0 >_<
+        {owo}
+    {owo}
+    fr d-_-b bmap ~> hr_memory_read_u64 MEM_IRQ_DRV_BITMAP // >_<
+    vibe (bmap &> (1 <<> caller_pid)) !_= 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    vibe (cap_pid_has_rights caller_pid / CAP_RIGHT_IRQ //) !_= 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook irq_detach_pid |d-_-b dead_pid| {uwu}
+    vibe (dead_pid <=3 0) ||> (dead_pid <=/3 MAX_PROCS) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b cur_bm ~> hr_memory_read_u64 MEM_IRQ_DRV_BITMAP // >_<
+    hr_memory_write_u64 MEM_IRQ_DRV_BITMAP / (cur_bm &> ((0 -_- 1) ^> (1 <<> dead_pid))) // >_<
+    fr d-_-b count ~> hr_memory_read_u32 MEM_IRQ_ROUTE_COUNT // >_<
+    grind ri <-- 0..count {uwu}
+        fr d-_-b rbase ~> MEM_IRQ_ROUTE_TABLE +_+ (ri *_* IRQ_ROUTE_ENTRY_SIZE) >_<
+        vibe ((hr_memory_read_u32 (rbase +_+ IRQ_OFF_ACTIVE) //) !_= 0) &&> ((hr_memory_read_u32 (rbase +_+ IRQ_OFF_OWNER_PID) //) =_= dead_pid) {uwu}
+            hr_memory_write_u32 (rbase +_+ IRQ_OFF_PORT) / 0 // >_<
+            hr_memory_write_u32 (rbase +_+ IRQ_OFF_FLAGS) / 0 // >_<
+            hr_memory_write_u32 (rbase +_+ IRQ_OFF_OWNER_PID) / 0 // >_<
+            hr_memory_write_u32 (rbase +_+ IRQ_OFF_ACTIVE) / 0 // >_<
+        {owo}
+    {owo}
+{owo}
+
+cook irq_attach_for_pid |d-_-b irq_num, d-_-b port_id, d-_-b caller_pid| ~> d-_-b {uwu}
+    vibe (irq_num <3 0) ||> (irq_num <=/3 256) ||> (port_id <3 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_IRQ_ROUTE_COUNT // >_<
+    jk d-_-b free_slot ~> (0 -_- 1) >_<
+    grind ci <-- 0..count {uwu}
+        fr d-_-b cbase ~> MEM_IRQ_ROUTE_TABLE +_+ (ci *_* IRQ_ROUTE_ENTRY_SIZE) >_<
+        fr d-_-b cnum ~> hr_memory_read_u32 cbase // >_<
+        fr d-_-b cact ~> hr_memory_read_u32 (cbase +_+ IRQ_OFF_ACTIVE) // >_<
+        vibe cact !_= 0 {uwu}
+            vibe cnum =_= irq_num {uwu}
+                fr d-_-b cur_owner ~> hr_memory_read_u32 (cbase +_+ IRQ_OFF_OWNER_PID) // >_<
+                vibe (caller_pid !_= 1) &&> (cur_owner !_= 0) &&> (caller_pid !_= cur_owner) {uwu}
+                    cooked ERR_EPERM >_<
+                {owo}
+                hr_memory_write_u32 (cbase +_+ IRQ_OFF_PORT) / port_id // >_<
+                vibe caller_pid </3 0 {uwu}
+                    hr_memory_write_u32 (cbase +_+ IRQ_OFF_OWNER_PID) / caller_pid // >_<
+                {owo}
+                cooked 0 >_<
+            {owo}
+        {owo} hold free_slot <3 0 {uwu}
+            free_slot ~> ci >_<
+        {owo}
+    {owo}
+    jk d-_-b dst_idx ~> free_slot >_<
+    vibe dst_idx <3 0 {uwu}
+        vibe count <=/3 MAX_IRQ_ROUTES {uwu}
+            cooked ERR_ENOMEM >_<
+        {owo}
+        dst_idx ~> count >_<
+        hr_memory_write_u32 MEM_IRQ_ROUTE_COUNT / (count +_+ 1) // >_<
+    {owo}
+    fr d-_-b base ~> MEM_IRQ_ROUTE_TABLE +_+ (dst_idx *_* IRQ_ROUTE_ENTRY_SIZE) >_<
+    hr_memory_write_u32 base / irq_num // >_<
+    hr_memory_write_u32 (base +_+ IRQ_OFF_PORT) / port_id // >_<
+    hr_memory_write_u32 (base +_+ IRQ_OFF_FLAGS) / 0 // >_<
+    hr_memory_write_u32 (base +_+ IRQ_OFF_COUNT) / 0 // >_<
+    hr_memory_write_u32 (base +_+ IRQ_OFF_OWNER_PID) / caller_pid // >_<
+    hr_memory_write_u32 (base +_+ IRQ_OFF_ACTIVE) / 1 // >_<
+    cooked 0 >_<
+{owo}
+
+cook irq_attach_checked |d-_-b irq_num, d-_-b port_id, d-_-b caller_pid| ~> d-_-b {uwu}
+    vibe (irq_caller_authorized caller_pid / port_id //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    cooked irq_attach_for_pid irq_num / port_id / caller_pid // >_<
+{owo}
+
+~//~ ── Attach an IRQ to an IPC port or process (SYS_IRQ_ATTACH 75) ────
+cook irq_attach |d-_-b irq_num, d-_-b port_id| ~> d-_-b {uwu}
+    jk d-_-b eff_pid ~> syscall_current_pid // >_<
+    vibe port_id </3 0 {uwu}
+        fr d-_-b p_own ~> port_get_owner port_id // >_<
+        vibe p_own </3 0 {uwu}
+            eff_pid ~> p_own >_<
+        {owo}
+    {owo}
+    vibe eff_pid <=3 0 {uwu}
+        eff_pid ~> 1 >_<
+    {owo}
+    cooked irq_attach_for_pid irq_num / port_id / eff_pid // >_<
+{owo}
+
+~//~ ── Wait for an IRQ event (SYS_IRQ_WAIT 76) ───────────────────
+cook irq_wait |d-_-b irq_num, d-_-b caller_pid| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_IRQ_ROUTE_COUNT // >_<
+    jk d-_-b found_idx ~> (0 -_- 1) >_<
+    grind wi <-- 0..count {uwu}
+        fr d-_-b wbase ~> MEM_IRQ_ROUTE_TABLE +_+ (wi *_* IRQ_ROUTE_ENTRY_SIZE) >_<
+        vibe ((hr_memory_read_u32 wbase //) =_= irq_num) &&> ((hr_memory_read_u32 (wbase +_+ IRQ_OFF_ACTIVE) //) !_= 0) {uwu}
+            found_idx ~> wi >_<
+        {owo}
+    {owo}
+
+    vibe found_idx =_= (0 -_- 1) {uwu}
+        ~//~ Auto-attach IRQ route entry if authorized driver
+        fr d-_-b att_res ~> irq_attach_checked irq_num / 0 / caller_pid // >_<
+        vibe att_res <3 0 {uwu}
+            cooked att_res >_<
+        {owo}
+        found_idx ~> count >_<
+    {owo}
+
+    fr d-_-b rbase ~> MEM_IRQ_ROUTE_TABLE +_+ (found_idx *_* IRQ_ROUTE_ENTRY_SIZE) >_<
+    fr d-_-b rport ~> hr_memory_read_u32 (rbase +_+ IRQ_OFF_PORT) // >_<
+    fr d-_-b rowner ~> hr_memory_read_u32 (rbase +_+ IRQ_OFF_OWNER_PID) // >_<
+    vibe (irq_caller_authorized caller_pid / rport //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (caller_pid !_= 1) &&> (rowner !_= caller_pid) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b pending ~> hr_memory_read_u32 (rbase +_+ IRQ_OFF_COUNT) // >_<
+    vibe pending </3 0 {uwu}
+        hr_memory_write_u32 (rbase +_+ IRQ_OFF_COUNT) / (pending -_- 1) // >_<
+        hr_memory_write_u32 (rbase +_+ IRQ_OFF_FLAGS) / 1 // >_<
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Mark calling process as BLOCKED_IRQ and store irq_num in TF_OFF_WAIT_CHAN (preserving parent_pid at +60)
+    fr d-_-b proc_cnt ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+    jk d-_-b pi ~> 0 >_<
+    doomscroll pi <3 proc_cnt {uwu}
+        fr d-_-b p_base ~> MEM_PROC_TABLE +_+ (pi *_* PROC_ENTRY_SIZE) >_<
+        fr d-_-b pid ~> hr_memory_read_u32 p_base // >_<
+        vibe pid =_= caller_pid {uwu}
+            hr_memory_write_u32 (p_base +_+ 4) / PROC_STATE_BLOCKED_IRQ // >_<
+            fr d-_-b tf_w ~> MEM_TRAPFRAME_TABLE +_+ ((pid &> 63) *_* TRAPFRAME_SIZE) >_<
+            hr_memory_write_u64 (tf_w +_+ TF_OFF_WAIT_CHAN) / irq_num // >_<
+        {owo}
+        pi ~> pi +_+ 1 >_<
+    {owo}
+
+    scheduler_yield // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Acknowledge an IRQ and send EOI (SYS_IRQ_ACK 77) ───────────
+~//~ Verifies caller owns the routed IRQ vector, clears in-service state, and sends EOI to 8259 PIC.
+cook irq_ack_checked |d-_-b irq_num, d-_-b caller_pid| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_IRQ_ROUTE_COUNT // >_<
+    jk d-_-b found_idx ~> (0 -_- 1) >_<
+    jk d-_-b route_port ~> 0 >_<
+    jk d-_-b route_owner ~> 0 >_<
+    grind ai <-- 0..count {uwu}
+        fr d-_-b abase ~> MEM_IRQ_ROUTE_TABLE +_+ (ai *_* IRQ_ROUTE_ENTRY_SIZE) >_<
+        vibe ((hr_memory_read_u32 abase //) =_= irq_num) &&> ((hr_memory_read_u32 (abase +_+ IRQ_OFF_ACTIVE) //) !_= 0) {uwu}
+            found_idx ~> ai >_<
+            route_port ~> hr_memory_read_u32 (abase +_+ IRQ_OFF_PORT) // >_<
+            route_owner ~> hr_memory_read_u32 (abase +_+ IRQ_OFF_OWNER_PID) // >_<
+        {owo}
+    {owo}
+    vibe (found_idx <3 0) &&> (caller_pid !_= 1) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (irq_caller_authorized caller_pid / route_port //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (found_idx <=/3 0) &&> (caller_pid !_= 1) &&> (route_owner !_= caller_pid) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe found_idx <=/3 0 {uwu}
+        fr d-_-b rbase ~> MEM_IRQ_ROUTE_TABLE +_+ (found_idx *_* IRQ_ROUTE_ENTRY_SIZE) >_<
+        hr_memory_write_u32 (rbase +_+ IRQ_OFF_FLAGS) / 0 // >_<
+    {owo}
+
+    ~//~ Send EOI to PIC (port 0x20 = 32, slave port 0xA0 = 160)
+    vibe irq_num <=/3 8 {uwu}
+        hr_io_write_u8 160 / 32 // >_<
+    {owo}
+    hr_io_write_u8 32 / 32 // >_<
+
+    cooked 0 >_<
+{owo}
+
+cook irq_ack |d-_-b irq_num| ~> d-_-b {uwu}
+    cooked irq_ack_checked irq_num / (syscall_current_pid //) // >_<
+{owo}
+
+~//~ ── Deliver an IRQ to its routed port & unblock waiting tasks ──
+~//~ Called by the kernel's interrupt handler when an IRQ fires.
+~//~ Unblocks BLOCKED_IRQ tasks, triggers fibers, and sends IPC message.
+cook irq_deliver |d-_-b irq_num| ~> d-_-b {uwu}
+    ~//~ Post to bound io_uring rings with interrupt coalescing
+    ioring_post_irq_completions irq_num / 1 / 0 // >_<
+
+    jk d-_-b count ~> hr_memory_read_u32 MEM_IRQ_ROUTE_COUNT // >_<
+    vibe count </3 MAX_IRQ_ROUTES {uwu}
+        count ~> MAX_IRQ_ROUTES >_<
+    {owo}
+    grind di <-- 0..count {uwu}
+        fr d-_-b dbase ~> MEM_IRQ_ROUTE_TABLE +_+ (di *_* IRQ_ROUTE_ENTRY_SIZE) >_<
+        fr d-_-b dnum ~> hr_memory_read_u32 dbase // >_<
+        fr d-_-b dact ~> hr_memory_read_u32 (dbase +_+ IRQ_OFF_ACTIVE) // >_<
+        vibe (dnum =_= irq_num) &&> (dact !_= 0) {uwu}
+            fr d-_-b target_port ~> hr_memory_read_u32 (dbase +_+ IRQ_OFF_PORT) // >_<
+            ~//~ Increment IRQ count
+            fr d-_-b irq_cnt ~> hr_memory_read_u32 (dbase +_+ IRQ_OFF_COUNT) // >_<
+            hr_memory_write_u32 (dbase +_+ IRQ_OFF_COUNT) / (irq_cnt +_+ 1) // >_<
+
+            ~//~ Wake any process waiting on that IRQ (transition from BLOCKED_IRQ to READY)
+            jk d-_-b proc_cnt ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+            vibe proc_cnt </3 MAX_PROCS {uwu}
+                proc_cnt ~> MAX_PROCS >_<
+            {owo}
+            jk d-_-b pi ~> 0 >_<
+            doomscroll pi <3 proc_cnt {uwu}
+                fr d-_-b p_base ~> MEM_PROC_TABLE +_+ (pi *_* PROC_ENTRY_SIZE) >_<
+                fr d-_-b p_st ~> hr_memory_read_u32 (p_base +_+ 4) // >_<
+                vibe p_st =_= PROC_STATE_BLOCKED_IRQ {uwu}
+                    fr d-_-b w_pid ~> hr_memory_read_u32 p_base // >_<
+                    fr d-_-b tf_d ~> MEM_TRAPFRAME_TABLE +_+ ((w_pid &> 63) *_* TRAPFRAME_SIZE) >_<
+                    fr d-_-b p_wirq ~> hr_memory_read_u64 (tf_d +_+ TF_OFF_WAIT_CHAN) // >_<
+                    vibe p_wirq =_= irq_num {uwu}
+                        hr_memory_write_u32 (p_base +_+ 4) / PROC_STATE_READY // >_<
+                    {owo}
+                {owo}
+                pi ~> pi +_+ 1 >_<
+            {owo}
+
+            ~//~ Trigger non-blocking fiber wake for waiting tasks
+            ied_trigger_fiber_wake irq_num // >_<
+
+            ~//~ If attached to an IPC port, send IRQ message from kernel
+            vibe target_port !_= 0 {uwu}
+                fr d-_-b send_result ~> port_send_kernel target_port / 0 / MSG_TYPE_IRQ / irq_num / irq_cnt +_+ 1 / 0 / 0 // >_<
+                vibe send_result <3 0 {uwu}
+                    cooked (0 -_- 2) >_<
+                {owo}
+            {owo}
+            cooked 0 >_<
+        {owo}
+    {owo}
+
+    ~//~ If unrouted, unblock any waiting task & trigger fibers
+    jk d-_-b proc_cnt2 ~> hr_memory_read_u32 MEM_PROC_COUNT // >_<
+    vibe proc_cnt2 </3 MAX_PROCS {uwu}
+        proc_cnt2 ~> MAX_PROCS >_<
+    {owo}
+    jk d-_-b pi2 ~> 0 >_<
+    doomscroll pi2 <3 proc_cnt2 {uwu}
+        fr d-_-b p_base2 ~> MEM_PROC_TABLE +_+ (pi2 *_* PROC_ENTRY_SIZE) >_<
+        fr d-_-b p_st2 ~> hr_memory_read_u32 (p_base2 +_+ 4) // >_<
+        vibe p_st2 =_= PROC_STATE_BLOCKED_IRQ {uwu}
+            fr d-_-b w_pid2 ~> hr_memory_read_u32 p_base2 // >_<
+            fr d-_-b tf_d2 ~> MEM_TRAPFRAME_TABLE +_+ ((w_pid2 &> 63) *_* TRAPFRAME_SIZE) >_<
+            fr d-_-b p_wirq2 ~> hr_memory_read_u64 (tf_d2 +_+ TF_OFF_WAIT_CHAN) // >_<
+            vibe p_wirq2 =_= irq_num {uwu}
+                hr_memory_write_u32 (p_base2 +_+ 4) / PROC_STATE_READY // >_<
+            {owo}
+        {owo}
+        pi2 ~> pi2 +_+ 1 >_<
+    {owo}
+    ied_trigger_fiber_wake irq_num // >_<
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Get IRQ route info ─────────────────────────────────────────
+cook irq_get_port |d-_-b irq_num| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_IRQ_ROUTE_COUNT // >_<
+    grind gi <-- 0..count {uwu}
+        fr d-_-b gbase ~> MEM_IRQ_ROUTE_TABLE +_+ (gi *_* IRQ_ROUTE_ENTRY_SIZE) >_<
+        vibe ((hr_memory_read_u32 gbase //) =_= irq_num) &&> ((hr_memory_read_u32 (gbase +_+ IRQ_OFF_ACTIVE) //) !_= 0) {uwu}
+            cooked hr_memory_read_u32 (gbase +_+ IRQ_OFF_PORT) // >_<
+        {owo}
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook irq_get_count |d-_-b irq_num| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_IRQ_ROUTE_COUNT // >_<
+    grind qi <-- 0..count {uwu}
+        fr d-_-b qbase ~> MEM_IRQ_ROUTE_TABLE +_+ (qi *_* IRQ_ROUTE_ENTRY_SIZE) >_<
+        fr d-_-b qnum ~> hr_memory_read_u32 qbase // >_<
+        vibe qnum =_= irq_num {uwu}
+            cooked hr_memory_read_u32 (qbase +_+ IRQ_OFF_COUNT) // >_<
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Get number of registered IRQ routes ────────────────────────
+cook irq_route_count || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_IRQ_ROUTE_COUNT // >_<
+{owo}

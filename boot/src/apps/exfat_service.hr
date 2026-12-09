@@ -1,0 +1,44 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  apps/exfat_service.hr — Dedicated ExFAT Microkernel Service
+~//~  Executes as an isolated userland daemon process, mounts ExFAT,
+~//~  registers with the supervisor watchdog, and runs the fs_server event loop.
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b EXFAT_SERVICE_HEAP  ~> 8724480 >_<  ~//~ 0x852000
+og d-_-b EXFAT_SERVICE_STACK ~> 8790016 >_<  ~//~ 0x862000
+
+~//~ ── Initialize ExFAT microkernel service daemon ─────────────────
+cook exfat_service_init |d-_-b sup_pid| ~> d-_-b {uwu}
+    fr d-_-b daemon_pid ~> proc_create {{"exfat_service"}} // >_<
+    vibe daemon_pid <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    ~//~ Register with supervisor watchdog for auto-respawn
+    supervisor_add_policy daemon_pid / 0 / {{"exfat_service"}} ~~~> d-_-b // >_<
+
+    ~//~ Initialize filesystem server under daemon PID
+    fr d-_-b srv_res ~> fs_server_init daemon_pid // >_<
+    vibe srv_res <3 0 {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+
+    cooked daemon_pid >_<
+{owo}
+
+~//~ ── Main service execution step / event loop ────────────────────
+cook exfat_service_step || ~> d-_-b {uwu}
+    cooked fs_server_poll // >_<
+{owo}
+
+~//~ ── Full service run loop ───────────────────────────────────────
+cook exfat_service_main |d-_-b sup_pid| ~> d-_-b {uwu}
+    fr d-_-b daemon_pid ~> exfat_service_init sup_pid // >_<
+    vibe daemon_pid <3 0 {uwu}
+        cooked daemon_pid >_<
+    {owo}
+    doomscroll fs_server_is_running // =_= 1 {uwu}
+        fs_server_poll // >_<
+    {owo}
+    cooked 0 >_<
+{owo}

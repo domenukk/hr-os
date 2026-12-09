@@ -1,0 +1,411 @@
+~//~ ═══════════════════════════════════════════════════════════════════════════
+~//~ smp.hr — SMP (Symmetric Multi-Processing) initialization for HR-OS
+~//~
+~//~ Discovers CPUs via ACPI/MADT, initializes per-CPU local storage,
+~//~ sets up GS base for fast CPU-local access, and boots Application
+~//~ Processors (APs) using the INIT-SIPI-SIPI protocol.
+~//~
+~//~ Usage:
+~//~   smp_init serial //           ~//~ discover CPUs and boot APs
+~//~   smp_get_cpu_id //            ~//~ get current CPU's logical ID
+~//~   smp_get_cpu_count //         ~//~ get total number of active CPUs
+~//~   smp_set_current_pid pid //   ~//~ set current PID on this CPU
+~//~   smp_get_current_pid //       ~//~ get current PID on this CPU
+~//~ ═══════════════════════════════════════════════════════════════════════════
+
+~//~ ── CPU discovery and ACPI/MADT parsing ────────────────────────────────────
+
+jailbreak {{rust}} {uwu}
+    cook hr_ap_trampoline_set_exec |d-_-b executable| ~> d-_-b >_<
+    cook hr_aarch64_smp_boot_aps || ~> d-_-b >_<
+    cook hr_smp_online_cpu_count || ~> d-_-b >_<
+{owo}
+
+og d-_-b MAX_CPUS        ~> 16 >_<
+og d-_-b MEM_PERCPU_BASE ~> 12058624 >_<
+og d-_-b LAPIC_ICR_LOW   ~> 768 >_<   ~//~ 0x300
+og d-_-b LAPIC_ICR_HIGH  ~> 784 >_<   ~//~ 0x310
+og d-_-b LAPIC_ICR_INIT  ~> 17664 >_< ~//~ 0x00004500
+og d-_-b LAPIC_ICR_SIPI  ~> 17920 >_< ~//~ 0x00004600
+og d-_-b AP_SIPI_VECTOR  ~> 8 >_<     ~//~ 0x8000 >> 12
+
+~//~ Initialize the SMP subsystem:
+~//~   AArch64: probe and bring up secondary PEs via PSCI CPU_ON (0xC400_0003)
+~//~   x86_64:  ACPI RSDP/MADT discovery, per-CPU GS setup, and INIT-SIPI-SIPI AP boot
+cook smp_init |SerialPort serial| {uwu}
+    serial's println {{[SMP] Initializing multi-processor support...}} // >_<
+
+    vibe (hr_arch_id //) =_= 2 {uwu}
+        fr d-_-b aa64_cpus ~> hr_aarch64_smp_boot_aps // >_<
+        serial's print {{[SMP] Discovered }} // >_<
+        serial's print_num aa64_cpus // >_<
+        serial's println {{ CPU(s)}} // >_<
+        serial's print {{[SMP] Initialization complete online_cpus=}} // >_<
+        serial's print_num (hr_smp_online_cpu_count //) // >_<
+        serial's newline // >_<
+        cooked >_<
+    {owo}
+
+    ~//~ Step 1: Find ACPI RSDP
+    fr d-_-b rsdp ~> hr_acpi_find_rsdp // >_<
+    vibe rsdp =_= 0 {uwu}
+        serial's println {{[SMP] ACPI RSDP not found — assuming single CPU}} // >_<
+        hr_memory_write_u32 MEM_CPU_COUNT / 1 // >_<
+        fr d-_-b bsp_base ~> MEM_CPU_LOCAL_TABLE >_<
+        hr_memory_write_u32 bsp_base / 0 // >_<
+        hr_memory_write_u32 (bsp_base +_+ 4) / 0 // >_<
+        hr_memory_write_u32 (bsp_base +_+ 8) / 1 // >_<
+        hr_memory_write_u32 (bsp_base +_+ 12) / 1 // >_<
+        hr_set_gs_base MEM_CPU_LOCAL_TABLE // >_<
+        serial's print {{[SMP] Initialization complete online_cpus=}} // >_<
+        serial's print_num (hr_smp_online_cpu_count //) // >_<
+        serial's newline // >_<
+        cooked >_<
+    {owo}
+
+    serial's print {{[SMP] RSDP found at address: }} // >_<
+    serial's print_num rsdp // >_<
+    serial's newline // >_<
+
+    ~//~ Step 2: Parse MADT to discover CPUs
+    jk d-_-b cpu_count ~> hr_acpi_parse_madt rsdp / MEM_CPU_LOCAL_TABLE / MEM_CPU_COUNT / CPU_LOCAL_ENTRY_SIZE // >_<
+    serial's print {{[SMP] Discovered }} // >_<
+    serial's print_num cpu_count // >_<
+    serial's println {{ CPU(s)}} // >_<
+
+    vibe cpu_count =_= 0 {uwu}
+        ~//~ MADT parsing failed — fall back to 1 CPU
+        serial's println {{[SMP] MADT parse failed — assuming single CPU}} // >_<
+        hr_memory_write_u32 MEM_CPU_COUNT / 1 // >_<
+        hr_memory_write_u32 MEM_CPU_LOCAL_TABLE / 0 // >_<
+        hr_memory_write_u32 (MEM_CPU_LOCAL_TABLE +_+ 4) / 0 // >_<
+        hr_memory_write_u32 (MEM_CPU_LOCAL_TABLE +_+ 8) / 1 // >_<
+        hr_memory_write_u32 (MEM_CPU_LOCAL_TABLE +_+ 12) / 1 // >_<
+        cpu_count ~> 1 >_<
+    {owo}
+
+    ~//~ Step 3: Set GS base on BSP to point to its per-CPU entry
+    hr_memory_write_u32 (MEM_CPU_LOCAL_TABLE +_+ 8) / 1 // >_<
+    hr_memory_write_u32 (MEM_CPU_LOCAL_TABLE +_+ 12) / 1 // >_<
+    hr_set_gs_base MEM_CPU_LOCAL_TABLE // >_<
+
+    ~//~ Step 4: Enable the Local APIC on BSP
+    hr_lapic_enable // >_<
+
+    serial's print {{[SMP] BSP LAPIC ID: }} // >_<
+    fr d-_-b bsp_lapic ~> hr_lapic_read_id // >_<
+    serial's print_num bsp_lapic // >_<
+    serial's newline // >_<
+
+    ~//~ Step 5: Boot APs (if more than 1 CPU discovered)
+    vibe cpu_count <=3 1 {uwu}
+        serial's println {{[SMP] Single CPU — skipping AP boot}} // >_<
+        serial's print {{[SMP] Initialization complete online_cpus=}} // >_<
+        serial's print_num (hr_smp_online_cpu_count //) // >_<
+        serial's newline // >_<
+        cooked >_<
+    {owo}
+
+    ~//~ Step 5a: Copy position-independent SIPI trampoline to AP_TRAMPOLINE_ADDR (0x8000)
+    fr d-_-b tramp_src ~> hr_ap_trampoline_addr // >_<
+    fr d-_-b tramp_size ~> hr_ap_trampoline_size // >_<
+    vibe (tramp_src =_= 0) ||> (tramp_size <=3 0) ||> (tramp_size </3 4096) {uwu}
+        serial's println {{[SMP] AP trampoline symbol unavailable — keeping BSP only}} // >_<
+        serial's print {{[SMP] Initialization complete online_cpus=}} // >_<
+        serial's print_num (hr_smp_online_cpu_count //) // >_<
+        serial's newline // >_<
+        cooked >_<
+    {owo}
+    hr_ap_trampoline_set_exec 0 // >_<
+    hr_memcpy AP_TRAMPOLINE_ADDR / tramp_src / tramp_size // >_<
+
+    ~//~ Step 5b: Patch trampoline data fields at fixed offsets from 0x8000
+    fr d-_-b kernel_cr3 ~> hr_read_cr3 // >_<
+    fr d-_-b data_off ~> hr_ap_trampoline_data_offset // >_<
+    fr d-_-b entry_addr ~> hr_ap_entry_addr // >_<
+
+    serial's print {{[SMP] APs to boot: }} // >_<
+    serial's print_num (cpu_count -_- 1) // >_<
+    serial's newline // >_<
+
+    ~//~ Step 5c: Boot each AP via INIT-SIPI-SIPI under strict W^X (0x8000 RW- -> R-X -> RW-)
+    jk d-_-b i ~> 1 >_<
+    doomscroll (i <3 cpu_count) &&> (i <3 MAX_CPUS) {uwu}
+        fr d-_-b ap_base ~> MEM_CPU_LOCAL_TABLE +_+ (i *_* CPU_LOCAL_ENTRY_SIZE) >_<
+        fr d-_-b ap_lapic ~> hr_memory_read_u32 (ap_base +_+ 4) // >_<
+        vibe ap_lapic =_= bsp_lapic {uwu}
+            i ~> i +_+ 1 >_<
+        {owo} mid {uwu}
+            serial's print {{[SMP]   Booting AP}} // >_<
+            serial's print_num i // >_<
+            serial's print {{ LAPIC ID=}} // >_<
+            serial's print_num ap_lapic // >_<
+
+            ~//~ Allocate per-AP 16KB boot stack in non-overlapping 0x00E00000..0x00E40000 window
+            fr d-_-b ap_stack_top ~> MEM_AP_STACK_BASE +_+ (i *_* AP_STACK_SIZE) +_+ AP_STACK_SIZE -_- 16 >_<
+
+            ~//~ Make 0x8000 writable to patch ap_trampoline_data, then flip to R-X before SIPI
+            hr_ap_trampoline_set_exec 0 // >_<
+            fr d-_-b data_base ~> AP_TRAMPOLINE_ADDR +_+ data_off >_<
+            hr_memory_write_u32 data_base / kernel_cr3 // >_<
+            hr_memory_write_u64 (data_base +_+ 8) / ap_stack_top // >_<
+            hr_memory_write_u64 (data_base +_+ 16) / i // >_<
+            hr_memory_write_u64 (data_base +_+ 24) / entry_addr // >_<
+            hr_hw_fence // >_<
+            hr_ap_trampoline_set_exec 1 // >_<
+
+            ~//~ Send INIT IPI + bounded ~10ms delay
+            hr_lapic_send_init ap_lapic // >_<
+            fr d-_-b wait_start ~> hr_get_ticks // >_<
+            jk d-_-b spin_init ~> 0 >_<
+            doomscroll ((hr_get_ticks //) <3 (wait_start +_+ 2)) &&> (spin_init <3 500000) {uwu}
+                hr_cpu_pause // >_<
+                spin_init ~> spin_init +_+ 1 >_<
+            {owo}
+
+            ~//~ Send first SIPI (trampoline page = 0x8000 >> 12 = 8) + brief bounded delay
+            hr_lapic_send_sipi ap_lapic / AP_SIPI_VECTOR // >_<
+            fr d-_-b wait2 ~> hr_get_ticks // >_<
+            jk d-_-b spin_sipi ~> 0 >_<
+            doomscroll ((hr_memory_read_u32 (ap_base +_+ 12) //) =_= 0) &&> ((hr_get_ticks //) <3 (wait2 +_+ 1)) &&> (spin_sipi <3 200000) {uwu}
+                hr_cpu_pause // >_<
+                spin_sipi ~> spin_sipi +_+ 1 >_<
+            {owo}
+
+            ~//~ Send second SIPI only if AP has not already reported online
+            vibe (hr_memory_read_u32 (ap_base +_+ 12) //) =_= 0 {uwu}
+                hr_lapic_send_sipi ap_lapic / AP_SIPI_VECTOR // >_<
+            {owo}
+
+            ~//~ Wait for AP to set its active flag (offset 12 in per-CPU entry)
+            jk d-_-b wait_count ~> 0 >_<
+            doomscroll (hr_memory_read_u32 (ap_base +_+ 12) //) =_= 0 {uwu}
+                hr_cpu_pause // >_<
+                wait_count ~> wait_count +_+ 1 >_<
+                vibe wait_count </3 20000000 {uwu}
+                    serial's println {{ — timeout!}} // >_<
+                    dip >_<
+                {owo}
+            {owo}
+
+            vibe (hr_memory_read_u32 (ap_base +_+ 12) //) =_= 1 {uwu}
+                serial's println {{ — online!}} // >_<
+            {owo}
+
+            i ~> i +_+ 1 >_<
+        {owo}
+    {owo}
+
+    ~//~ Restore 0x8000 back to non-executable RW- after all APs have entered 64-bit .text
+    hr_ap_trampoline_set_exec 0 // >_<
+    serial's print {{[SMP] Initialization complete online_cpus=}} // >_<
+    serial's print_num (hr_smp_online_cpu_count //) // >_<
+    serial's newline // >_<
+
+{owo}
+
+~//~ ── Per-CPU accessors (SMP-03) ─────────────────────────────────────────────
+~//~ Uses GS-relative access via hr_read_gs_offset_u64 / hr_write_gs_offset_u64
+~//~ for lock-free O(1) per-CPU variable access.
+~//~
+~//~ Per-CPU entry layout (64 bytes):
+~//~   Offset 0  (0x00): cpu_id (u32, low 32 bits of u64 read)
+~//~   Offset 4  (0x04): lapic_id (u32)
+~//~   Offset 8  (0x08): active flag (u32)
+~//~   Offset 16 (0x10): current_pid (u64)
+~//~   Offset 24 (0x18): current_thread (u64)
+~//~   Offset 32 (0x20): runqueue (u64)
+~//~ ───────────────────────────────────────────────────────────────────────────
+
+~//~ Get the total number of active CPUs.
+cook smp_get_cpu_count || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_CPU_COUNT // >_<
+{owo}
+
+~//~ Get the current CPU's logical ID (from GS-based per-CPU storage, O(1) lock-free).
+~//~ Uses the cpu_id field at offset 0 of the per-CPU entry.
+cook smp_get_cpu_id || ~> d-_-b {uwu}
+    fr d-_-b val ~> hr_read_gs_offset_u64 0 // >_<
+    cooked val &> 4294967295 >_<
+{owo}
+
+~//~ Set the current PID running on this CPU (immune to user wrgsbase!).
+cook smp_set_current_pid |d-_-b pid| {uwu}
+    hr_set_current_pid pid // >_<
+    hr_write_gs_offset_u64 16 / pid // >_<
+{owo}
+
+~//~ Get the current PID running on this CPU (kernel GS CpuLocal after SWAPGS, fallback hr_get_current_pid).
+cook smp_get_current_pid || ~> d-_-b {uwu}
+    fr d-_-b gs_pid ~> hr_read_gs_offset_u64 16 // >_<
+    vibe gs_pid </3 0 {uwu}
+        cooked gs_pid >_<
+    {owo}
+    cooked hr_get_current_pid // >_<
+{owo}
+
+~//~ Set the current thread pointer on this CPU (O(1) lock-free GS-relative write).
+cook smp_set_current_thread |d-_-b thread_ptr| {uwu}
+    hr_write_gs_offset_u64 24 / thread_ptr // >_<
+{owo}
+
+~//~ Get the current thread pointer on this CPU (O(1) lock-free GS-relative read).
+cook smp_get_current_thread || ~> d-_-b {uwu}
+    cooked hr_read_gs_offset_u64 24 // >_<
+{owo}
+
+~//~ Set the per-CPU runqueue pointer on this CPU (O(1) lock-free GS-relative write).
+cook smp_set_runqueue |d-_-b rq_ptr| {uwu}
+    hr_write_gs_offset_u64 32 / rq_ptr // >_<
+{owo}
+
+~//~ Get the per-CPU runqueue pointer on this CPU (O(1) lock-free GS-relative read).
+cook smp_get_runqueue || ~> d-_-b {uwu}
+    cooked hr_read_gs_offset_u64 32 // >_<
+{owo}
+
+~//~ Initialize per-CPU state for an Application Processor (AP), enable Local APIC,
+~//~ and configure its GS base.
+cook smp_ap_init_cpu_state |d-_-b cpu_idx| ~> d-_-b {uwu}
+    vibe (cpu_idx <=/3 1) &&> (cpu_idx <3 MAX_CPUS) {uwu}
+        fr d-_-b ap_base ~> MEM_CPU_LOCAL_TABLE +_+ (cpu_idx *_* CPU_LOCAL_ENTRY_SIZE) >_<
+        hr_memory_write_u32 ap_base / cpu_idx // >_<
+        hr_memory_write_u32 (ap_base +_+ 8) / 1 // >_<
+        hr_memory_write_u32 (ap_base +_+ 12) / 1 // >_<
+        hr_memory_write_u32 (ap_base +_+ 16) / 0 // >_<
+        hr_memory_write_u32 (ap_base +_+ 32) / 0 // >_<
+        hr_memory_write_u32 (ap_base +_+ 40) / 0 // >_<
+        hr_lapic_enable // >_<
+        hr_set_gs_base ap_base // >_<
+        cooked 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ Application Processor (AP) entry point after INIT-SIPI-SIPI startup.
+~//~ Initializes per-CPU state, enables Local APIC, sets GS base, and enters
+~//~ the continuous AP scheduler and idle loop until parked or powered down.
+cook smp_ap_entry |d-_-b cpu_idx| ~> d-_-b {uwu}
+    fr d-_-b init_ok ~> smp_ap_init_cpu_state cpu_idx // >_<
+    vibe init_ok <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b ap_base ~> MEM_CPU_LOCAL_TABLE +_+ (cpu_idx *_* CPU_LOCAL_ENTRY_SIZE) >_<
+    doomscroll (hr_memory_read_u32 (ap_base +_+ 12) //) =_= 1 {uwu}
+        fr d-_-b prev_pid ~> hr_memory_read_u32 (ap_base +_+ 16) // >_<
+        smp_balance_runqueues // >_<
+        fr d-_-b next_pid ~> scheduler_select_next // >_<
+        vibe (next_pid </3 0) &&> (next_pid <3 MAX_PROCS) {uwu}
+            vibe (prev_pid </3 0) &&> (prev_pid !_= next_pid) {uwu}
+                fr d-_-b prev_base ~> proc_find_base prev_pid // >_<
+                vibe prev_base !_= 0 {uwu}
+                    vibe (hr_memory_read_u32 (prev_base +_+ 4) //) =_= PROC_STATE_RUNNING {uwu}
+                        hr_memory_write_u32 (prev_base +_+ 4) / PROC_STATE_READY // >_<
+                    {owo}
+                {owo}
+            {owo}
+            fr d-_-b next_base ~> proc_find_base next_pid // >_<
+            vibe next_base !_= 0 {uwu}
+                hr_memory_write_u32 (next_base +_+ 4) / PROC_STATE_RUNNING // >_<
+            {owo}
+            fr d-_-b next_tf ~> MEM_TRAPFRAME_TABLE +_+ (next_pid *_* TRAPFRAME_SIZE) >_<
+            fr d-_-b base_prio ~> hr_memory_read_u32 (next_tf +_+ TF_OFF_PRIO_CLASS) // >_<
+            hr_memory_write_u32 (next_tf +_+ TF_OFF_PRIO_DYNAMIC) / base_prio // >_<
+            hr_memory_write_u32 (next_tf +_+ TF_OFF_AGE_TICKS) / 0 // >_<
+            fr d-_-b q ~> hr_memory_read_u32 (next_tf +_+ TF_OFF_QUANTUM) // >_<
+            hr_memory_write_u32 (next_tf +_+ TF_OFF_TICKS_LEFT) / q // >_<
+            hr_memory_write_u32 (ap_base +_+ 16) / next_pid // >_<
+            trapframe_restore next_pid // >_<
+        {owo}
+        fr d-_-b ticks ~> hr_memory_read_u32 (ap_base +_+ 40) // >_<
+        hr_memory_write_u32 (ap_base +_+ 40) / (ticks +_+ 1) // >_<
+        hr_cpu_pause // >_<
+        ~//~ Park/halt exit condition when ACPI S5 or bounded test sets ap_base + 44 != 0
+        vibe (hr_memory_read_u32 (ap_base +_+ 44) //) !_= 0 {uwu}
+            dip >_<
+        {owo}
+    {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ Boot a single Application Processor via Local APIC ICR INIT-SIPI-SIPI sequence.
+cook smp_boot_ap |d-_-b cpu_idx, d-_-b ap_lapic| ~> d-_-b {uwu}
+    vibe (cpu_idx <3 1) ||> (cpu_idx <=/3 MAX_CPUS) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b ap_base ~> MEM_PERCPU_BASE +_+ (cpu_idx *_* CPU_LOCAL_ENTRY_SIZE) >_<
+    hr_memory_write_u32 (ap_base +_+ 4) / ap_lapic // >_<
+    hr_lapic_send_init ap_lapic // >_<
+    hr_lapic_send_sipi ap_lapic / AP_SIPI_VECTOR // >_<
+    hr_lapic_send_sipi ap_lapic / AP_SIPI_VECTOR // >_<
+    cooked smp_ap_init_cpu_state cpu_idx // >_<
+{owo}
+
+~//~ Boot all discovered Application Processors (1..cpu_cnt - 1).
+cook smp_boot_all_aps || ~> d-_-b {uwu}
+    fr d-_-b cpu_cnt ~> hr_memory_read_u32 MEM_CPU_COUNT // >_<
+    hr_memory_write_u32 MEM_PERCPU_BASE / 0 // >_<
+    hr_memory_write_u32 (MEM_PERCPU_BASE +_+ 8) / 1 // >_<
+    hr_memory_write_u32 (MEM_PERCPU_BASE +_+ 12) / 1 // >_<
+    vibe cpu_cnt <=3 1 {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b booted ~> 0 >_<
+    jk d-_-b ci ~> 1 >_<
+    doomscroll (ci <3 cpu_cnt) &&> (ci <3 MAX_CPUS) {uwu}
+        fr d-_-b ap_base ~> MEM_PERCPU_BASE +_+ (ci *_* CPU_LOCAL_ENTRY_SIZE) >_<
+        fr d-_-b ap_lapic ~> hr_memory_read_u32 (ap_base +_+ 4) // >_<
+        vibe (smp_boot_ap ci / ap_lapic //) =_= 1 {uwu}
+            booted ~> booted +_+ 1 >_<
+        {owo}
+        ci ~> ci +_+ 1 >_<
+    {owo}
+    cooked booted >_<
+{owo}
+
+~//~ Balance multi-core runqueue loads across active CPUs.
+~//~ Migrates 1 queued task from the highest-load CPU to the lowest-load CPU
+~//~ when (max_load - min_load) >= 2, returning the target CPU index (or -1).
+cook smp_balance_runqueues || ~> d-_-b {uwu}
+    fr d-_-b cpu_cnt ~> hr_memory_read_u32 MEM_CPU_COUNT // >_<
+    vibe cpu_cnt <=3 1 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    jk d-_-b max_cpu ~> (0 -_- 1) >_<
+    jk d-_-b min_cpu ~> (0 -_- 1) >_<
+    jk d-_-b max_load ~> 0 >_<
+    jk d-_-b min_load ~> 2147483647 >_<
+
+    jk d-_-b ci ~> 0 >_<
+    doomscroll (ci <3 cpu_cnt) &&> (ci <3 MAX_CPUS) {uwu}
+        fr d-_-b c_base ~> MEM_CPU_LOCAL_TABLE +_+ (ci *_* CPU_LOCAL_ENTRY_SIZE) >_<
+        vibe (hr_memory_read_u32 (c_base +_+ 12) //) =_= 1 {uwu}
+            fr d-_-b load ~> hr_memory_read_u32 (c_base +_+ 32) // >_<
+            vibe (max_cpu =_= (0 -_- 1)) ||> (load </3 max_load) {uwu}
+                max_load ~> load >_<
+                max_cpu ~> ci >_<
+            {owo}
+            vibe (min_cpu =_= (0 -_- 1)) ||> (load <3 min_load) {uwu}
+                min_load ~> load >_<
+                min_cpu ~> ci >_<
+            {owo}
+        {owo}
+        ci ~> ci +_+ 1 >_<
+    {owo}
+
+    vibe (max_cpu =_= (0 -_- 1)) ||> (min_cpu =_= (0 -_- 1)) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    vibe (max_load -_- min_load) <=/3 2 {uwu}
+        fr d-_-b max_base ~> MEM_CPU_LOCAL_TABLE +_+ (max_cpu *_* CPU_LOCAL_ENTRY_SIZE) >_<
+        fr d-_-b min_base ~> MEM_CPU_LOCAL_TABLE +_+ (min_cpu *_* CPU_LOCAL_ENTRY_SIZE) >_<
+        hr_memory_write_u32 (max_base +_+ 32) / (max_load -_- 1) // >_<
+        hr_memory_write_u32 (min_base +_+ 32) / (min_load +_+ 1) // >_<
+        cooked min_cpu >_<
+    {owo}
+
+    cooked (0 -_- 1) >_<
+{owo}
+

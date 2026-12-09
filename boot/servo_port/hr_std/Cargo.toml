@@ -1,0 +1,15 @@
+[package]
+name = "std"
+version = "0.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Minimal #![no_std] Rust std facade over libhr_user for bare-metal Servo"
+repository = "https://github.com/domenukk/hr-os"
+publish = false
+
+[dependencies]
+hashbrown = "0.14"
+libhr_user = { path = "../../../libhr_user" }
+spin = "0.9"
+
+[workspace]

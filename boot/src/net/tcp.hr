@@ -1,0 +1,695 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  net/tcp.hr — TCP segment handling for HR-OS
+~//~  Reads/writes TCP headers, manages connection state via
+~//~  TcpConn struct, dispatches to HTTP for port 80 traffic.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ No imports needed — all dependencies (constants, ffi, e1000)
+~//~ are imported at the root level (main.hr) before this module.
+
+~//~ ── TCP state constants ────────────────────────────────────────
+og d-_-b TCP_STATE_CLOSED      ~> 0 >_<
+og d-_-b TCP_STATE_SYN_RCVD    ~> 1 >_<
+og d-_-b TCP_STATE_ESTABLISHED ~> 2 >_<
+
+~//~ ── Read TCP source port ──────────────────────────────────────
+cook tcp_get_src_port |d-_-b tcp_buf| ~> d-_-b {uwu}
+    fr d-_-b hi ~> hr_memory_read_u8 tcp_buf // >_<
+    fr d-_-b lo_addr ~> tcp_buf +_+ 1 >_<
+    fr d-_-b lo ~> hr_memory_read_u8 lo_addr // >_<
+    cooked (hi <<> 8) |> lo >_<
+{owo}
+
+~//~ ── Read TCP destination port ─────────────────────────────────
+cook tcp_get_dst_port |d-_-b tcp_buf| ~> d-_-b {uwu}
+    fr d-_-b hi_addr ~> tcp_buf +_+ 2 >_<
+    fr d-_-b hi ~> hr_memory_read_u8 hi_addr // >_<
+    fr d-_-b lo_addr ~> tcp_buf +_+ 3 >_<
+    fr d-_-b lo ~> hr_memory_read_u8 lo_addr // >_<
+    cooked (hi <<> 8) |> lo >_<
+{owo}
+
+~//~ ── Read TCP sequence number ──────────────────────────────────
+cook tcp_get_seq |d-_-b tcp_buf| ~> d-_-b {uwu}
+    fr d-_-b sq0 ~> hr_memory_read_u8 tcp_buf +_+ 4 // >_<
+    fr d-_-b sq1 ~> hr_memory_read_u8 tcp_buf +_+ 5 // >_<
+    fr d-_-b sq2 ~> hr_memory_read_u8 tcp_buf +_+ 6 // >_<
+    fr d-_-b sq3 ~> hr_memory_read_u8 tcp_buf +_+ 7 // >_<
+    cooked (sq0 <<> 24) |> (sq1 <<> 16) |> (sq2 <<> 8) |> sq3 >_<
+{owo}
+
+~//~ ── Read TCP acknowledgment number ────────────────────────────
+cook tcp_get_ack |d-_-b tcp_buf| ~> d-_-b {uwu}
+    fr d-_-b aq0 ~> hr_memory_read_u8 tcp_buf +_+ 8 // >_<
+    fr d-_-b aq1 ~> hr_memory_read_u8 tcp_buf +_+ 9 // >_<
+    fr d-_-b aq2 ~> hr_memory_read_u8 tcp_buf +_+ 10 // >_<
+    fr d-_-b aq3 ~> hr_memory_read_u8 tcp_buf +_+ 11 // >_<
+    cooked (aq0 <<> 24) |> (aq1 <<> 16) |> (aq2 <<> 8) |> aq3 >_<
+{owo}
+
+~//~ ── Read TCP flags ────────────────────────────────────────────
+cook tcp_get_flags |d-_-b tcp_buf| ~> d-_-b {uwu}
+    fr d-_-b addr ~> tcp_buf +_+ 13 >_<
+    cooked hr_memory_read_u8 addr // >_<
+{owo}
+
+~//~ ── Read TCP receive window (NET-04) ────────────────────────────
+cook tcp_get_window |d-_-b tcp_buf| ~> d-_-b {uwu}
+    fr d-_-b hi_addr ~> tcp_buf +_+ 14 >_<
+    fr d-_-b hi ~> hr_memory_read_u8 hi_addr // >_<
+    fr d-_-b lo_addr ~> tcp_buf +_+ 15 >_<
+    fr d-_-b lo ~> hr_memory_read_u8 lo_addr // >_<
+    cooked (hi <<> 8) |> lo >_<
+{owo}
+
+~//~ ── Get TCP header length in bytes ────────────────────────────
+cook tcp_get_header_len |d-_-b tcp_buf| ~> d-_-b {uwu}
+    fr d-_-b addr ~> tcp_buf +_+ 12 >_<
+    fr d-_-b raw ~> hr_memory_read_u8 addr // >_<
+    fr d-_-b doff ~> (raw <>> 4) &> 15 >_<
+    cooked doff *_* 4 >_<
+{owo}
+
+~//~ ── Write a u16 big-endian ────────────────────────────────────
+cook net_write_u16 |d-_-b addr, d-_-b val| {uwu}
+    fr d-_-b hi ~> (val <>> 8) &> 255 >_<
+    fr d-_-b lo ~> val &> 255 >_<
+    hr_memory_write_u8 addr / hi // >_<
+    fr d-_-b addr_lo ~> addr +_+ 1 >_<
+    hr_memory_write_u8 addr_lo / lo // >_<
+{owo}
+
+~//~ ── Write a u32 big-endian ────────────────────────────────────
+cook net_write_u32 |d-_-b addr, d-_-b val| {uwu}
+    fr d-_-b nb0 ~> (val <>> 24) &> 255 >_<
+    fr d-_-b nb1 ~> (val <>> 16) &> 255 >_<
+    fr d-_-b nb2 ~> (val <>> 8) &> 255 >_<
+    fr d-_-b nb3 ~> val &> 255 >_<
+    hr_memory_write_u8 addr / nb0 // >_<
+    fr d-_-b na1 ~> addr +_+ 1 >_<
+    hr_memory_write_u8 na1 / nb1 // >_<
+    fr d-_-b na2 ~> addr +_+ 2 >_<
+    hr_memory_write_u8 na2 / nb2 // >_<
+    fr d-_-b na3 ~> addr +_+ 3 >_<
+    hr_memory_write_u8 na3 / nb3 // >_<
+{owo}
+
+~//~ ── Compute TCP checksum with pseudo-header ────────────────────
+~//~ TCP checksum = ones-complement sum of:
+~//~   pseudo-header (src_ip, dst_ip, zero, proto=6, tcp_len) + TCP segment
+cook tcp_checksum |d-_-b tcp_start, d-_-b tcp_len, d-_-b sip0, d-_-b sip1, d-_-b sip2, d-_-b sip3, d-_-b dip0, d-_-b dip1, d-_-b dip2, d-_-b dip3| ~> d-_-b {uwu}
+    jk d-_-b sum ~> 0 >_<
+    ~//~ Pseudo-header: src IP (2 u16 words)
+    sum ~> sum +_+ ((sip0 <<> 8) |> sip1) >_<
+    sum ~> sum +_+ ((sip2 <<> 8) |> sip3) >_<
+    ~//~ Pseudo-header: dst IP (2 u16 words)
+    sum ~> sum +_+ ((dip0 <<> 8) |> dip1) >_<
+    sum ~> sum +_+ ((dip2 <<> 8) |> dip3) >_<
+    ~//~ Pseudo-header: zero + protocol (TCP=6)
+    sum ~> sum +_+ 6 >_<
+    ~//~ Pseudo-header: TCP length
+    sum ~> sum +_+ tcp_len >_<
+    ~//~ Sum the TCP segment itself (16-bit words)
+    jk d-_-b i ~> 0 >_<
+    fr d-_-b limit ~> tcp_len -_- 1 >_<
+    doomscroll i <3 limit {uwu}
+        fr d-_-b hi_a ~> tcp_start +_+ i >_<
+        fr d-_-b hi ~> hr_memory_read_u8 hi_a // >_<
+        fr d-_-b lo_a ~> tcp_start +_+ i +_+ 1 >_<
+        fr d-_-b lo ~> hr_memory_read_u8 lo_a // >_<
+        sum ~> sum +_+ ((hi <<> 8) |> lo) >_<
+        i ~> i +_+ 2 >_<
+    {owo}
+    ~//~ Handle odd byte
+    vibe i <3 tcp_len {uwu}
+        fr d-_-b last_a ~> tcp_start +_+ i >_<
+        fr d-_-b last ~> hr_memory_read_u8 last_a // >_<
+        sum ~> sum +_+ (last <<> 8) >_<
+    {owo}
+    ~//~ Fold carries
+    doomscroll sum </3 65535 {uwu}
+        fr d-_-b carry ~> sum <>> 16 >_<
+        fr d-_-b low ~> sum &> 65535 >_<
+        sum ~> carry +_+ low >_<
+    {owo}
+    ~//~ Ones complement
+    fr d-_-b result ~> sum ^> 65535 >_<
+    cooked result &> 65535 >_<
+{owo}
+
+~//~ ── Build and send a TCP response (NET-08 Zero-Copy DMA & Checksum Offload) ──
+cook tcp_send_response |d-_-b pkt, d-_-b src_port, d-_-b dst_port, d-_-b seq, d-_-b ack, d-_-b flags, d-_-b payload_addr, d-_-b payload_len| {uwu}
+    vibe (payload_len <3 0) ||> ((54 +_+ payload_len) </3 1514) {uwu}
+        cooked >_<
+    {owo}
+    jk d-_-b plen ~> payload_len >_<
+    ~//~ Read peer receive window from incoming TCP segment (tcp_buf + 14) and cap payload (NET-04)
+    vibe pkt !_= 0 {uwu}
+        vibe plen </3 0 {uwu}
+            fr d-_-b inbound_tcp ~> pkt +_+ ETH_HEADER_SIZE +_+ IP_HEADER_SIZE >_<
+            fr d-_-b peer_wnd ~> tcp_get_window inbound_tcp // >_<
+            vibe peer_wnd !_= 0 {uwu}
+                vibe plen </3 peer_wnd {uwu}
+                    plen ~> peer_wnd >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+
+    fr d-_-b total ~> ETH_HEADER_SIZE +_+ IP_HEADER_SIZE +_+ TCP_HEADER_SIZE +_+ plen >_<
+
+    ~//~ Acquire TX slot directly in E1000 DMA ring buffer (Zero-Copy)
+    jk d-_-b reply ~> e1000_tx_acquire total // >_<
+    jk d-_-b is_zero_copy ~> 1 >_<
+    vibe reply =_= 0 {uwu}
+        vibe total </3 1024 {uwu}
+            cooked >_<
+        {owo}
+        ~//~ Fallback to disjoint scratch slot (+10240..+12288 in 16 KiB NET_PKT_SCRATCH)
+        reply ~> NET_PKT_SCRATCH +_+ 10240 >_<
+        is_zero_copy ~> 0 >_<
+    {owo}
+
+    fr d-_-b rm0 ~> eth_get_src_mac pkt / 0 // >_<
+    fr d-_-b rm1 ~> eth_get_src_mac pkt / 1 // >_<
+    fr d-_-b rm2 ~> eth_get_src_mac pkt / 2 // >_<
+    fr d-_-b rm3 ~> eth_get_src_mac pkt / 3 // >_<
+    fr d-_-b rm4 ~> eth_get_src_mac pkt / 4 // >_<
+    fr d-_-b rm5 ~> eth_get_src_mac pkt / 5 // >_<
+
+    eth_write_header reply / rm0 / rm1 / rm2 / rm3 / rm4 / rm5 / ETH_TYPE_IPV4 // >_<
+
+    fr d-_-b orig_ip ~> pkt +_+ ETH_HEADER_SIZE >_<
+    fr d-_-b dip0 ~> ip_get_src orig_ip / 0 // >_<
+    fr d-_-b dip1 ~> ip_get_src orig_ip / 1 // >_<
+    fr d-_-b dip2 ~> ip_get_src orig_ip / 2 // >_<
+    fr d-_-b dip3 ~> ip_get_src orig_ip / 3 // >_<
+
+    fr d-_-b ip_payload ~> TCP_HEADER_SIZE +_+ plen >_<
+    fr d-_-b ip_start ~> reply +_+ ETH_HEADER_SIZE >_<
+    ip_write_header ip_start / IP_PROTO_TCP / ip_payload / dip0 / dip1 / dip2 / dip3 // >_<
+
+    fr d-_-b tcp_start ~> ip_start +_+ IP_HEADER_SIZE >_<
+    net_write_u16 tcp_start / src_port // >_<
+    fr d-_-b dp_addr ~> tcp_start +_+ 2 >_<
+    net_write_u16 dp_addr / dst_port // >_<
+    fr d-_-b seq_addr ~> tcp_start +_+ 4 >_<
+    net_write_u32 seq_addr / seq // >_<
+    fr d-_-b ack_addr ~> tcp_start +_+ 8 >_<
+    net_write_u32 ack_addr / ack // >_<
+    ~//~ Data offset = 5 (20 bytes), byte = 0x50 = 80
+    fr d-_-b doff_addr ~> tcp_start +_+ 12 >_<
+    hr_memory_write_u8 doff_addr / 80 // >_<
+    fr d-_-b flags_addr ~> tcp_start +_+ 13 >_<
+    hr_memory_write_u8 flags_addr / flags // >_<
+    ~//~ Window = 65535 (full 64 KB SOCKET_RX_BUFS flight window)
+    fr d-_-b win_addr ~> tcp_start +_+ 14 >_<
+    net_write_u16 win_addr / 65535 // >_<
+    ~//~ Checksum = 0 (placeholder, will be computed)
+    fr d-_-b ck_addr ~> tcp_start +_+ 16 >_<
+    net_write_u16 ck_addr / 0 // >_<
+    ~//~ Urgent = 0
+    fr d-_-b urg_addr ~> tcp_start +_+ 18 >_<
+    net_write_u16 urg_addr / 0 // >_<
+
+    ~//~ Copy payload if non-zero length
+    vibe plen </3 0 {uwu}
+        fr d-_-b data_start ~> tcp_start +_+ TCP_HEADER_SIZE >_<
+        hr_memcpy data_start / payload_addr / plen // >_<
+    {owo}
+
+    ~//~ Compute TCP checksum with pseudo-header
+    fr d-_-b cksum ~> tcp_checksum tcp_start / ip_payload / OUR_IP_0 / OUR_IP_1 / OUR_IP_2 / OUR_IP_3 / dip0 / dip1 / dip2 / dip3 // >_<
+    fr d-_-b ck_hi ~> (cksum <>> 8) &> 255 >_<
+    fr d-_-b ck_lo ~> cksum &> 255 >_<
+    hr_memory_write_u8 ck_addr / ck_hi // >_<
+    fr d-_-b ck_addr2 ~> ck_addr +_+ 1 >_<
+    hr_memory_write_u8 ck_addr2 / ck_lo // >_<
+
+    vibe is_zero_copy =_= 1 {uwu}
+        ~//~ E1000 Hardware Checksum Offload Integration (NET-08):
+        ~//~ CSO = ETH_HEADER_SIZE + IP_HEADER_SIZE + 16 = 50 (byte offset of checksum field)
+        ~//~ CSS = ETH_HEADER_SIZE + IP_HEADER_SIZE = 34 (byte offset where checksum starts)
+        fr d-_-b cso ~> ETH_HEADER_SIZE +_+ IP_HEADER_SIZE +_+ 16 >_<
+        fr d-_-b css ~> ETH_HEADER_SIZE +_+ IP_HEADER_SIZE >_<
+        e1000_tx_commit total / 0 / cso / css // >_<
+    {owo}
+    vibe is_zero_copy =_= 0 {uwu}
+        e1000_send reply / total // >_<
+    {owo}
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  TCP STATE MACHINE
+~//~  Tracks connection state via TcpConn struct.
+~//~  Returns updated TcpConn after processing each segment.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── RFC 6528 Unpredictable TCP Initial Sequence Number (ISN) Generator ──
+og d-_-b TCP_ISN_SECRET_ADDR ~> 10740256 >_<
+og d-_-b TCP_ISN_COUNTER_OFF ~> 4088 >_<
+
+cook tcp_rotl32 |d-_-b v, d-_-b r| ~> d-_-b {uwu}
+    fr d-_-b u ~> v &> 0xFFFFFFFF >_<
+    cooked ((u <<> r) |> (u <>> (32 -_- r))) &> 0xFFFFFFFF >_<
+{owo}
+
+cook tcp_mix32 |d-_-b x_in| ~> d-_-b {uwu}
+    ~//~ MurmurHash3 / SplitMix32 avalanche finalizer (overflow-safe in checked i64)
+    jk d-_-b z ~> x_in &> 0xFFFFFFFF >_<
+    z ~> ((z ^> (z <>> 16)) *_* 0x45D9F3B) &> 0xFFFFFFFF >_<
+    z ~> ((z ^> (z <>> 15)) *_* 0x2C1B3C6D) &> 0xFFFFFFFF >_<
+    cooked (z ^> (z <>> 16)) &> 0xFFFFFFFF >_<
+{owo}
+
+cook tcp_generate_isn |d-_-b sip0, d-_-b sip1, d-_-b sip2, d-_-b sip3, d-_-b dip0, d-_-b dip1, d-_-b dip2, d-_-b dip3, d-_-b src_port, d-_-b dst_port, d-_-b peer_seq, d-_-b ticks| ~> d-_-b {uwu}
+    fr d-_-b hw_r ~> hr_hw_entropy_u64 // >_<
+    fr d-_-b hr_lo ~> hw_r &> 0xFFFFFFFF >_<
+    fr d-_-b hr_hi ~> (hw_r <>> 32) &> 0xFFFFFFFF >_<
+    fr d-_-b sk0 ~> ((hr_memory_read_u32 TCP_ISN_SECRET_ADDR //) &> 0xFFFFFFFF) ^> hr_lo ^> 0x736F6D65 >_<
+    fr d-_-b sk1 ~> ((hr_memory_read_u32 TCP_ISN_SECRET_ADDR +_+ 4 //) &> 0xFFFFFFFF) ^> hr_hi ^> 0x646F7261 >_<
+    fr d-_-b sk2 ~> ((hr_memory_read_u32 TCP_ISN_SECRET_ADDR +_+ 8 //) &> 0xFFFFFFFF) ^> (tcp_mix32 hr_lo //) ^> 0x6C796765 >_<
+    fr d-_-b sk3 ~> ((hr_memory_read_u32 TCP_ISN_SECRET_ADDR +_+ 12 //) &> 0xFFFFFFFF) ^> (tcp_mix32 hr_hi //) ^> 0x74656462 >_<
+    fr d-_-b ctr_addr ~> NET_PKT_SCRATCH +_+ TCP_ISN_COUNTER_OFF >_<
+    fr d-_-b nonce ~> ((hr_memory_read_u32 ctr_addr //) +_+ 1) &> 0xFFFFFFFF >_<
+    hr_memory_write_u32 ctr_addr / nonce // >_<
+
+    fr d-_-b src_ip ~> ((sip0 <<> 24) |> (sip1 <<> 16) |> (sip2 <<> 8) |> sip3) &> 0xFFFFFFFF >_<
+    fr d-_-b dst_ip ~> ((dip0 <<> 24) |> (dip1 <<> 16) |> (dip2 <<> 8) |> dip3) &> 0xFFFFFFFF >_<
+    fr d-_-b ports ~> (((src_port &> 65535) <<> 16) |> (dst_port &> 65535)) &> 0xFFFFFFFF >_<
+    fr d-_-b t_lo ~> ticks &> 0xFFFFFFFF >_<
+    fr d-_-b t_hi ~> (ticks <>> 32) &> 0xFFFFFFFF >_<
+
+    ~//~ 4-round ChaCha-style ARX PRF keyed by boot CSPRNG secret + 4-tuple + ticks + nonce
+    jk d-_-b a ~> (sk0 ^> src_ip) &> 0xFFFFFFFF >_<
+    jk d-_-b b ~> (sk1 ^> dst_ip) &> 0xFFFFFFFF >_<
+    jk d-_-b c ~> (sk2 ^> ports ^> t_lo) &> 0xFFFFFFFF >_<
+    jk d-_-b d ~> (sk3 ^> (peer_seq &> 0xFFFFFFFF) ^> t_hi ^> nonce) &> 0xFFFFFFFF >_<
+    jk d-_-b rnd ~> 0 >_<
+    doomscroll rnd <3 4 {uwu}
+        a ~> (a +_+ b) &> 0xFFFFFFFF >_<
+        d ~> tcp_rotl32 (d ^> a) / 16 // >_<
+        c ~> (c +_+ d) &> 0xFFFFFFFF >_<
+        b ~> tcp_rotl32 (b ^> c) / 12 // >_<
+        a ~> (a +_+ b) &> 0xFFFFFFFF >_<
+        d ~> tcp_rotl32 (d ^> a) / 8 // >_<
+        c ~> (c +_+ d) &> 0xFFFFFFFF >_<
+        b ~> tcp_rotl32 (b ^> c) / 7 // >_<
+        rnd ~> rnd +_+ 1 >_<
+    {owo}
+    fr d-_-b prf ~> tcp_mix32 (a ^> b ^> c ^> d ^> nonce) // >_<
+    fr d-_-b clock_isn ~> (t_lo <>> 2) &> 0x3FFFFFFF >_<
+    fr d-_-b isn ~> (clock_isn +_+ (prf &> 0x3FFFFFFF)) &> 0x7FFFFFFF >_<
+    vibe isn =_= 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked isn >_<
+{owo}
+
+~//~ ── Create a fresh closed connection ──────────────────────────
+cook tcp_conn_new || ~> TcpConn {uwu}
+    cooked TcpConn {| state: 0, our_seq: 0, peer_seq: 0, peer_port: 0, cwnd: 2880, ssthresh: 65535, dup_acks: 0, srtt: 0, rttvar: 0, rto: 100, send_time: 0 |} >_<
+{owo}
+
+~//~ ── RFC 6298 Exponential RTO Backoff & Timeout Handling (NET-12) ──
+cook tcp_rto_backoff |jk TcpConn conn| ~> TcpConn {uwu}
+    jk d-_-b new_rto ~> conn's rto *_* 2 >_<
+    vibe new_rto </3 6000 {uwu}
+        new_rto ~> 6000 >_<
+    {owo}
+    conn's rto ~> new_rto >_<
+    conn's send_time ~> 0 >_<
+    fr d-_-b half_cwnd ~> conn's cwnd /_/ 2 >_<
+    fr d-_-b min_thresh ~> 2 *_* TCP_MSS >_<
+    vibe half_cwnd <3 min_thresh {uwu}
+        conn's ssthresh ~> min_thresh >_<
+    {owo}
+    vibe half_cwnd </3 min_thresh {uwu}
+        conn's ssthresh ~> half_cwnd >_<
+    {owo}
+    conn's cwnd ~> TCP_MSS >_<
+    conn's dup_acks ~> 0 >_<
+    cooked conn >_<
+{owo}
+
+~//~ ── RFC 1982 Serial Number Arithmetic comparison (NET-04) ──────
+cook tcp_seq_lt |d-_-b seq1, d-_-b seq2| ~> d-_-b {uwu}
+    fr d-_-b diff ~> (seq1 -_- seq2) &> 4294967295 >_<
+    fr d-_-b sign ~> diff &> 2147483648 >_<
+    vibe sign !_= 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── RFC 793 / RFC 5961 TCP In-Window Sequence Validation & Checksum Verification (NET-09) ──
+cook tcp_validate_window |d-_-b seq, d-_-b seg_len, d-_-b rcv_nxt, d-_-b rcv_wnd, d-_-b tcp_buf, d-_-b tcp_len, d-_-b sip0, d-_-b sip1, d-_-b sip2, d-_-b sip3, d-_-b dip0, d-_-b dip1, d-_-b dip2, d-_-b dip3| ~> d-_-b {uwu}
+    ~//~ 1. Verify inbound TCP pseudo-header checksum
+    jk d-_-b cksum ~> tcp_checksum tcp_buf / tcp_len / sip0 / sip1 / sip2 / sip3 / dip0 / dip1 / dip2 / dip3 // >_<
+    vibe cksum !_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ 2. Sequence bounds validation per RFC 793 Section 3.9
+    vibe rcv_wnd =_= 0 {uwu}
+        vibe seg_len =_= 0 {uwu}
+            vibe seq =_= rcv_nxt {uwu}
+                cooked 1 >_<
+            {owo}
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b wnd_end ~> rcv_nxt +_+ rcv_wnd >_<
+    jk d-_-b seq_too_low ~> tcp_seq_lt seq / rcv_nxt // >_<
+    jk d-_-b seq_in_wnd ~> tcp_seq_lt seq / wnd_end // >_<
+    vibe seq_too_low =_= 0 {uwu}
+        vibe seq_in_wnd =_= 1 {uwu}
+            cooked 1 >_<
+        {owo}
+    {owo}
+
+    vibe seg_len </3 0 {uwu}
+        fr d-_-b seq_end ~> seq +_+ seg_len -_- 1 >_<
+        jk d-_-b end_too_low ~> tcp_seq_lt seq_end / rcv_nxt // >_<
+        jk d-_-b end_in_wnd ~> tcp_seq_lt seq_end / wnd_end // >_<
+        vibe end_too_low =_= 0 {uwu}
+            vibe end_in_wnd =_= 1 {uwu}
+                cooked 1 >_<
+            {owo}
+        {owo}
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+~//~ ── Handle a TCP segment, returning updated connection ────────
+cook tcp_handle |jk TcpConn conn, d-_-b pkt, d-_-b pkt_len, SerialPort serial| ~> TcpConn {uwu}
+    vibe pkt_len <3 34 {uwu}
+        cooked conn >_<
+    {owo}
+    fr d-_-b ip_buf ~> pkt +_+ ETH_HEADER_SIZE >_<
+    fr d-_-b ip_hdr_len ~> ((hr_memory_read_u8 ip_buf //) &> 15) *_* 4 >_<
+    vibe (ip_hdr_len <3 20) ||> ((14 +_+ ip_hdr_len +_+ 20) </3 pkt_len) {uwu}
+        cooked conn >_<
+    {owo}
+    fr d-_-b tcp_buf ~> ip_buf +_+ ip_hdr_len >_<
+
+    fr d-_-b src_port ~> tcp_get_src_port tcp_buf // >_<
+    fr d-_-b dst_port ~> tcp_get_dst_port tcp_buf // >_<
+    fr d-_-b seq ~> tcp_get_seq tcp_buf // >_<
+    fr d-_-b flags ~> tcp_get_flags tcp_buf // >_<
+    fr d-_-b tcp_hdr_len ~> tcp_get_header_len tcp_buf // >_<
+    vibe tcp_hdr_len <3 20 {uwu}
+        cooked conn >_<
+    {owo}
+
+    fr d-_-b ip_total ~> ip_get_total_len ip_buf // >_<
+    fr d-_-b min_tcp_len ~> ip_hdr_len +_+ tcp_hdr_len >_<
+    vibe (ip_total <3 min_tcp_len) ||> ((14 +_+ ip_total) </3 pkt_len) {uwu}
+        cooked conn >_<
+    {owo}
+    fr d-_-b tcp_data_len ~> ip_total -_- ip_hdr_len -_- tcp_hdr_len >_<
+
+    fr d-_-b is_syn ~> flags &> TCP_SYN >_<
+    fr d-_-b is_ack ~> flags &> TCP_ACK >_<
+    fr d-_-b is_fin ~> flags &> TCP_FIN >_<
+    fr d-_-b is_rst ~> flags &> TCP_RST >_<
+    fr d-_-b ack_seq ~> tcp_get_ack tcp_buf // >_<
+
+    vibe (src_port =_= 0) ||> (dst_port =_= 0) {uwu}
+        cooked conn >_<
+    {owo}
+    ~//~ Enforce peer port binding on active connections (anti-hijack)
+    vibe (conn's state !_= TCP_STATE_CLOSED) &&> (conn's peer_port !_= 0) &&> (src_port !_= conn's peer_port) {uwu}
+        cooked conn >_<
+    {owo}
+
+    fr d-_-b sip0 ~> ip_get_src ip_buf / 0 // >_<
+    fr d-_-b sip1 ~> ip_get_src ip_buf / 1 // >_<
+    fr d-_-b sip2 ~> ip_get_src ip_buf / 2 // >_<
+    fr d-_-b sip3 ~> ip_get_src ip_buf / 3 // >_<
+    fr d-_-b dip0 ~> ip_get_dst ip_buf / 0 // >_<
+    fr d-_-b dip1 ~> ip_get_dst ip_buf / 1 // >_<
+    fr d-_-b dip2 ~> ip_get_dst ip_buf / 2 // >_<
+    fr d-_-b dip3 ~> ip_get_dst ip_buf / 3 // >_<
+    fr d-_-b tcp_len ~> ip_total -_- ip_hdr_len >_<
+
+    jk d-_-b target_rcv_nxt ~> conn's peer_seq >_<
+    vibe conn's state =_= TCP_STATE_CLOSED {uwu}
+        vibe (is_syn !_= 0) &&> (is_ack =_= 0) &&> (is_rst =_= 0) {uwu}
+            target_rcv_nxt ~> seq >_<
+        {owo} mid {uwu}
+            cooked conn >_<
+        {owo}
+    {owo}
+
+    ~//~ NET-09: Validate sequence numbers and pseudo-header checksum before state transitions
+    jk d-_-b valid_pkt ~> tcp_validate_window seq / tcp_data_len / target_rcv_nxt / 8192 / tcp_buf / tcp_len / sip0 / sip1 / sip2 / sip3 / dip0 / dip1 / dip2 / dip3 // >_<
+    vibe valid_pkt =_= 0 {uwu}
+        serial's println {{[TCP] Invalid checksum or sequence out-of-window — dropping segment}} // >_<
+        cooked conn >_<
+    {owo}
+
+    ~//~ RFC 5961 §3.2: Accept RST only on exact RCV.NXT match (defeats blind in-window RST!)
+    vibe is_rst !_= 0 {uwu}
+        vibe (seq &> 4294967295) =_= (conn's peer_seq &> 4294967295) {uwu}
+            conn's state ~> TCP_STATE_CLOSED >_<
+            conn's peer_port ~> 0 >_<
+            conn's dup_acks ~> 0 >_<
+        {owo}
+        cooked conn >_<
+    {owo}
+
+    ~//~ SYN (no ACK) -> only valid in CLOSED state (RFC 5961 §4.2 blind-SYN defense)
+    vibe is_syn !_= 0 {uwu}
+        vibe (conn's state =_= TCP_STATE_CLOSED) &&> (is_ack =_= 0) &&> (is_fin =_= 0) {uwu}
+            serial's println {{[TCP] SYN -> SYN-ACK}} // >_<
+            fr d-_-b syn_ack_flags ~> TCP_SYN |> TCP_ACK >_<
+            fr d-_-b ack_num ~> (seq +_+ 1) &> 4294967295 >_<
+            fr d-_-b ticks ~> hr_get_ticks // >_<
+            fr d-_-b init_seq ~> tcp_generate_isn sip0 / sip1 / sip2 / sip3 / dip0 / dip1 / dip2 / dip3 / src_port / dst_port / seq / ticks // >_<
+            tcp_send_response pkt / dst_port / src_port / init_seq / ack_num / syn_ack_flags / 0 / 0 // >_<
+            conn's state ~> TCP_STATE_SYN_RCVD >_<
+            conn's our_seq ~> (init_seq +_+ 1) &> 4294967295 >_<
+            conn's peer_seq ~> ack_num >_<
+            conn's peer_port ~> src_port >_<
+            conn's send_time ~> ticks >_<
+        {owo}
+        cooked conn >_<
+    {owo}
+
+    ~//~ RFC 9293 §3.10.7.4: drop non-SYN segments missing ACK flag
+    vibe is_ack =_= 0 {uwu}
+        cooked conn >_<
+    {owo}
+
+    ~//~ RFC 9293 §3.10.7.3/4: Validate SEG.ACK (reject ghost ACKs > SND.NXT or stale ACKs outside window)
+    vibe conn's state =_= TCP_STATE_SYN_RCVD {uwu}
+        vibe (ack_seq &> 4294967295) !_= (conn's our_seq &> 4294967295) {uwu}
+            cooked conn >_<
+        {owo}
+    {owo}
+    vibe conn's state =_= TCP_STATE_ESTABLISHED {uwu}
+        ~//~ Reject out-of-window SEG.ACK (outside [SND.UNA - 65535 .. SND.UNA + 65535])
+        fr d-_-b snd_nxt_ceil ~> (conn's our_seq +_+ 65535) &> 4294967295 >_<
+        vibe (tcp_seq_lt snd_nxt_ceil / ack_seq //) =_= 1 {uwu}
+            cooked conn >_<
+        {owo}
+        fr d-_-b snd_una_floor ~> (conn's our_seq -_- 65535) &> 4294967295 >_<
+        vibe (tcp_seq_lt ack_seq / snd_una_floor //) =_= 1 {uwu}
+            cooked conn >_<
+        {owo}
+    {owo}
+
+    ~//~ Handle ACK processing (RFC 5681 Congestion Control & RFC 6298 RTT/RTO)
+    vibe is_ack !_= 0 {uwu}
+        vibe is_syn =_= 0 {uwu}
+            ~//~ Check if duplicate ACK: state ESTABLISHED, ack_seq == conn's our_seq, no payload, no FIN
+            jk d-_-b is_dup ~> 0 >_<
+            vibe conn's state =_= TCP_STATE_ESTABLISHED {uwu}
+                vibe tcp_data_len =_= 0 {uwu}
+                    vibe is_fin =_= 0 {uwu}
+                        vibe ack_seq =_= conn's our_seq {uwu}
+                            is_dup ~> 1 >_<
+                        {owo}
+                    {owo}
+                {owo}
+            {owo}
+
+            vibe is_dup =_= 1 {uwu}
+                ~//~ Duplicate ACK handling (RFC 5681 Fast Retransmit / Fast Recovery)
+                conn's dup_acks ~> conn's dup_acks +_+ 1 >_<
+                vibe conn's dup_acks =_= 3 {uwu}
+                    serial's println {{[TCP] Fast Retransmit (3 dup ACKs)}} // >_<
+                    ~//~ ssthresh = max(flight_size / 2, 2 * MSS)
+                    jk d-_-b flight ~> conn's cwnd >_<
+                    jk d-_-b half_flight ~> flight /_/ 2 >_<
+                    fr d-_-b min_thresh ~> 2 *_* TCP_MSS >_<
+                    vibe half_flight <3 min_thresh {uwu}
+                        half_flight ~> min_thresh >_<
+                    {owo}
+                    conn's ssthresh ~> half_flight >_<
+                    conn's cwnd ~> conn's ssthresh +_+ (3 *_* TCP_MSS) >_<
+                    ~//~ Retransmit unacknowledged segment immediately
+                    jk d-_-b retx_seq ~> conn's our_seq -_- TCP_MSS >_<
+                    vibe retx_seq <3 0 {uwu} retx_seq ~> conn's our_seq >_< {owo}
+                    tcp_send_response pkt / dst_port / src_port / retx_seq / conn's peer_seq / TCP_ACK / 0 / 0 // >_<
+                    ~//~ Apply Karn's Algorithm: double RTO upon retransmission
+                    jk d-_-b backoff ~> conn's rto *_* 2 >_<
+                    vibe backoff </3 6000 {uwu} backoff ~> 6000 >_< {owo}
+                    conn's rto ~> backoff >_<
+                {owo}
+                vibe conn's dup_acks </3 3 {uwu}
+                    ~//~ Fast Recovery: bounded cwnd inflation
+                    vibe conn's cwnd <3 65535 {uwu}
+                        conn's cwnd ~> conn's cwnd +_+ TCP_MSS >_<
+                    {owo}
+                {owo}
+            {owo}
+
+            vibe is_dup =_= 0 {uwu}
+                ~//~ If we were in Fast Recovery (dup_acks >= 3), deflate window on new ACK
+                vibe conn's dup_acks </3 3 {uwu}
+                    conn's cwnd ~> conn's ssthresh >_<
+                {owo}
+                ~//~ New ACK handling: reset dup_acks count
+                conn's dup_acks ~> 0 >_<
+
+                ~//~ RTT Estimation (RFC 6298 Jacobson/Karn Algorithm)
+                vibe conn's send_time !_= 0 {uwu}
+                    fr d-_-b now_ticks ~> hr_get_ticks // >_<
+                    fr d-_-b sample ~> now_ticks -_- conn's send_time >_<
+                    vibe sample <=/3 1 {uwu}
+                        vibe conn's srtt =_= 0 {uwu}
+                            ~//~ RFC 6298 Section 2.2 first sample: SRTT = R', RTTVAR = R'/2, RTO = SRTT + max(G, 4*RTTVAR)
+                            conn's srtt ~> sample >_<
+                            jk d-_-b rttvar_init ~> sample <>> 1 >_<
+                            vibe rttvar_init <3 1 {uwu} rttvar_init ~> 1 >_< {owo}
+                            conn's rttvar ~> rttvar_init >_<
+                            jk d-_-b var4_init ~> conn's rttvar *_* 4 >_<
+                            vibe var4_init <3 1 {uwu} var4_init ~> 1 >_< {owo}
+                            conn's rto ~> conn's srtt +_+ var4_init >_<
+                        {owo}
+                        mid {uwu}
+                            ~//~ RFC 6298 Section 2.3 subsequent samples: RTTVAR = 3/4*RTTVAR + 1/4*|SRTT - R'|, SRTT = 7/8*SRTT + 1/8*R'
+                            jk d-_-b rtt_diff ~> 0 >_<
+                            vibe conn's srtt </3 sample {uwu} rtt_diff ~> conn's srtt -_- sample >_< {owo}
+                            vibe conn's srtt <3 sample {uwu} rtt_diff ~> sample -_- conn's srtt >_< {owo}
+                            conn's rttvar ~> (3 *_* conn's rttvar +_+ rtt_diff) /_/ 4 >_<
+                            conn's srtt ~> (7 *_* conn's srtt +_+ sample) /_/ 8 >_<
+                            jk d-_-b var4 ~> conn's rttvar *_* 4 >_<
+                            vibe var4 <3 1 {uwu} var4 ~> 1 >_< {owo}
+                            conn's rto ~> conn's srtt +_+ var4 >_<
+                        {owo}
+                        ~//~ Clamp RTO between 100 ticks (1s) and 6000 ticks (60s)
+                        vibe conn's rto <3 100 {uwu} conn's rto ~> 100 >_< {owo}
+                        vibe conn's rto </3 6000 {uwu} conn's rto ~> 6000 >_< {owo}
+                        conn's send_time ~> 0 >_<
+                    {owo}
+                {owo}
+
+                ~//~ Congestion Control Window Adjustment (RFC 5681)
+                vibe conn's cwnd <3 conn's ssthresh {uwu}
+                    ~//~ Slow Start: cwnd += MSS
+                    conn's cwnd ~> conn's cwnd +_+ TCP_MSS >_<
+                {owo}
+                vibe conn's cwnd </3 conn's ssthresh {uwu}
+                    ~//~ Congestion Avoidance: cwnd += (MSS * MSS) / cwnd
+                    fr d-_-b mss_sq ~> TCP_MSS *_* TCP_MSS >_<
+                    jk d-_-b inc ~> mss_sq /_/ conn's cwnd >_<
+                    vibe inc <3 1 {uwu} inc ~> 1 >_< {owo}
+                    conn's cwnd ~> conn's cwnd +_+ inc >_<
+                {owo}
+
+                ~//~ Transition from SYN_RCVD to ESTABLISHED if handshake ACK (NET-08 edge-triggered wakeup)
+                vibe conn's state =_= TCP_STATE_SYN_RCVD {uwu}
+                    serial's println {{[TCP] ACK -> ESTABLISHED}} // >_<
+                    conn's state ~> TCP_STATE_ESTABLISHED >_<
+                    jk d-_-b es_i ~> 0 >_<
+                    doomscroll es_i <3 MAX_SOCKETS {uwu}
+                        fr d-_-b es_b ~> MEM_SOCKET_TABLE +_+ es_i *_* SOCKET_ENTRY_SIZE >_<
+                        fr d-_-b es_s ~> hr_memory_read_u32 es_b // >_<
+                        vibe es_s </3 0 {uwu}
+                            fr d-_-b es_p ~> hr_memory_read_u32 es_b +_+ 8 // >_<
+                            vibe es_p =_= dst_port {uwu}
+                                fr d-_-b es_fd ~> SOCKET_FD_BASE +_+ es_i >_<
+                                epoll_notify_event es_fd / EPOLLOUT // >_<
+                            {owo}
+                        {owo}
+                        es_i ~> es_i +_+ 1 >_<
+                    {owo}
+                {owo}
+
+                ~//~ Advance SND.UNA on verified in-window ACK and clamp cwnd to 64 KiB
+                vibe (conn's state =_= TCP_STATE_ESTABLISHED) &&> ((tcp_seq_lt conn's our_seq / ack_seq //) =_= 1) {uwu}
+                    conn's our_seq ~> ack_seq >_<
+                {owo}
+                vibe conn's cwnd </3 65535 {uwu}
+                    conn's cwnd ~> 65535 >_<
+                {owo}
+            {owo}
+
+            ~//~ Pure ACK with no data and no FIN — finish processing
+            vibe tcp_data_len =_= 0 {uwu}
+                vibe is_fin =_= 0 {uwu}
+                    cooked conn >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+
+    ~//~ FIN -> FIN-ACK, close connection
+    vibe is_fin !_= 0 {uwu}
+        serial's println {{[TCP] FIN -> FIN-ACK}} // >_<
+        fr d-_-b fin_ack_flags ~> TCP_FIN |> TCP_ACK >_<
+        fr d-_-b fin_ack_num ~> seq +_+ 1 >_<
+        tcp_send_response pkt / dst_port / src_port / conn's our_seq / fin_ack_num / fin_ack_flags / 0 / 0 // >_<
+        ~//~ Reset to closed
+        conn's state ~> TCP_STATE_CLOSED >_<
+        cooked conn >_<
+    {owo}
+
+    ~//~ Data segment -> ACK + process (only if no socket owns this port)
+    vibe tcp_data_len </3 0 {uwu}
+        ~//~ Check if a socket is managing this port
+        jk d-_-b th_sock_owns ~> 0 >_<
+        jk d-_-b th_si ~> 0 >_<
+        jk d-_-b matched_si ~> 0 >_<
+        doomscroll th_si <3 MAX_SOCKETS {uwu}
+            fr d-_-b th_sb ~> MEM_SOCKET_TABLE +_+ th_si *_* SOCKET_ENTRY_SIZE >_<
+            fr d-_-b th_ss ~> hr_memory_read_u32 th_sb // >_<
+            vibe th_ss </3 0 {uwu}
+                fr d-_-b th_sp ~> hr_memory_read_u32 th_sb +_+ 8 // >_<
+                vibe th_sp =_= dst_port {uwu}
+                    th_sock_owns ~> 1 >_<
+                    matched_si ~> th_si >_<
+                {owo}
+            {owo}
+            th_si ~> th_si +_+ 1 >_<
+        {owo}
+        vibe th_sock_owns =_= 1 {uwu}
+            fr d-_-b matched_sock_fd ~> SOCKET_FD_BASE +_+ matched_si >_<
+            epoll_notify_event matched_sock_fd / EPOLLIN // >_<
+        {owo}
+        vibe th_sock_owns =_= 0 {uwu}
+            ~//~ No socket owns this port — kernel handles it
+            fr d-_-b data_ack_num ~> seq +_+ tcp_data_len >_<
+            tcp_send_response pkt / dst_port / src_port / conn's our_seq / data_ack_num / TCP_ACK / 0 / 0 // >_<
+            conn's send_time ~> hr_get_ticks // >_<
+            ~//~ Update peer seq to track what we've acknowledged
+            conn's peer_seq ~> data_ack_num >_<
+        {owo}
+    {owo}
+
+    cooked conn >_<
+{owo}
+
+~//~ ── Check if TCP port is TLS 1.3 HTTPS port (NET-13) ────────────
+cook tcp_is_tls_port |d-_-b port| ~> d-_-b {uwu}
+    vibe port =_= 443 {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+

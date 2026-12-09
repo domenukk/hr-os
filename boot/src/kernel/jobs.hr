@@ -1,0 +1,892 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/jobs.hr — Job control for HR-OS serial shell
+~//~  Bash-style job management: background (&), fg, kill, jobs.
+~//~  Cooperative multitasking — background jobs are polled between
+~//~  shell keystrokes.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Job table layout (48 bytes per entry) ─────────────────────
+~//~   offset  0: job_id       (u32) — unique job ID (1-based)
+~//~   offset  4: pid          (u32) — associated process table PID
+~//~   offset  8: state        (u32) — JOB_STATE_*
+~//~   offset 12: type         (u32) — JOB_TYPE_* (dispatch key)
+~//~   offset 16: name         (32 bytes) — null-terminated name
+
+~//~ ── Constants ──────────────────────────────────────────────────
+og d-_-b MEM_JOB_TABLE    ~> 14524416 >_<
+og d-_-b MEM_JOB_COUNT    ~> 14525440 >_<
+og d-_-b MEM_NEXT_JOB_ID  ~> 14525444 >_<
+og d-_-b MAX_JOBS         ~> 16 >_<
+og d-_-b JOB_ENTRY_SIZE   ~> 48 >_<
+
+og d-_-b JOB_STATE_FREE    ~> 0 >_<
+og d-_-b JOB_STATE_FG      ~> 1 >_<
+og d-_-b JOB_STATE_BG      ~> 2 >_<
+og d-_-b JOB_STATE_STOPPED ~> 3 >_<
+og d-_-b JOB_STATE_DONE    ~> 4 >_<
+
+~//~ Job types — used by the poll dispatcher to know which
+~//~ function to call for each background tick.
+og d-_-b JOB_TYPE_GENERIC ~> 0 >_<
+og d-_-b JOB_TYPE_HTTPD   ~> 1 >_<
+og d-_-b JOB_TYPE_COMPILE ~> 2 >_<
+
+~//~ ── Offsets ────────────────────────────────────────────────────
+og d-_-b JOB_OFF_ID    ~> 0 >_<
+og d-_-b JOB_OFF_PID   ~> 4 >_<
+og d-_-b JOB_OFF_STATE ~> 8 >_<
+og d-_-b JOB_OFF_TYPE  ~> 12 >_<
+og d-_-b JOB_OFF_NAME  ~> 16 >_<
+
+~//~ ── Initialize job table ───────────────────────────────────────
+cook job_init || {uwu}
+    hr_memory_write_u32 MEM_JOB_COUNT / 0 // >_<
+    hr_memory_write_u32 MEM_NEXT_JOB_ID / 1 // >_<
+    ~//~ Zero all entries
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_JOBS *_* JOB_ENTRY_SIZE {uwu}
+        hr_memory_write_u32 MEM_JOB_TABLE +_+ i / 0 // >_<
+        i ~> i +_+ 4 >_<
+    {owo}
+{owo}
+
+~//~ ── Create a new job ───────────────────────────────────────────
+~//~ Returns job_id on success, -1 if table is full.
+cook job_create |d-_-b pid, d-_-b job_type, d-_-b state, d-_-b name_addr| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_JOB_COUNT // >_<
+    vibe count <=/3 MAX_JOBS {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    ~//~ Find a free slot
+    jk d-_-b slot ~> 0 -_- 1 >_<
+    jk d-_-b si ~> 0 >_<
+    doomscroll si <3 MAX_JOBS {uwu}
+        fr d-_-b entry ~> MEM_JOB_TABLE +_+ si *_* JOB_ENTRY_SIZE >_<
+        fr d-_-b s ~> hr_memory_read_u32 entry +_+ JOB_OFF_STATE // >_<
+        vibe s =_= JOB_STATE_FREE {uwu}
+            slot ~> si >_<
+            si ~> MAX_JOBS >_<   ~//~ break
+        {owo}
+        vibe s =_= JOB_STATE_DONE {uwu}
+            vibe slot <3 0 {uwu}
+                slot ~> si >_<
+                si ~> MAX_JOBS >_<
+            {owo}
+        {owo}
+        si ~> si +_+ 1 >_<
+    {owo}
+    vibe slot <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b job_id ~> hr_memory_read_u32 MEM_NEXT_JOB_ID // >_<
+    hr_memory_write_u32 MEM_NEXT_JOB_ID / job_id +_+ 1 // >_<
+
+    fr d-_-b base ~> MEM_JOB_TABLE +_+ slot *_* JOB_ENTRY_SIZE >_<
+    hr_memory_write_u32 base +_+ JOB_OFF_ID / job_id // >_<
+    hr_memory_write_u32 base +_+ JOB_OFF_PID / pid // >_<
+    hr_memory_write_u32 base +_+ JOB_OFF_STATE / state // >_<
+    hr_memory_write_u32 base +_+ JOB_OFF_TYPE / job_type // >_<
+
+    ~//~ Copy name from name_addr (null-terminated, max 31 chars)
+    jk d-_-b ni ~> 0 >_<
+    jk d-_-b nb ~> hr_memory_read_u8 name_addr // >_<
+    doomscroll nb !_= 0 {uwu}
+        vibe ni <3 31 {uwu}
+            hr_memory_write_u8 base +_+ JOB_OFF_NAME +_+ ni / nb // >_<
+        {owo}
+        ni ~> ni +_+ 1 >_<
+        nb ~> hr_memory_read_u8 name_addr +_+ ni // >_<
+    {owo}
+    vibe ni </3 31 {uwu}
+        ni ~> 31 >_<
+    {owo}
+    hr_memory_write_u8 base +_+ JOB_OFF_NAME +_+ ni / 0 // >_<
+
+    hr_memory_write_u32 MEM_JOB_COUNT / count +_+ 1 // >_<
+    cooked job_id >_<
+{owo}
+
+~//~ ── Find job entry by job_id ───────────────────────────────────
+~//~ Returns slot index, or -1 if not found.
+cook job_find |d-_-b job_id| ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_JOBS {uwu}
+        fr d-_-b base ~> MEM_JOB_TABLE +_+ i *_* JOB_ENTRY_SIZE >_<
+        fr d-_-b id ~> hr_memory_read_u32 base +_+ JOB_OFF_ID // >_<
+        fr d-_-b st ~> hr_memory_read_u32 base +_+ JOB_OFF_STATE // >_<
+        vibe id =_= job_id {uwu}
+            vibe st !_= JOB_STATE_FREE {uwu}
+                cooked i >_<
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Set job state ──────────────────────────────────────────────
+cook job_set_state |d-_-b job_id, d-_-b new_state| ~> d-_-b {uwu}
+    fr d-_-b slot ~> job_find job_id // >_<
+    vibe slot <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b base ~> MEM_JOB_TABLE +_+ slot *_* JOB_ENTRY_SIZE >_<
+    hr_memory_write_u32 base +_+ JOB_OFF_STATE / new_state // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Get job state ──────────────────────────────────────────────
+cook job_get_state |d-_-b job_id| ~> d-_-b {uwu}
+    fr d-_-b slot ~> job_find job_id // >_<
+    vibe slot <3 0 {uwu}
+        cooked JOB_STATE_FREE >_<
+    {owo}
+    fr d-_-b base ~> MEM_JOB_TABLE +_+ slot *_* JOB_ENTRY_SIZE >_<
+    cooked hr_memory_read_u32 base +_+ JOB_OFF_STATE // >_<
+{owo}
+
+~//~ ── Get job type ───────────────────────────────────────────────
+cook job_get_type |d-_-b job_id| ~> d-_-b {uwu}
+    fr d-_-b slot ~> job_find job_id // >_<
+    vibe slot <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b base ~> MEM_JOB_TABLE +_+ slot *_* JOB_ENTRY_SIZE >_<
+    cooked hr_memory_read_u32 base +_+ JOB_OFF_TYPE // >_<
+{owo}
+
+~//~ ── Kill a job ─────────────────────────────────────────────────
+~//~ Marks it DONE and decrements count. Returns 0 on success.
+cook job_kill |d-_-b job_id| ~> d-_-b {uwu}
+    fr d-_-b slot ~> job_find job_id // >_<
+    vibe slot <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b base ~> MEM_JOB_TABLE +_+ slot *_* JOB_ENTRY_SIZE >_<
+    hr_memory_write_u32 base +_+ JOB_OFF_STATE / JOB_STATE_DONE // >_<
+    fr d-_-b count ~> hr_memory_read_u32 MEM_JOB_COUNT // >_<
+    vibe count </3 0 {uwu}
+        hr_memory_write_u32 MEM_JOB_COUNT / count -_- 1 // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── List all active jobs ───────────────────────────────────────
+~//~ Prints job list to serial port.
+cook job_list |SerialPort serial| {uwu}
+    jk d-_-b found ~> 0 >_<
+    serial's println {{JOB   PID   STATE       TYPE     NAME}} // >_<
+    serial's println {{───   ───   ─────       ────     ────}} // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_JOBS {uwu}
+        fr d-_-b base ~> MEM_JOB_TABLE +_+ i *_* JOB_ENTRY_SIZE >_<
+        fr d-_-b st ~> hr_memory_read_u32 base +_+ JOB_OFF_STATE // >_<
+        vibe st !_= JOB_STATE_FREE {uwu}
+            found ~> found +_+ 1 >_<
+            fr d-_-b id ~> hr_memory_read_u32 base +_+ JOB_OFF_ID // >_<
+            fr d-_-b pid ~> hr_memory_read_u32 base +_+ JOB_OFF_PID // >_<
+            fr d-_-b ty ~> hr_memory_read_u32 base +_+ JOB_OFF_TYPE // >_<
+
+            ~//~ Print job ID
+            serial's print {{[}} // >_<
+            serial's print_num id // >_<
+            serial's print {{]   }} // >_<
+
+            ~//~ Print PID
+            serial's print_num pid // >_<
+            serial's print {{     }} // >_<
+
+            ~//~ Print state
+            vibe st =_= JOB_STATE_FG      {uwu} serial's print {{foreground  }} // >_< {owo}
+            vibe st =_= JOB_STATE_BG      {uwu} serial's print {{background  }} // >_< {owo}
+            vibe st =_= JOB_STATE_STOPPED {uwu} serial's print {{stopped     }} // >_< {owo}
+            vibe st =_= JOB_STATE_DONE    {uwu} serial's print {{done        }} // >_< {owo}
+
+            ~//~ Print type
+            vibe ty =_= JOB_TYPE_GENERIC {uwu} serial's print {{generic  }} // >_< {owo}
+            vibe ty =_= JOB_TYPE_HTTPD   {uwu} serial's print {{httpd    }} // >_< {owo}
+            vibe ty =_= JOB_TYPE_COMPILE {uwu} serial's print {{compile  }} // >_< {owo}
+
+            ~//~ Print name
+            jk d-_-b ni ~> 0 >_<
+            jk d-_-b nb ~> hr_memory_read_u8 base +_+ JOB_OFF_NAME // >_<
+            doomscroll nb !_= 0 {uwu}
+                serial's putchar nb // >_<
+                ni ~> ni +_+ 1 >_<
+                nb ~> hr_memory_read_u8 base +_+ JOB_OFF_NAME +_+ ni // >_<
+            {owo}
+            serial's newline // >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    vibe found =_= 0 {uwu}
+        serial's println {{No active jobs}} // >_<
+    {owo}
+{owo}
+
+~//~ ── Count background jobs ──────────────────────────────────────
+cook job_bg_count || ~> d-_-b {uwu}
+    jk d-_-b count ~> 0 >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_JOBS {uwu}
+        fr d-_-b base ~> MEM_JOB_TABLE +_+ i *_* JOB_ENTRY_SIZE >_<
+        fr d-_-b st ~> hr_memory_read_u32 base +_+ JOB_OFF_STATE // >_<
+        vibe st =_= JOB_STATE_BG {uwu}
+            count ~> count +_+ 1 >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked count >_<
+{owo}
+
+~//~ ── Poll all background jobs ───────────────────────────────────
+~//~ Called from the shell main loop between keystrokes.
+~//~ Each bg job gets a small time slice to do work.
+~//~ Returns the number of jobs that did work.
+cook job_poll_bg |SerialPort serial| ~> d-_-b {uwu}
+    jk d-_-b worked ~> 0 >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_JOBS {uwu}
+        fr d-_-b base ~> MEM_JOB_TABLE +_+ i *_* JOB_ENTRY_SIZE >_<
+        fr d-_-b st ~> hr_memory_read_u32 base +_+ JOB_OFF_STATE // >_<
+        vibe st =_= JOB_STATE_BG {uwu}
+            fr d-_-b ty ~> hr_memory_read_u32 base +_+ JOB_OFF_TYPE // >_<
+            fr d-_-b jid ~> hr_memory_read_u32 base +_+ JOB_OFF_ID // >_<
+
+            ~//~ Dispatch based on job type
+            vibe ty =_= JOB_TYPE_HTTPD {uwu}
+                fr d-_-b result ~> httpd_poll_tick serial // >_<
+                vibe result </3 0 {uwu}
+                    worked ~> worked +_+ 1 >_<
+                {owo}
+                ~//~ Check if httpd wants to exit (result = -1)
+                vibe result =_= (0 -_- 1) {uwu}
+                    hr_memory_write_u32 base +_+ JOB_OFF_STATE / JOB_STATE_DONE // >_<
+                    serial's print {{[}} // >_<
+                    serial's print_num jid // >_<
+                    serial's println {{] httpd done}} // >_<
+                {owo}
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked worked >_<
+{owo}
+
+~//~ ── Run a foreground job (blocking) ────────────────────────────
+~//~ Used by `fg <id>` — runs the job's poll function in a tight
+~//~ loop until it completes or the user presses Ctrl+C (0x03).
+cook job_run_fg |d-_-b job_id, SerialPort serial| {uwu}
+    fr d-_-b slot ~> job_find job_id // >_<
+    vibe slot <3 0 {uwu}
+        serial's println {{Job not found}} // >_<
+        cooked >_<
+    {owo}
+    fr d-_-b base ~> MEM_JOB_TABLE +_+ slot *_* JOB_ENTRY_SIZE >_<
+    fr d-_-b st ~> hr_memory_read_u32 base +_+ JOB_OFF_STATE // >_<
+    vibe st !_= JOB_STATE_BG {uwu}
+        vibe st !_= JOB_STATE_STOPPED {uwu}
+            serial's println {{Job is not backgrounded or stopped}} // >_<
+            cooked >_<
+        {owo}
+    {owo}
+
+    ~//~ Move to foreground
+    hr_memory_write_u32 base +_+ JOB_OFF_STATE / JOB_STATE_FG // >_<
+    serial's print {{[}} // >_<
+    serial's print_num job_id // >_<
+    serial's println {{] moved to foreground (Ctrl+C to background)}} // >_<
+
+    fr d-_-b ty ~> hr_memory_read_u32 base +_+ JOB_OFF_TYPE // >_<
+    jk d-_-b fg_running ~> 1 >_<
+    doomscroll fg_running =_= 1 {uwu}
+        ~//~ Check for Ctrl+C (0x03) to send back to background
+        jk d-_-b fg_ch ~> serial's getchar // >_<
+        vibe fg_ch =_= 3 {uwu}
+            hr_memory_write_u32 base +_+ JOB_OFF_STATE / JOB_STATE_BG // >_<
+            serial's newline // >_<
+            serial's print {{[}} // >_<
+            serial's print_num job_id // >_<
+            serial's println {{] sent to background}} // >_<
+            fg_running ~> 0 >_<
+        {owo}
+
+        ~//~ Poll the job
+        vibe ty =_= JOB_TYPE_HTTPD {uwu}
+            fr d-_-b result ~> httpd_poll_tick serial // >_<
+            vibe result =_= (0 -_- 1) {uwu}
+                hr_memory_write_u32 base +_+ JOB_OFF_STATE / JOB_STATE_DONE // >_<
+                serial's print {{[}} // >_<
+                serial's print_num job_id // >_<
+                serial's println {{] done}} // >_<
+                fg_running ~> 0 >_<
+            {owo}
+        {owo}
+
+        ~//~ Small delay
+        jk d-_-b fg_wait ~> 0 >_<
+        doomscroll fg_wait <3 500 {uwu}
+            fg_wait ~> fg_wait +_+ 1 >_<
+        {owo}
+    {owo}
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════════════════
+~//~  MK-12: Hierarchical Job Capability Trees, Multi-Tenant Cgroups & Quotas
+~//~ ═══════════════════════════════════════════════════════════════════════════
+
+cook job_container_init || {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_JOB_CONTAINERS {uwu}
+        fr d-_-b base ~> MEM_JOB_CONTAINER_TABLE +_+ (i *_* JOB_CONTAINER_ENTRY_SIZE) >_<
+        hr_memory_write_u32 (base +_+ JCONT_OFF_ID) / 0 // >_<
+        hr_memory_write_u32 (base +_+ JCONT_OFF_PARENT_ID) / 0 // >_<
+        hr_memory_write_u32 (base +_+ JCONT_OFF_FIRST_CHILD) / 0 // >_<
+        hr_memory_write_u32 (base +_+ JCONT_OFF_NEXT_SIBLING) / 0 // >_<
+        hr_memory_write_u32 (base +_+ JCONT_OFF_OWNER_PID) / 0 // >_<
+        hr_memory_write_u32 (base +_+ JCONT_OFF_STATE) / JCONT_STATE_FREE // >_<
+        hr_memory_write_u64 (base +_+ JCONT_OFF_MAX_MEM_BYTES) / 0 // >_<
+        hr_memory_write_u64 (base +_+ JCONT_OFF_USED_MEM_BYTES) / 0 // >_<
+        hr_memory_write_u32 (base +_+ JCONT_OFF_MAX_PROCS) / 0 // >_<
+        hr_memory_write_u32 (base +_+ JCONT_OFF_ACTIVE_PROCS) / 0 // >_<
+        hr_memory_write_u32 (base +_+ JCONT_OFF_CPU_QUOTA_PCT) / 100 // >_<
+        hr_memory_write_u32 (base +_+ JCONT_OFF_DEPTH) / 0 // >_<
+        hr_memory_write_u32 (base +_+ JCONT_OFF_FLAGS) / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    jk d-_-b pi ~> 0 >_<
+    doomscroll pi <3 MAX_PROCS {uwu}
+        hr_memory_write_u32 (MEM_PROC_JOB_MAP +_+ (pi *_* 4)) / 0 // >_<
+        pi ~> pi +_+ 1 >_<
+    {owo}
+{owo}
+
+cook job_container_base |d-_-b job_id| ~> d-_-b {uwu}
+    vibe job_id <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe job_id </3 MAX_JOB_CONTAINERS {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b idx ~> job_id -_- 1 >_<
+    fr d-_-b base ~> MEM_JOB_CONTAINER_TABLE +_+ (idx *_* JOB_CONTAINER_ENTRY_SIZE) >_<
+    fr d-_-b st ~> hr_memory_read_u32 (base +_+ JCONT_OFF_STATE) // >_<
+    vibe st !_= JCONT_STATE_ACTIVE {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked base >_<
+{owo}
+
+cook job_check_caller_auth |d-_-b job_id, d-_-b caller_pid| ~> d-_-b {uwu}
+    vibe caller_pid =_= 1 {uwu}
+        cooked 1 >_<
+    {owo}
+    jk d-_-b cur_id ~> job_id >_<
+    jk d-_-b depth ~> 0 >_<
+    doomscroll (cur_id </3 0) &&> (depth <=3 MAX_JOB_TREE_DEPTH) {uwu}
+        fr d-_-b b ~> job_container_base cur_id // >_<
+        vibe b =_= 0 {uwu}
+            cooked 0 >_<
+        {owo}
+        fr d-_-b owner ~> hr_memory_read_u32 (b +_+ JCONT_OFF_OWNER_PID) // >_<
+        vibe owner =_= caller_pid {uwu}
+            cooked 1 >_<
+        {owo}
+        cur_id ~> hr_memory_read_u32 (b +_+ JCONT_OFF_PARENT_ID) // >_<
+        depth ~> depth +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook sys_job_create |d-_-b owner_pid, d-_-b parent_job_id, d-_-b flags| ~> d-_-b {uwu}
+    vibe parent_job_id <3 0 {uwu}
+        cooked (0 -_- 22) >_< ~//~ EINVAL
+    {owo}
+    fr d-_-b caller_pid ~> syscall_current_pid // >_<
+    jk d-_-b eff_parent ~> parent_job_id >_<
+    jk d-_-b caller_job ~> 0 >_<
+    jk d-_-b inherited_parent ~> 0 >_<
+    vibe (caller_pid </3 1) &&> (caller_pid <3 MAX_PROCS) {uwu}
+        caller_job ~> hr_memory_read_u32 (MEM_PROC_JOB_MAP +_+ (caller_pid *_* 4)) // >_<
+        vibe (caller_job </3 0) &&> ((job_container_base caller_job //) =_= 0) {uwu}
+            caller_job ~> 0 >_<
+        {owo}
+    {owo}
+    ~//~ Confined non-root callers cannot escape their enclosing job via parent_job_id == 0
+    ~//~ or by creating a job under a parent outside their enclosing job subtree.
+    vibe (caller_pid !_= 1) &&> (caller_job </3 0) {uwu}
+        vibe eff_parent =_= 0 {uwu}
+            eff_parent ~> caller_job >_<
+            inherited_parent ~> 1 >_<
+        {owo} mid {uwu}
+            vibe (job_is_in_ancestors caller_job / eff_parent //) =_= 0 {uwu}
+                cooked (0 -_- 1) >_< ~//~ EPERM: cannot escape enclosing job subtree
+            {owo}
+        {owo}
+    {owo}
+
+    jk d-_-b parent_depth ~> 0 >_<
+    jk d-_-b parent_max_mem ~> 0 >_<
+    jk d-_-b parent_max_procs ~> 0 >_<
+    jk d-_-b parent_cpu_pct ~> 100 >_<
+    jk d-_-b p_base ~> 0 >_<
+
+    vibe eff_parent </3 0 {uwu}
+        p_base ~> job_container_base eff_parent // >_<
+        vibe p_base =_= 0 {uwu}
+            cooked (0 -_- 22) >_< ~//~ EINVAL
+        {owo}
+        vibe (inherited_parent =_= 0) &&> ((job_check_caller_auth eff_parent / caller_pid //) =_= 0) {uwu}
+            cooked (0 -_- 1) >_< ~//~ EPERM: caller lacks authority over parent_job_id
+        {owo}
+        parent_depth ~> hr_memory_read_u32 (p_base +_+ JCONT_OFF_DEPTH) // >_<
+        vibe parent_depth <=/3 MAX_JOB_TREE_DEPTH {uwu}
+            cooked (0 -_- 22) >_< ~//~ Max tree depth exceeded
+        {owo}
+        parent_max_mem ~> hr_memory_read_u64 (p_base +_+ JCONT_OFF_MAX_MEM_BYTES) // >_<
+        parent_max_procs ~> hr_memory_read_u32 (p_base +_+ JCONT_OFF_MAX_PROCS) // >_<
+        parent_cpu_pct ~> hr_memory_read_u32 (p_base +_+ JCONT_OFF_CPU_QUOTA_PCT) // >_<
+    {owo}
+
+    jk d-_-b slot ~> (0 -_- 1) >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_JOB_CONTAINERS {uwu}
+        fr d-_-b b ~> MEM_JOB_CONTAINER_TABLE +_+ (i *_* JOB_CONTAINER_ENTRY_SIZE) >_<
+        fr d-_-b st ~> hr_memory_read_u32 (b +_+ JCONT_OFF_STATE) // >_<
+        vibe st =_= JCONT_STATE_FREE {uwu}
+            slot ~> i >_<
+            i ~> MAX_JOB_CONTAINERS >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    vibe slot <3 0 {uwu}
+        cooked (0 -_- 12) >_< ~//~ ENOMEM
+    {owo}
+
+    fr d-_-b new_id ~> slot +_+ 1 >_<
+    fr d-_-b base ~> MEM_JOB_CONTAINER_TABLE +_+ (slot *_* JOB_CONTAINER_ENTRY_SIZE) >_<
+    hr_memory_write_u32 (base +_+ JCONT_OFF_ID) / new_id // >_<
+    hr_memory_write_u32 (base +_+ JCONT_OFF_PARENT_ID) / eff_parent // >_<
+    hr_memory_write_u32 (base +_+ JCONT_OFF_FIRST_CHILD) / 0 // >_<
+    hr_memory_write_u32 (base +_+ JCONT_OFF_NEXT_SIBLING) / 0 // >_<
+    hr_memory_write_u32 (base +_+ JCONT_OFF_OWNER_PID) / owner_pid // >_<
+    hr_memory_write_u32 (base +_+ JCONT_OFF_STATE) / JCONT_STATE_ACTIVE // >_<
+    hr_memory_write_u64 (base +_+ JCONT_OFF_MAX_MEM_BYTES) / parent_max_mem // >_<
+    hr_memory_write_u64 (base +_+ JCONT_OFF_USED_MEM_BYTES) / 0 // >_<
+    hr_memory_write_u32 (base +_+ JCONT_OFF_MAX_PROCS) / parent_max_procs // >_<
+    hr_memory_write_u32 (base +_+ JCONT_OFF_ACTIVE_PROCS) / 0 // >_<
+    hr_memory_write_u32 (base +_+ JCONT_OFF_CPU_QUOTA_PCT) / parent_cpu_pct // >_<
+    hr_memory_write_u32 (base +_+ JCONT_OFF_DEPTH) / (parent_depth +_+ 1) // >_<
+    hr_memory_write_u32 (base +_+ JCONT_OFF_FLAGS) / flags // >_<
+
+    vibe p_base !_= 0 {uwu}
+        fr d-_-b old_first ~> hr_memory_read_u32 (p_base +_+ JCONT_OFF_FIRST_CHILD) // >_<
+        hr_memory_write_u32 (base +_+ JCONT_OFF_NEXT_SIBLING) / old_first // >_<
+        hr_memory_write_u32 (p_base +_+ JCONT_OFF_FIRST_CHILD) / new_id // >_<
+    {owo}
+
+    cooked new_id >_<
+{owo}
+
+cook job_unlink_from_parent |d-_-b parent_id, d-_-b child_id| {uwu}
+    vibe (parent_id <=3 0) ||> (parent_id </3 MAX_JOB_CONTAINERS) ||> (child_id <=3 0) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b p_base ~> MEM_JOB_CONTAINER_TABLE +_+ ((parent_id -_- 1) *_* JOB_CONTAINER_ENTRY_SIZE) >_<
+    vibe (hr_memory_read_u32 (p_base +_+ JCONT_OFF_STATE) //) =_= JCONT_STATE_FREE {uwu}
+        cooked >_<
+    {owo}
+    jk d-_-b prev_link ~> p_base +_+ JCONT_OFF_FIRST_CHILD >_<
+    jk d-_-b cur ~> hr_memory_read_u32 prev_link // >_<
+    jk d-_-b steps ~> 0 >_<
+    doomscroll (cur </3 0) &&> (cur <=3 MAX_JOB_CONTAINERS) &&> (steps <3 MAX_JOB_CONTAINERS) {uwu}
+        fr d-_-b cb ~> MEM_JOB_CONTAINER_TABLE +_+ ((cur -_- 1) *_* JOB_CONTAINER_ENTRY_SIZE) >_<
+        fr d-_-b nxt ~> hr_memory_read_u32 (cb +_+ JCONT_OFF_NEXT_SIBLING) // >_<
+        vibe cur =_= child_id {uwu}
+            hr_memory_write_u32 prev_link / nxt // >_<
+            hr_memory_write_u32 (cb +_+ JCONT_OFF_NEXT_SIBLING) / 0 // >_<
+            cooked >_<
+        {owo}
+        prev_link ~> cb +_+ JCONT_OFF_NEXT_SIBLING >_<
+        cur ~> nxt >_<
+        steps ~> steps +_+ 1 >_<
+    {owo}
+{owo}
+
+cook sys_job_set_limits |d-_-b job_id, d-_-b max_mem_bytes, d-_-b max_procs, d-_-b cpu_quota_pct| ~> d-_-b {uwu}
+    fr d-_-b base ~> job_container_base job_id // >_<
+    vibe base =_= 0 {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b caller_pid ~> syscall_current_pid // >_<
+    vibe (job_check_caller_auth job_id / caller_pid //) =_= 0 {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    ~//~ Reject negative memory/proc limits and out-of-range CPU percentages!
+    vibe (max_mem_bytes <3 0) ||> (max_procs <3 0) ||> (cpu_quota_pct <=3 0) ||> (cpu_quota_pct </3 100) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b cur_used_mem ~> hr_memory_read_u64 (base +_+ JCONT_OFF_USED_MEM_BYTES) // >_<
+    fr d-_-b cur_act_procs ~> hr_memory_read_u32 (base +_+ JCONT_OFF_ACTIVE_PROCS) // >_<
+    vibe ((max_mem_bytes </3 0) &&> (max_mem_bytes <3 cur_used_mem)) ||> ((max_procs </3 0) &&> (max_procs <3 cur_act_procs)) {uwu}
+        cooked ERR_EBUSY >_<
+    {owo}
+    ~//~ One-way monotonicity for non-kernel callers: cannot lift an active cap to 0 (unlimited) or raise it!
+    vibe caller_pid !_= 1 {uwu}
+        fr d-_-b cur_max_mem ~> hr_memory_read_u64 (base +_+ JCONT_OFF_MAX_MEM_BYTES) // >_<
+        fr d-_-b cur_max_procs ~> hr_memory_read_u32 (base +_+ JCONT_OFF_MAX_PROCS) // >_<
+        fr d-_-b cur_cpu ~> hr_memory_read_u32 (base +_+ JCONT_OFF_CPU_QUOTA_PCT) // >_<
+        vibe (cur_max_mem </3 0) &&> ((max_mem_bytes =_= 0) ||> (max_mem_bytes </3 cur_max_mem)) {uwu}
+            cooked ERR_EPERM >_<
+        {owo}
+        vibe (cur_max_procs </3 0) &&> ((max_procs =_= 0) ||> (max_procs </3 cur_max_procs)) {uwu}
+            cooked ERR_EPERM >_<
+        {owo}
+        vibe cpu_quota_pct </3 cur_cpu {uwu}
+            cooked ERR_EPERM >_<
+        {owo}
+    {owo}
+
+    ~//~ Hierarchical monotonicity: child can NEVER escape a positive parent ceiling with 0 (unlimited) or > parent!
+    fr d-_-b parent_id ~> hr_memory_read_u32 (base +_+ JCONT_OFF_PARENT_ID) // >_<
+    vibe parent_id </3 0 {uwu}
+        fr d-_-b p_base ~> job_container_base parent_id // >_<
+        vibe p_base !_= 0 {uwu}
+            fr d-_-b p_mem ~> hr_memory_read_u64 (p_base +_+ JCONT_OFF_MAX_MEM_BYTES) // >_<
+            vibe p_mem </3 0 {uwu}
+                vibe (max_mem_bytes =_= 0) ||> (max_mem_bytes </3 p_mem) {uwu}
+                    cooked ERR_EPERM >_<
+                {owo}
+            {owo}
+            fr d-_-b p_procs ~> hr_memory_read_u32 (p_base +_+ JCONT_OFF_MAX_PROCS) // >_<
+            vibe p_procs </3 0 {uwu}
+                vibe (max_procs =_= 0) ||> (max_procs </3 p_procs) {uwu}
+                    cooked ERR_EPERM >_<
+                {owo}
+            {owo}
+            fr d-_-b p_cpu ~> hr_memory_read_u32 (p_base +_+ JCONT_OFF_CPU_QUOTA_PCT) // >_<
+            vibe cpu_quota_pct </3 p_cpu {uwu}
+                cooked ERR_EPERM >_<
+            {owo}
+        {owo}
+    {owo}
+
+    hr_memory_write_u64 (base +_+ JCONT_OFF_MAX_MEM_BYTES) / max_mem_bytes // >_<
+    hr_memory_write_u32 (base +_+ JCONT_OFF_MAX_PROCS) / max_procs // >_<
+    hr_memory_write_u32 (base +_+ JCONT_OFF_CPU_QUOTA_PCT) / cpu_quota_pct // >_<
+    cooked 0 >_<
+{owo}
+
+cook job_is_in_ancestors |d-_-b candidate_id, d-_-b start_job_id| ~> d-_-b {uwu}
+    vibe (candidate_id <=3 0) ||> (start_job_id <=3 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b cur ~> start_job_id >_<
+    jk d-_-b depth ~> 0 >_<
+    doomscroll (cur </3 0) &&> (depth <=3 MAX_JOB_TREE_DEPTH) {uwu}
+        vibe cur =_= candidate_id {uwu}
+            cooked 1 >_<
+        {owo}
+        fr d-_-b c_base ~> job_container_base cur // >_<
+        vibe c_base =_= 0 {uwu}
+            cooked 0 >_<
+        {owo}
+        cur ~> hr_memory_read_u32 (c_base +_+ JCONT_OFF_PARENT_ID) // >_<
+        depth ~> depth +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook job_detach_pid |d-_-b target_pid| ~> d-_-b {uwu}
+    vibe (target_pid <=3 0) ||> (target_pid <=/3 MAX_PROCS) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b old_job ~> hr_memory_read_u32 (MEM_PROC_JOB_MAP +_+ (target_pid *_* 4)) // >_<
+    vibe old_job =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b cur_id ~> old_job >_<
+    jk d-_-b depth ~> 0 >_<
+    doomscroll (cur_id </3 0) &&> (depth <=3 MAX_JOB_TREE_DEPTH) {uwu}
+        fr d-_-b c_base ~> job_container_base cur_id // >_<
+        vibe c_base =_= 0 {uwu}
+            cur_id ~> 0 >_<
+        {owo} mid {uwu}
+            fr d-_-b act_p ~> hr_memory_read_u32 (c_base +_+ JCONT_OFF_ACTIVE_PROCS) // >_<
+            vibe act_p </3 0 {uwu}
+                hr_memory_write_u32 (c_base +_+ JCONT_OFF_ACTIVE_PROCS) / (act_p -_- 1) // >_<
+            {owo}
+            cur_id ~> hr_memory_read_u32 (c_base +_+ JCONT_OFF_PARENT_ID) // >_<
+        {owo}
+        depth ~> depth +_+ 1 >_<
+    {owo}
+    hr_memory_write_u32 (MEM_PROC_JOB_MAP +_+ (target_pid *_* 4)) / 0 // >_<
+    cooked 0 >_<
+{owo}
+
+cook sys_job_attach_pid |d-_-b job_id, d-_-b target_pid| ~> d-_-b {uwu}
+    vibe target_pid <=3 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe target_pid <=/3 MAX_PROCS {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b base ~> job_container_base job_id // >_<
+    vibe base =_= 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b caller_pid ~> syscall_current_pid // >_<
+    vibe (job_check_caller_auth job_id / caller_pid //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (caller_pid !_= 1) &&> (caller_pid !_= target_pid) &&> ((proc_parent target_pid //) !_= caller_pid) {uwu}
+        cooked (0 -_- 1) >_< ~//~ EPERM: caller lacks authority over target_pid
+    {owo}
+
+    ~//~ Idempotent if already attached to this exact job; release prior job quota on re-attach!
+    fr d-_-b old_job ~> hr_memory_read_u32 (MEM_PROC_JOB_MAP +_+ (target_pid *_* 4)) // >_<
+    vibe old_job =_= job_id {uwu}
+        cooked 0 >_<
+    {owo}
+    ~//~ Non-root callers cannot reattach a process outside its current job subtree
+    ~//~ nor attach any process outside the caller's own enclosing job subtree.
+    vibe caller_pid !_= 1 {uwu}
+        vibe (old_job </3 0) &&> ((job_container_base old_job //) !_= 0) {uwu}
+            vibe (job_is_in_ancestors old_job / job_id //) =_= 0 {uwu}
+                cooked (0 -_- 1) >_< ~//~ EPERM: cannot escape target's enclosing job subtree
+            {owo}
+        {owo}
+        vibe (caller_pid </3 1) &&> (caller_pid <3 MAX_PROCS) {uwu}
+            fr d-_-b caller_job ~> hr_memory_read_u32 (MEM_PROC_JOB_MAP +_+ (caller_pid *_* 4)) // >_<
+            vibe (caller_job </3 0) &&> ((job_container_base caller_job //) !_= 0) {uwu}
+                vibe (job_is_in_ancestors caller_job / job_id //) =_= 0 {uwu}
+                    cooked (0 -_- 1) >_< ~//~ EPERM: cannot attach outside caller's job subtree
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+
+    ~//~ Verify process count quota up the ancestor chain (accounting for shared ancestors)
+    jk d-_-b cur_id ~> job_id >_<
+    jk d-_-b depth ~> 0 >_<
+    doomscroll (cur_id </3 0) &&> (depth <=3 MAX_JOB_TREE_DEPTH) {uwu}
+        fr d-_-b c_base ~> job_container_base cur_id // >_<
+        vibe c_base =_= 0 {uwu}
+            cur_id ~> 0 >_<
+        {owo} mid {uwu}
+            fr d-_-b max_p ~> hr_memory_read_u32 (c_base +_+ JCONT_OFF_MAX_PROCS) // >_<
+            fr d-_-b act_p ~> hr_memory_read_u32 (c_base +_+ JCONT_OFF_ACTIVE_PROCS) // >_<
+            vibe (max_p </3 0) &&> ((job_is_in_ancestors cur_id / old_job //) =_= 0) {uwu}
+                vibe act_p <=/3 max_p {uwu}
+                    cooked (0 -_- 12) >_< ~//~ ENOMEM / Quota exceeded
+                {owo}
+            {owo}
+            cur_id ~> hr_memory_read_u32 (c_base +_+ JCONT_OFF_PARENT_ID) // >_<
+        {owo}
+        depth ~> depth +_+ 1 >_<
+    {owo}
+
+    ~//~ Release old job process slots before charging new job chain (zero quota leak)
+    vibe old_job </3 0 {uwu}
+        job_detach_pid target_pid // >_<
+    {owo}
+
+    ~//~ Increment active_procs across the new ancestor chain
+    cur_id ~> job_id >_<
+    depth ~> 0 >_<
+    doomscroll (cur_id </3 0) &&> (depth <=3 MAX_JOB_TREE_DEPTH) {uwu}
+        fr d-_-b c_base ~> job_container_base cur_id // >_<
+        vibe c_base =_= 0 {uwu}
+            cur_id ~> 0 >_<
+        {owo} mid {uwu}
+            fr d-_-b act_p ~> hr_memory_read_u32 (c_base +_+ JCONT_OFF_ACTIVE_PROCS) // >_<
+            hr_memory_write_u32 (c_base +_+ JCONT_OFF_ACTIVE_PROCS) / (act_p +_+ 1) // >_<
+            cur_id ~> hr_memory_read_u32 (c_base +_+ JCONT_OFF_PARENT_ID) // >_<
+        {owo}
+        depth ~> depth +_+ 1 >_<
+    {owo}
+
+    hr_memory_write_u32 (MEM_PROC_JOB_MAP +_+ (target_pid *_* 4)) / job_id // >_<
+    cooked 0 >_<
+{owo}
+
+cook job_charge_memory |d-_-b pid, d-_-b bytes_delta| ~> d-_-b {uwu}
+    vibe pid <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe pid <=/3 MAX_PROCS {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe bytes_delta =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    ~//~ Guard against i64::MIN negation overflow
+    vibe bytes_delta <=3 (0 -_- 4611686018427387904) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b job_id ~> hr_memory_read_u32 (MEM_PROC_JOB_MAP +_+ (pid *_* 4)) // >_<
+    vibe job_id =_= 0 {uwu}
+        cooked 0 >_< ~//~ Unbound process
+    {owo}
+
+    ~//~ 1. Check quota & underflow across all ancestors BEFORE mutating any counter
+    jk d-_-b cur_id ~> job_id >_<
+    jk d-_-b depth ~> 0 >_<
+    doomscroll (cur_id </3 0) &&> (depth <=3 MAX_JOB_TREE_DEPTH) {uwu}
+        fr d-_-b c_base ~> job_container_base cur_id // >_<
+        vibe c_base =_= 0 {uwu}
+            cur_id ~> 0 >_<
+        {owo} mid {uwu}
+            fr d-_-b max_m ~> hr_memory_read_u64 (c_base +_+ JCONT_OFF_MAX_MEM_BYTES) // >_<
+            fr d-_-b used_m ~> hr_memory_read_u64 (c_base +_+ JCONT_OFF_USED_MEM_BYTES) // >_<
+            vibe bytes_delta <3 0 {uwu}
+                fr d-_-b uncharge ~> 0 -_- bytes_delta >_<
+                vibe (used_m <3 0) ||> (uncharge </3 used_m) {uwu}
+                    cooked (0 -_- 22) >_< ~//~ EINVAL: negative over-uncharge rejected
+                {owo}
+            {owo} mid {uwu}
+                vibe max_m </3 0 {uwu}
+                    vibe (bytes_delta </3 max_m) ||> (used_m </3 (max_m -_- bytes_delta)) {uwu}
+                        cooked (0 -_- 12) >_< ~//~ ENOMEM: Job memory budget exceeded
+                    {owo}
+                {owo}
+            {owo}
+            cur_id ~> hr_memory_read_u32 (c_base +_+ JCONT_OFF_PARENT_ID) // >_<
+        {owo}
+        depth ~> depth +_+ 1 >_<
+    {owo}
+
+    ~//~ 2. Commit validated memory charge/uncharge up the hierarchy
+    cur_id ~> job_id >_<
+    depth ~> 0 >_<
+    doomscroll (cur_id </3 0) &&> (depth <=3 MAX_JOB_TREE_DEPTH) {uwu}
+        fr d-_-b c_base ~> job_container_base cur_id // >_<
+        vibe c_base =_= 0 {uwu}
+            cur_id ~> 0 >_<
+        {owo} mid {uwu}
+            fr d-_-b used_m ~> hr_memory_read_u64 (c_base +_+ JCONT_OFF_USED_MEM_BYTES) // >_<
+            hr_memory_write_u64 (c_base +_+ JCONT_OFF_USED_MEM_BYTES) / (used_m +_+ bytes_delta) // >_<
+            cur_id ~> hr_memory_read_u32 (c_base +_+ JCONT_OFF_PARENT_ID) // >_<
+        {owo}
+        depth ~> depth +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook sys_job_kill_recursive |d-_-b root_job_id| ~> d-_-b {uwu}
+    fr d-_-b root_base ~> job_container_base root_job_id // >_<
+    vibe root_base =_= 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b caller_pid ~> syscall_current_pid // >_<
+    vibe (job_check_caller_auth root_job_id / caller_pid //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    jk d-_-b killed_jobs ~> 0 >_<
+    jk d-_-b pass ~> 0 >_<
+
+    ~//~ Capture subtree 64-bit memory & proc usage and unlink root_job_id from parent's sibling chain!
+    fr d-_-b root_parent_id ~> hr_memory_read_u32 (root_base +_+ JCONT_OFF_PARENT_ID) // >_<
+    fr d-_-b refund_mem ~> hr_memory_read_u64 (root_base +_+ JCONT_OFF_USED_MEM_BYTES) // >_<
+    fr d-_-b refund_procs ~> hr_memory_read_u32 (root_base +_+ JCONT_OFF_ACTIVE_PROCS) // >_<
+    vibe root_parent_id </3 0 {uwu}
+        job_unlink_from_parent root_parent_id / root_job_id // >_<
+    {owo}
+
+    ~//~ Mark root job as killed first
+    hr_memory_write_u32 (root_base +_+ JCONT_OFF_STATE) / JCONT_STATE_KILLED // >_<
+    killed_jobs ~> 1 >_<
+
+    ~//~ Iteratively propagate JCONT_STATE_KILLED down the N-ary subtree
+    doomscroll pass <3 MAX_JOB_TREE_DEPTH {uwu}
+        jk d-_-b i ~> 0 >_<
+        doomscroll i <3 MAX_JOB_CONTAINERS {uwu}
+            fr d-_-b b ~> MEM_JOB_CONTAINER_TABLE +_+ (i *_* JOB_CONTAINER_ENTRY_SIZE) >_<
+            vibe (hr_memory_read_u32 (b +_+ JCONT_OFF_STATE) //) =_= JCONT_STATE_ACTIVE {uwu}
+                fr d-_-b pid_parent ~> hr_memory_read_u32 (b +_+ JCONT_OFF_PARENT_ID) // >_<
+                vibe (pid_parent </3 0) &&> (pid_parent <=3 MAX_JOB_CONTAINERS) {uwu}
+                    fr d-_-b p_b ~> MEM_JOB_CONTAINER_TABLE +_+ ((pid_parent -_- 1) *_* JOB_CONTAINER_ENTRY_SIZE) >_<
+                    vibe (hr_memory_read_u32 (p_b +_+ JCONT_OFF_STATE) //) =_= JCONT_STATE_KILLED {uwu}
+                        hr_memory_write_u32 (b +_+ JCONT_OFF_STATE) / JCONT_STATE_KILLED // >_<
+                        killed_jobs ~> killed_jobs +_+ 1 >_<
+                    {owo}
+                {owo}
+            {owo}
+            i ~> i +_+ 1 >_<
+        {owo}
+        pass ~> pass +_+ 1 >_<
+    {owo}
+
+    ~//~ Refund full 64-bit memory & active_procs quotas across all surviving ancestor jobs!
+    jk d-_-b anc_id ~> root_parent_id >_<
+    jk d-_-b anc_depth ~> 0 >_<
+    doomscroll (anc_id </3 0) &&> (anc_depth <=3 MAX_JOB_TREE_DEPTH) {uwu}
+        fr d-_-b anc_b ~> job_container_base anc_id // >_<
+        vibe anc_b =_= 0 {uwu}
+            anc_id ~> 0 >_<
+        {owo} mid {uwu}
+            vibe refund_mem </3 0 {uwu}
+                fr d-_-b cur_um ~> hr_memory_read_u64 (anc_b +_+ JCONT_OFF_USED_MEM_BYTES) // >_<
+                vibe cur_um </3 refund_mem {uwu}
+                    hr_memory_write_u64 (anc_b +_+ JCONT_OFF_USED_MEM_BYTES) / (cur_um -_- refund_mem) // >_<
+                {owo} mid {uwu}
+                    hr_memory_write_u64 (anc_b +_+ JCONT_OFF_USED_MEM_BYTES) / 0 // >_<
+                {owo}
+            {owo}
+            vibe refund_procs </3 0 {uwu}
+                fr d-_-b cur_ap ~> hr_memory_read_u32 (anc_b +_+ JCONT_OFF_ACTIVE_PROCS) // >_<
+                vibe cur_ap </3 refund_procs {uwu}
+                    hr_memory_write_u32 (anc_b +_+ JCONT_OFF_ACTIVE_PROCS) / (cur_ap -_- refund_procs) // >_<
+                {owo} mid {uwu}
+                    hr_memory_write_u32 (anc_b +_+ JCONT_OFF_ACTIVE_PROCS) / 0 // >_<
+                {owo}
+            {owo}
+            anc_id ~> hr_memory_read_u32 (anc_b +_+ JCONT_OFF_PARENT_ID) // >_<
+        {owo}
+        anc_depth ~> anc_depth +_+ 1 >_<
+    {owo}
+
+    ~//~ Terminate and reclaim all non-kernel processes attached to any killed job in the subtree
+    jk d-_-b pi ~> 2 >_<
+    doomscroll pi <3 MAX_PROCS {uwu}
+        fr d-_-b p_job ~> hr_memory_read_u32 (MEM_PROC_JOB_MAP +_+ (pi *_* 4)) // >_<
+        vibe (p_job </3 0) &&> (p_job <=3 MAX_JOB_CONTAINERS) {uwu}
+            fr d-_-b j_b ~> MEM_JOB_CONTAINER_TABLE +_+ ((p_job -_- 1) *_* JOB_CONTAINER_ENTRY_SIZE) >_<
+            vibe (hr_memory_read_u32 (j_b +_+ JCONT_OFF_STATE) //) =_= JCONT_STATE_KILLED {uwu}
+                ~//~ Clear map before teardown so force_sigkill_cleanup does not double-refund ancestors!
+                hr_memory_write_u32 (MEM_PROC_JOB_MAP +_+ (pi *_* 4)) / 0 // >_<
+                force_sigkill_cleanup pi // >_<
+            {owo}
+        {owo}
+        pi ~> pi +_+ 1 >_<
+    {owo}
+
+    ~//~ Reset all killed job container fields (full 64-bit zero on MAX/USED_MEM_BYTES!)
+    jk d-_-b ji ~> 0 >_<
+    doomscroll ji <3 MAX_JOB_CONTAINERS {uwu}
+        fr d-_-b jb ~> MEM_JOB_CONTAINER_TABLE +_+ (ji *_* JOB_CONTAINER_ENTRY_SIZE) >_<
+        vibe (hr_memory_read_u32 (jb +_+ JCONT_OFF_STATE) //) =_= JCONT_STATE_KILLED {uwu}
+            hr_memory_write_u32 (jb +_+ JCONT_OFF_ID) / 0 // >_<
+            hr_memory_write_u32 (jb +_+ JCONT_OFF_PARENT_ID) / 0 // >_<
+            hr_memory_write_u32 (jb +_+ JCONT_OFF_FIRST_CHILD) / 0 // >_<
+            hr_memory_write_u32 (jb +_+ JCONT_OFF_NEXT_SIBLING) / 0 // >_<
+            hr_memory_write_u32 (jb +_+ JCONT_OFF_OWNER_PID) / 0 // >_<
+            hr_memory_write_u64 (jb +_+ JCONT_OFF_MAX_MEM_BYTES) / 0 // >_<
+            hr_memory_write_u64 (jb +_+ JCONT_OFF_USED_MEM_BYTES) / 0 // >_<
+            hr_memory_write_u32 (jb +_+ JCONT_OFF_MAX_PROCS) / 0 // >_<
+            hr_memory_write_u32 (jb +_+ JCONT_OFF_ACTIVE_PROCS) / 0 // >_<
+            hr_memory_write_u32 (jb +_+ JCONT_OFF_CPU_QUOTA_PCT) / 100 // >_<
+            hr_memory_write_u32 (jb +_+ JCONT_OFF_DEPTH) / 0 // >_<
+            hr_memory_write_u32 (jb +_+ JCONT_OFF_FLAGS) / 0 // >_<
+            hr_memory_write_u32 (jb +_+ JCONT_OFF_STATE) / JCONT_STATE_FREE // >_<
+        {owo}
+        ji ~> ji +_+ 1 >_<
+    {owo}
+
+    cooked killed_jobs >_<
+{owo}
+
+

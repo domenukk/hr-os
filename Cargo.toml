@@ -1,0 +1,58 @@
+[workspace]
+members = ["."]
+exclude = [
+    "runtime_nostd",
+    "libc_stubs",
+    "libhr_user",
+    "fuzz",
+    "boot/servo_port",
+    "boot/servo_port/hr_std",
+    "boot/servo_port/shims/fontsan_dummy",
+    "boot/servo_port/shims/harfbuzz_sys_dummy",
+    "site",
+    "dist",
+    "vendor",
+]
+
+[package]
+name = "hr-os"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/domenukk/hr-os"
+homepage = "https://domenukk.github.io/hr-os/"
+description = "Capability-based x86_64 and AArch64 microkernel and bare-metal Servo desktop OS written in HR-Lang and #![no_std] Rust"
+readme = "README.md"
+keywords = ["os", "microkernel", "servo", "x86_64", "aarch64"]
+categories = ["os", "virtualization", "simulation"]
+default-run = "hr-os-sim"
+
+[lib]
+name = "hr_os"
+path = "src/lib.rs"
+
+[[bin]]
+name = "hr-os-sim"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+strip = "debuginfo"
+
+[dependencies]
+hr-lang = { path = "../hr-lang" }
+clap = { version = "4", features = ["derive"] }
+colored = "2"
+rustc-hash = "2.1.2"
+
+[dev-dependencies]
+libhr_common = { path = "../hr-lang/crates/libhr_common" }
+libc = "0.2"
+regex = "1"
+serde_json = "1"
+tempfile = "3"
+
+[features]
+default = []
+codegen = ["hr-lang/codegen"]

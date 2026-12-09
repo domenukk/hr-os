@@ -1,0 +1,172 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  net/ipv4.hr — IPv4 header helpers for HR-OS
+~//~  Checksums, header writing/reading.
+~//~  ICMP handling has moved to net/icmp.hr.
+~//~ ═══════════════════════════════════════════════════════════════
+
+
+~//~ No imports needed — all dependencies (constants, ffi, e1000)
+~//~ are imported at the root level (main.hr) before this module.
+
+~//~ ── Validate IPv4 packet length (minimum 20 bytes) ───────────────
+cook ip_validate_len |d-_-b pkt_len| ~> d-_-b {uwu}
+    vibe pkt_len <3 IP_HEADER_SIZE {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ ── Internet checksum (RFC 1071) ──────────────────────────────
+cook ip_checksum |d-_-b data_addr, d-_-b data_len| ~> d-_-b {uwu}
+    vibe data_len <3 1 {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b sum ~> 0 >_<
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b limit ~> data_len -_- 1 >_<
+    doomscroll i <3 limit {uwu}
+        jk d-_-b hi_addr ~> data_addr +_+ i >_<
+        jk d-_-b hi ~> hr_memory_read_u8 hi_addr // >_<
+        jk d-_-b lo_addr ~> data_addr +_+ i +_+ 1 >_<
+        jk d-_-b lo ~> hr_memory_read_u8 lo_addr // >_<
+        jk d-_-b word ~> (hi <<> 8) |> lo >_<
+        sum ~> sum +_+ word >_<
+        i ~> i +_+ 2 >_<
+    {owo}
+    ~//~ Handle odd byte
+    vibe i <3 data_len {uwu}
+        jk d-_-b last_addr ~> data_addr +_+ i >_<
+        jk d-_-b last ~> hr_memory_read_u8 last_addr // >_<
+        sum ~> sum +_+ (last <<> 8) >_<
+    {owo}
+    ~//~ Fold carries
+    doomscroll sum </3 65535 {uwu}
+        jk d-_-b carry ~> sum <>> 16 >_<
+        jk d-_-b low ~> sum &> 65535 >_<
+        sum ~> carry +_+ low >_<
+    {owo}
+    ~//~ Ones complement
+    jk d-_-b result ~> sum ^> 65535 >_<
+    cooked result &> 65535 >_<
+{owo}
+
+~//~ ── Write an IPv4 header ──────────────────────────────────────
+cook ip_write_header |d-_-b buf, d-_-b protocol, d-_-b payload_len, d-_-b dip0, d-_-b dip1, d-_-b dip2, d-_-b dip3| ~> d-_-b {uwu}
+    jk d-_-b total_len ~> IP_HEADER_SIZE +_+ payload_len >_<
+
+    ~//~ Byte 0: Version(4) + IHL(5) = 0x45 = 69 decimal
+    ~//~ Note: 69 is a keyword in HR-Lang, so we compute it
+    jk d-_-b ip_ver_ihl ~> 68 +_+ 1 >_<
+    hr_memory_write_u8 buf / ip_ver_ihl // >_<
+    ~//~ Byte 1: DSCP/ECN = 0
+    jk d-_-b b1 ~> buf +_+ 1 >_<
+    hr_memory_write_u8 b1 / 0 // >_<
+    ~//~ Bytes 2-3: Total length (big-endian)
+    jk d-_-b b2 ~> buf +_+ 2 >_<
+    jk d-_-b len_hi ~> (total_len <>> 8) &> 255 >_<
+    hr_memory_write_u8 b2 / len_hi // >_<
+    jk d-_-b b3 ~> buf +_+ 3 >_<
+    jk d-_-b len_lo ~> total_len &> 255 >_<
+    hr_memory_write_u8 b3 / len_lo // >_<
+    ~//~ Bytes 4-5: Identification = 0
+    jk d-_-b b4 ~> buf +_+ 4 >_<
+    hr_memory_write_u8 b4 / 0 // >_<
+    jk d-_-b b5 ~> buf +_+ 5 >_<
+    hr_memory_write_u8 b5 / 0 // >_<
+    ~//~ Bytes 6-7: Flags(Don't Fragment) + Fragment offset = 0x4000
+    jk d-_-b b6 ~> buf +_+ 6 >_<
+    hr_memory_write_u8 b6 / 64 // >_<
+    jk d-_-b b7 ~> buf +_+ 7 >_<
+    hr_memory_write_u8 b7 / 0 // >_<
+    ~//~ Byte 8: TTL = 64
+    jk d-_-b b8 ~> buf +_+ 8 >_<
+    hr_memory_write_u8 b8 / 64 // >_<
+    ~//~ Byte 9: Protocol
+    jk d-_-b b9 ~> buf +_+ 9 >_<
+    hr_memory_write_u8 b9 / protocol // >_<
+    ~//~ Bytes 10-11: Checksum (zero first)
+    jk d-_-b b10 ~> buf +_+ 10 >_<
+    hr_memory_write_u8 b10 / 0 // >_<
+    jk d-_-b b11 ~> buf +_+ 11 >_<
+    hr_memory_write_u8 b11 / 0 // >_<
+    ~//~ Bytes 12-15: Source IP (our IP)
+    jk d-_-b b12 ~> buf +_+ 12 >_<
+    hr_memory_write_u8 b12 / OUR_IP_0 // >_<
+    jk d-_-b b13 ~> buf +_+ 13 >_<
+    hr_memory_write_u8 b13 / OUR_IP_1 // >_<
+    jk d-_-b b14 ~> buf +_+ 14 >_<
+    hr_memory_write_u8 b14 / OUR_IP_2 // >_<
+    jk d-_-b b15 ~> buf +_+ 15 >_<
+    hr_memory_write_u8 b15 / OUR_IP_3 // >_<
+    ~//~ Bytes 16-19: Destination IP
+    jk d-_-b b16 ~> buf +_+ 16 >_<
+    hr_memory_write_u8 b16 / dip0 // >_<
+    jk d-_-b b17 ~> buf +_+ 17 >_<
+    hr_memory_write_u8 b17 / dip1 // >_<
+    jk d-_-b b18 ~> buf +_+ 18 >_<
+    hr_memory_write_u8 b18 / dip2 // >_<
+    jk d-_-b b19 ~> buf +_+ 19 >_<
+    hr_memory_write_u8 b19 / dip3 // >_<
+
+    ~//~ Compute and set checksum
+    jk d-_-b cksum ~> ip_checksum buf / IP_HEADER_SIZE // >_<
+    jk d-_-b ck_hi ~> (cksum <>> 8) &> 255 >_<
+    jk d-_-b ck_lo ~> cksum &> 255 >_<
+    hr_memory_write_u8 b10 / ck_hi // >_<
+    hr_memory_write_u8 b11 / ck_lo // >_<
+
+    cooked buf +_+ IP_HEADER_SIZE >_<
+{owo}
+
+~//~ ── Read protocol from received IP header ─────────────────────
+cook ip_get_protocol |d-_-b ip_buf| ~> d-_-b {uwu}
+    jk d-_-b addr ~> ip_buf +_+ 9 >_<
+    cooked hr_memory_read_u8 addr // >_<
+{owo}
+
+~//~ ── Read source IP bytes (idx 0..3) from received IP header ─────
+cook ip_get_src |d-_-b ip_buf, d-_-b idx| ~> d-_-b {uwu}
+    vibe (ip_buf <=3 0) ||> (idx <3 0) ||> (idx <=/3 4) {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked hr_memory_read_u8 (ip_buf +_+ 12 +_+ idx) // >_<
+{owo}
+
+~//~ ── Read destination IP bytes (idx 0..3) from received IP header ─
+cook ip_get_dst |d-_-b ip_buf, d-_-b idx| ~> d-_-b {uwu}
+    vibe (ip_buf <=3 0) ||> (idx <3 0) ||> (idx <=/3 4) {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked hr_memory_read_u8 (ip_buf +_+ 16 +_+ idx) // >_<
+{owo}
+
+~//~ ── Read total length from IP header ──────────────────────────
+cook ip_get_total_len |d-_-b ip_buf| ~> d-_-b {uwu}
+    fr d-_-b hi ~> hr_memory_read_u8 (ip_buf +_+ 2) // >_<
+    fr d-_-b lo ~> hr_memory_read_u8 (ip_buf +_+ 3) // >_<
+    cooked (hi <<> 8) |> lo >_<
+{owo}
+
+~//~ ── Full RFC 791 IPv4 Header Validator (version, IHL, bounds & checksum) ──
+cook ip_validate_header |d-_-b ip_buf, d-_-b avail_len| ~> d-_-b {uwu}
+    vibe (ip_buf <=3 0) ||> (avail_len <3 IP_HEADER_SIZE) ||> (avail_len </3 65535) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b ver_ihl ~> hr_memory_read_u8 ip_buf // >_<
+    fr d-_-b ver ~> (ver_ihl <>> 4) &> 15 >_<
+    fr d-_-b ihl ~> (ver_ihl &> 15) *_* 4 >_<
+    vibe (ver !_= 4) ||> (ihl <3 IP_HEADER_SIZE) ||> (ihl </3 avail_len) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b tot ~> ip_get_total_len ip_buf // >_<
+    vibe (tot <3 ihl) ||> (tot </3 avail_len) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b hdr_ck ~> ((hr_memory_read_u8 (ip_buf +_+ 10) //) <<> 8) |> (hr_memory_read_u8 (ip_buf +_+ 11) //) >_<
+    vibe (hdr_ck !_= 0) &&> ((ip_checksum ip_buf / ihl //) !_= 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+

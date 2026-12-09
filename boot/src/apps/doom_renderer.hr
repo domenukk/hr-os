@@ -1,0 +1,713 @@
+~//~ ═══════════════════════════════════════════════════════════════════════
+~//~  boot/src/apps/doom_renderer.hr — HR-DOOM DDA Raycaster & Billboards
+~//~  Compiled together with boot/src/apps/doom_engine.hr via hr_frontend.wasm
+~//~ ═══════════════════════════════════════════════════════════════════════
+
+~//~ ── Procedural Wall Texel Evaluator (16x16 per tile) ────────────────────
+cook sample_wall_rgb |d-_-b tile, d-_-b u, d-_-b v, d-_-b lum| ~> d-_-b {uwu}
+    fr d-_-b tu ~> u &> 15 >_<
+    fr d-_-b tv ~> v &> 15 >_<
+    jk d-_-b r ~> 128 >_<
+    jk d-_-b g ~> 136 >_<
+    jk d-_-b b ~> 148 >_<
+
+    vibe (is_eq tile / TILE_STEEL //) </3 0 {uwu}
+        ~//~ Riveted Cobalt industrial steel panels
+        r ~> 112 >_< g ~> 126 >_< b ~> 144 >_<
+        vibe (is_eq tu / 0 //) </3 0 ||> (is_eq tv / 0 //) </3 0 ||> (is_eq tv / 8 //) </3 0 {uwu}
+            r ~> 62 >_< g ~> 72 >_< b ~> 86 >_<
+        {owo}
+        vibe (is_eq tu / 2 // </3 0 ||> (is_eq tu / 13 //) </3 0) &&> (is_eq tv / 2 // </3 0 ||> (is_eq tv / 13 //) </3 0) {uwu}
+            r ~> 178 >_< g ~> 192 >_< b ~> 208 >_<
+        {owo}
+        vibe (is_eq tv / 4 //) </3 0 &&> tu </3 3 &&> tu <3 12 {uwu}
+            r ~> 56 >_< g ~> 132 >_< b ~> 218 >_<
+        {owo}
+    {owo}
+
+    vibe (is_eq tile / TILE_BRICK //) </3 0 {uwu}
+        ~//~ Crimson industrial hell-brick with staggered mortar courses
+        fr d-_-b shift ~> ((tv <>> 2) &> 1) <<> 2 >_<
+        fr d-_-b m_h ~> (is_eq (tv &> 3) / 0 //) >_<
+        fr d-_-b m_v ~> (is_eq ((tu +_+ shift) &> 7) / 0 //) >_<
+        fr d-_-b mortar ~> m_h |> m_v >_<
+        vibe mortar </3 0 {uwu}
+            r ~> 64 >_< g ~> 46 >_< b ~> 42 >_<
+        {owo}
+        vibe mortar <=3 0 {uwu}
+            fr d-_-b grain ~> ((tu ^> tv) &> 3) *_* 8 >_<
+            r ~> 168 +_+ grain >_< g ~> 62 +_+ (grain <>> 1) >_< b ~> 54 +_+ (grain <>> 1) >_<
+        {owo}
+    {owo}
+
+    vibe (is_eq tile / TILE_MOSS //) </3 0 {uwu}
+        ~//~ Reactor stone with glowing toxic green conduit pipe
+        r ~> 88 >_< g ~> 108 >_< b ~> 92 >_<
+        vibe (is_eq (tv &> 3) / 0 //) </3 0 {uwu}
+            r ~> 54 >_< g ~> 70 >_< b ~> 58 >_<
+        {owo}
+        vibe tv <=/3 6 &&> tv <=3 9 {uwu}
+            r ~> 48 >_< g ~> 214 >_< b ~> 96 >_<
+        {owo}
+    {owo}
+
+    vibe (is_eq tile / TILE_DOOR //) </3 0 {uwu}
+        ~//~ Hydraulic silver blast door with chevron ribs
+        r ~> 164 >_< g ~> 172 >_< b ~> 180 >_<
+        vibe (is_eq (tv &> 3) / 0 //) </3 0 {uwu}
+            r ~> 96 >_< g ~> 104 >_< b ~> 112 >_<
+        {owo}
+        vibe tu <=/3 6 &&> tu <=3 9 &&> tv <=/3 5 &&> tv <=3 10 {uwu}
+            r ~> 226 >_< g ~> 180 >_< b ~> 44 >_<
+        {owo}
+    {owo}
+
+    vibe (is_eq tile / TILE_LOCK_BLUE //) </3 0 {uwu}
+        ~//~ Locked security door with royal blue keycard stripes
+        r ~> 84 >_< g ~> 102 >_< b ~> 130 >_<
+        vibe tu <=3 2 ||> tu <=/3 13 ||> (tv <=/3 6 &&> tv <=3 9) {uwu}
+            r ~> 42 >_< g ~> 138 >_< b ~> 255 >_<
+        {owo}
+    {owo}
+
+    vibe (is_eq tile / TILE_EXIT //) </3 0 {uwu}
+        ~//~ Glowing emerald exit portal switch
+        r ~> 56 >_< g ~> 74 >_< b ~> 82 >_<
+        vibe tu <=/3 3 &&> tu <=3 12 &&> tv <=/3 3 &&> tv <=3 12 {uwu}
+            fr d-_-b pulse ~> ((st_get ST_TICKS // +_+ tv) &> 7) *_* 14 >_<
+            r ~> 40 +_+ (pulse <>> 1) >_< g ~> 190 +_+ (pulse <>> 1) >_< b ~> 110 >_<
+        {owo}
+    {owo}
+
+    vibe (is_eq tile / TILE_HAZARD //) </3 0 {uwu}
+        ~//~ Amber/black diagonal caution pillar
+        vibe (((tu +_+ tv) <>> 2) &> 1) </3 0 {uwu}
+            r ~> 234 >_< g ~> 179 >_< b ~> 24 >_<
+        {owo}
+        vibe (((tu +_+ tv) <>> 2) &> 1) <=3 0 {uwu}
+            r ~> 38 >_< g ~> 42 >_< b ~> 48 >_<
+        {owo}
+    {owo}
+
+    cooked shade_rgba r / g / b / lum // >_<
+{owo}
+
+~//~ ── Z-Buffered Billboard Sprite Renderer ────────────────────────────────
+cook draw_billboard |d-_-b wx, d-_-b wy, d-_-b cat, d-_-b kind, d-_-b state, d-_-b anim, d-_-b hp_pct| ~> d-_-b {uwu}
+    fr d-_-b px ~> st_get ST_PX // >_<
+    fr d-_-b py ~> st_get ST_PY // >_<
+    fr d-_-b ang ~> st_get ST_ANGLE // >_<
+    fr d-_-b dir_x ~> cos_q10 ang // >_<
+    fr d-_-b dir_y ~> sin_q10 ang // >_<
+    ~//~ Camera plane = perpendicular * 0.66 (`676 / 1024`)
+    fr d-_-b pl_x ~> ((0 -_- dir_y) *_* 676) <>> 10 >_<
+    fr d-_-b pl_y ~> (dir_x *_* 676) <>> 10 >_<
+
+    fr d-_-b sx ~> wx -_- px >_<
+    fr d-_-b sy ~> wy -_- py >_<
+    fr d-_-b tz ~> ((sx *_* dir_x) +_+ (sy *_* dir_y)) <>> 10 >_<
+    vibe tz <3 160 {uwu} cooked 0 >_< {owo}
+    fr d-_-b tx ~> ((sx *_* (0 -_- dir_y)) +_+ (sy *_* dir_x)) <>> 10 >_<
+    fr d-_-b proj_x ~> safe_div (tx *_* 1024) / 676 // >_<
+    fr d-_-b screen_x ~> (FB_W <>> 1) +_+ (safe_div (proj_x *_* (FB_W <>> 1)) / tz //) >_<
+
+    jk d-_-b spr_h ~> safe_div (FB_H *_* 1320) / tz // >_<
+    vibe (is_eq cat / 1 //) </3 0 {uwu} spr_h ~> (spr_h *_* 3) <>> 3 >_< {owo}
+    vibe (is_eq cat / 2 //) </3 0 {uwu} spr_h ~> (spr_h *_* 3) <>> 3 >_< {owo}
+    vibe (is_eq cat / 0 //) </3 0 &&> (is_eq state / AI_DEAD //) </3 0 {uwu} spr_h ~> spr_h <>> 2 >_< {owo}
+    vibe spr_h <3 4 {uwu} cooked 0 >_< {owo}
+    vibe spr_h </3 150 {uwu} spr_h ~> 150 >_< {owo}
+
+    jk d-_-b spr_w ~> (spr_h *_* 3) <>> 2 >_<
+    vibe (is_eq cat / 1 //) </3 0 {uwu} spr_w ~> spr_h >_< {owo}
+    vibe spr_w <3 3 {uwu} spr_w ~> 3 >_< {owo}
+
+    fr d-_-b floor_y ~> HALF_H +_+ (safe_div (FB_H *_* 660) / tz //) >_<
+    jk d-_-b y1 ~> floor_y >_<
+    vibe (is_eq cat / 2 //) </3 0 {uwu} y1 ~> HALF_H +_+ (spr_h <>> 1) >_< {owo}
+    fr d-_-b y0 ~> y1 -_- spr_h >_<
+    fr d-_-b x0 ~> screen_x -_- (spr_w <>> 1) >_<
+    fr d-_-b x1 ~> x0 +_+ spr_w >_<
+
+    fr d-_-b lum ~> clamp (275 -_- (tz <>> 5) +_+ (st_get ST_MUZZLE_T // *_* 16)) / 65 / 290 // >_<
+    fr d-_-b cx0 ~> clamp x0 / 0 / (FB_W -_- 1) // >_<
+    fr d-_-b cx1 ~> clamp x1 / 0 / FB_W // >_<
+    fr d-_-b cy0 ~> clamp y0 / 0 / (FB_H -_- 1) // >_<
+    fr d-_-b cy1 ~> clamp y1 / 0 / FB_H // >_<
+
+    jk d-_-b x ~> cx0 >_<
+    doomscroll x <3 cx1 {uwu}
+        fr d-_-b zwall ~> hr_memory_read_u32 (MEM_ZBUF +_+ (x <<> 2)) // >_<
+        vibe tz <3 zwall {uwu}
+            fr d-_-b u ~> safe_div ((x -_- x0) *_* 16) / spr_w // >_<
+            jk d-_-b y ~> cy0 >_<
+            doomscroll y <3 cy1 {uwu}
+                fr d-_-b v ~> safe_div ((y -_- y0) *_* 16) / spr_h // >_<
+                jk d-_-b draw ~> 0 >_<
+                jk d-_-b r ~> 200 >_<
+                jk d-_-b g ~> 80 >_<
+                jk d-_-b b ~> 60 >_<
+
+                vibe (is_eq cat / 0 //) </3 0 {uwu}
+                    ~//~ Enemies & Explosive Barrels
+                    vibe (is_eq kind / EN_BARREL //) </3 0 {uwu}
+                        vibe u <=/3 3 &&> u <=3 12 &&> v <=/3 4 {uwu}
+                            draw ~> 1 >_<
+                            r ~> 96 >_< g ~> 112 >_< b ~> 102 >_<
+                            vibe v <=/3 6 &&> v <=3 10 {uwu} r ~> 214 >_< g ~> 52 >_< b ~> 42 >_< {owo}
+                            vibe (is_eq v / 4 //) </3 0 {uwu} r ~> 74 >_< g ~> 238 >_< b ~> 96 >_< {owo}
+                        {owo}
+                    {owo}
+                    vibe (is_eq kind / EN_BARREL //) <=3 0 &&> (is_eq state / AI_DEAD //) </3 0 {uwu}
+                        vibe u <=/3 2 &&> u <=3 13 &&> v <=/3 7 {uwu}
+                            draw ~> 1 >_< r ~> 120 >_< g ~> 28 >_< b ~> 28 >_<
+                        {owo}
+                    {owo}
+                    vibe (is_eq kind / EN_BARREL //) <=3 0 &&> (is_eq state / AI_DEAD //) <=3 0 {uwu}
+                        fr d-_-b stride ~> ((anim <>> 3) &> 1) *_* 2 >_<
+                        ~//~ Horned crest (v 0), Head (v 1..4), Torso + swinging arms (v 5..10), Legs (v 11..15)
+                        vibe (is_eq v / 0 //) </3 0 &&> ((is_eq u / 4 //) </3 0 ||> (is_eq u / 11 //) </3 0) &&> (is_eq kind / EN_TROOPER //) <=3 0 {uwu}
+                            draw ~> 1 >_< r ~> 238 >_< g ~> 214 >_< b ~> 168 >_<
+                        {owo}
+                        vibe v <=/3 1 &&> v <=3 4 &&> u <=/3 5 &&> u <=3 10 {uwu}
+                            draw ~> 1 >_<
+                            r ~> 196 >_< g ~> 86 >_< b ~> 56 >_<
+                            vibe (is_eq kind / EN_TROOPER //) </3 0 {uwu} r ~> 92 >_< g ~> 132 >_< b ~> 178 >_< {owo}
+                            vibe (is_eq kind / EN_BARON //) </3 0 {uwu} r ~> 220 >_< g ~> 46 >_< b ~> 82 >_< {owo}
+                            vibe (is_eq u / 5 //) </3 0 ||> (is_eq u / 10 //) </3 0 {uwu} r ~> (r *_* 3) <>> 2 >_< g ~> (g *_* 3) <>> 2 >_< b ~> (b *_* 3) <>> 2 >_< {owo}
+                            vibe (is_eq v / 2 //) </3 0 &&> ((is_eq u / 6 //) </3 0 ||> (is_eq u / 9 //) </3 0) {uwu}
+                                r ~> 255 >_< g ~> 240 >_< b ~> 64 >_<
+                            {owo}
+                        {owo}
+                        vibe v <=/3 5 &&> v <=3 10 &&> u <=/3 3 &&> u <=3 12 {uwu}
+                            draw ~> 1 >_<
+                            r ~> 164 >_< g ~> 66 >_< b ~> 44 >_<
+                            vibe (is_eq kind / EN_TROOPER //) </3 0 {uwu} r ~> 66 >_< g ~> 98 >_< b ~> 146 >_< {owo}
+                            vibe (is_eq kind / EN_BARON //) </3 0 {uwu} r ~> 182 >_< g ~> 32 >_< b ~> 64 >_< {owo}
+                            vibe v <=/3 6 &&> v <=3 8 &&> u <=/3 5 &&> u <=3 10 {uwu} r ~> r +_+ 24 >_< g ~> g +_+ 18 >_< b ~> b +_+ 14 >_< {owo}
+                            vibe (is_eq state / AI_WINDUP //) </3 0 &&> u <=/3 6 &&> u <=3 9 &&> v <=/3 6 &&> v <=3 9 {uwu}
+                                r ~> 255 >_< g ~> 220 >_< b ~> 40 >_<
+                            {owo}
+                        {owo}
+                        vibe v <=/3 5 &&> v <=3 (9 +_+ (stride <>> 1)) &&> ((u <=/3 1 &&> u <=3 2) ||> (u <=/3 13 &&> u <=3 14)) {uwu}
+                            draw ~> 1 >_<
+                            r ~> 138 >_< g ~> 58 >_< b ~> 40 >_<
+                            vibe (is_eq kind / EN_TROOPER //) </3 0 {uwu} r ~> 58 >_< g ~> 86 >_< b ~> 128 >_< {owo}
+                            vibe (is_eq kind / EN_BARON //) </3 0 {uwu} r ~> 158 >_< g ~> 28 >_< b ~> 56 >_< {owo}
+                        {owo}
+                        vibe v <=/3 11 &&> ((u <=/3 4 &&> u <=3 6 &&> v <=3 (15 -_- stride)) ||> (u <=/3 9 &&> u <=3 11 &&> v <=3 (13 +_+ stride))) {uwu}
+                            draw ~> 1 >_<
+                            r ~> 112 >_< g ~> 48 >_< b ~> 36 >_<
+                            vibe (is_eq kind / EN_TROOPER //) </3 0 {uwu} r ~> 48 >_< g ~> 62 >_< b ~> 88 >_< {owo}
+                        {owo}
+                        vibe (is_eq state / AI_PAIN //) </3 0 &&> draw </3 0 {uwu}
+                            r ~> 255 >_< g ~> 245 >_< b ~> 245 >_<
+                        {owo}
+                    {owo}
+                {owo}
+
+                vibe (is_eq cat / 1 //) </3 0 {uwu}
+                    ~//~ Pickups
+                    vibe u <=/3 3 &&> u <=3 12 &&> v <=/3 5 &&> v <=3 14 {uwu}
+                        draw ~> 1 >_<
+                        vibe (is_eq kind / IT_MEDKIT //) </3 0 {uwu}
+                            r ~> 242 >_< g ~> 246 >_< b ~> 252 >_<
+                            vibe (is_eq u / 7 //) </3 0 ||> (is_eq u / 8 //) </3 0 ||> (is_eq v / 9 //) </3 0 ||> (is_eq v / 10 //) </3 0 {uwu}
+                                r ~> 226 >_< g ~> 38 >_< b ~> 38 >_<
+                            {owo}
+                        {owo}
+                        vibe (is_eq kind / IT_SHELLS //) </3 0 {uwu} r ~> 218 >_< g ~> 158 >_< b ~> 32 >_< {owo}
+                        vibe (is_eq kind / IT_CELLS //) </3 0 {uwu} r ~> 46 >_< g ~> 214 >_< b ~> 255 >_< {owo}
+                        vibe (is_eq kind / IT_ARMOR //) </3 0 {uwu} r ~> 52 >_< g ~> 196 >_< b ~> 112 >_< {owo}
+                        vibe (is_eq kind / IT_BLUE_KEY //) </3 0 {uwu}
+                            r ~> 32 >_< g ~> 132 >_< b ~> 255 >_<
+                            vibe (is_eq v / 7 //) </3 0 {uwu} r ~> 255 >_< g ~> 242 >_< b ~> 120 >_< {owo}
+                        {owo}
+                        vibe (is_eq kind / IT_SHOTGUN //) </3 0 {uwu}
+                            draw ~> 0 >_<
+                            vibe v <=/3 8 &&> v <=3 11 &&> u <=/3 2 &&> u <=3 14 {uwu}
+                                draw ~> 1 >_<
+                                r ~> 148 >_< g ~> 158 >_< b ~> 172 >_<
+                                vibe u <=3 6 {uwu} r ~> 156 >_< g ~> 98 >_< b ~> 52 >_< {owo}
+                            {owo}
+                        {owo}
+                        vibe (is_eq kind / IT_PLASMA //) </3 0 {uwu}
+                            draw ~> 0 >_<
+                            vibe v <=/3 7 &&> v <=3 12 &&> u <=/3 2 &&> u <=3 14 {uwu}
+                                draw ~> 1 >_<
+                                r ~> 62 >_< g ~> 94 >_< b ~> 132 >_<
+                                vibe v <=/3 8 &&> v <=3 10 &&> u <=/3 6 &&> u <=3 11 {uwu} r ~> 74 >_< g ~> 232 >_< b ~> 255 >_< {owo}
+                            {owo}
+                        {owo}
+                    {owo}
+                {owo}
+
+                vibe (is_eq cat / 2 //) </3 0 {uwu}
+                    ~//~ Projectiles (0=enemy fireball, 1=player plasma bolt)
+                    fr d-_-b du ~> iabs (u -_- 8) // >_<
+                    fr d-_-b dv ~> iabs (v -_- 8) // >_<
+                    vibe (du +_+ dv) <=3 7 {uwu}
+                        draw ~> 1 >_<
+                        vibe kind </3 0 {uwu}
+                            r ~> 90 >_< g ~> 232 >_< b ~> 255 >_<
+                        {owo}
+                        vibe kind <=3 0 {uwu}
+                            r ~> 255 >_< g ~> (180 -_- (du *_* 16)) >_< b ~> 32 >_<
+                        {owo}
+                    {owo}
+                {owo}
+
+                vibe draw </3 0 {uwu}
+                    put_px x / y / (shade_rgba r / g / b / lum //) // >_<
+                {owo}
+                y ~> y +_+ 1 >_<
+            {owo}
+
+            ~//~ Crisp mini health bar above damaged living enemies
+            vibe (is_eq cat / 0 //) </3 0 &&> (is_eq state / AI_DEAD //) <=3 0 &&> (is_eq kind / EN_BARREL //) <=3 0 &&> hp_pct <3 100 &&> y0 </3 3 {uwu}
+                fr d-_-b bar_u ~> safe_div ((x -_- x0) *_* 100) / spr_w // >_<
+                jk d-_-b bc ~> pack_rgba 48 / 20 / 20 // >_<
+                vibe bar_u <=3 hp_pct {uwu} bc ~> pack_rgba 239 / 68 / 68 // >_< {owo}
+                put_px x / (y0 -_- 2) / bc // >_<
+            {owo}
+        {owo}
+        x ~> x +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── First-Person Weapon Viewmodel + Crosshair + Vignette ────────────────
+cook draw_weapon_and_fx || ~> d-_-b {uwu}
+    fr d-_-b w ~> st_get ST_WEAPON // >_<
+    fr d-_-b bob_p ~> st_get ST_BOB_PHASE // >_<
+    fr d-_-b amp ~> st_get ST_WALK_AMP // >_<
+    fr d-_-b bob_x ~> ((sin_q10 (bob_p <<> 4) // *_* 4 *_* amp) <>> 18) >_<
+    fr d-_-b bob_y ~> ((iabs (cos_q10 (bob_p <<> 4) //) // *_* 4 *_* amp) <>> 18) >_<
+    fr d-_-b recoil ~> st_get ST_FIRE_CD // <>> 1 >_<
+    fr d-_-b muzzle ~> st_get ST_MUZZLE_T // >_<
+    fr d-_-b cx ~> (FB_W <>> 1) +_+ bob_x >_<
+    fr d-_-b base_y ~> FB_H +_+ bob_y +_+ recoil >_<
+
+    vibe muzzle </3 0 {uwu}
+        jk d-_-b fy ~> 0 -_- 9 >_<
+        doomscroll fy <=3 6 {uwu}
+            jk d-_-b fx ~> 0 -_- 9 >_<
+            doomscroll fx <=3 9 {uwu}
+                vibe mdist fx / fy // <=3 (5 +_+ muzzle) {uwu}
+                    jk d-_-b fc ~> pack_rgba 255 / 224 / 96 // >_<
+                    vibe (is_eq w / 3 //) </3 0 {uwu} fc ~> pack_rgba 96 / 238 / 255 // >_< {owo}
+                    put_px (cx +_+ fx) / (base_y -_- 28 +_+ fy) / fc // >_<
+                {owo}
+                fx ~> fx +_+ 1 >_<
+            {owo}
+            fy ~> fy +_+ 1 >_<
+        {owo}
+    {owo}
+
+    jk d-_-b half_w ~> 6 >_<
+    jk d-_-b gun_h ~> 24 >_<
+    vibe (is_eq w / 2 //) </3 0 {uwu} half_w ~> 11 >_< gun_h ~> 26 >_< {owo}
+    vibe (is_eq w / 3 //) </3 0 {uwu} half_w ~> 13 >_< gun_h ~> 27 >_< {owo}
+
+    jk d-_-b gy ~> 0 >_<
+    doomscroll gy <3 gun_h {uwu}
+        jk d-_-b gx ~> 0 -_- half_w >_<
+        doomscroll gx <=3 half_w {uwu}
+            fr d-_-b taper ~> (gun_h -_- gy) <>> 2 >_<
+            vibe iabs gx // <=3 (half_w -_- (taper <>> 1)) {uwu}
+                jk d-_-b r ~> 98 >_<
+                jk d-_-b g ~> 108 >_<
+                jk d-_-b b ~> 122 >_<
+                vibe (is_eq w / 2 //) </3 0 {uwu}
+                    vibe gy </3 15 {uwu}
+                        r ~> 144 >_< g ~> 92 >_< b ~> 52 >_<
+                    {owo}
+                    vibe gy <=3 15 &&> (is_eq gx / 0 //) </3 0 {uwu}
+                        r ~> 44 >_< g ~> 50 >_< b ~> 58 >_<
+                    {owo}
+                    vibe gy <3 4 &&> ((is_eq gx / (0 -_- 3) //) </3 0 ||> (is_eq gx / 3 //) </3 0) {uwu}
+                        r ~> 24 >_< g ~> 28 >_< b ~> 34 >_<
+                    {owo}
+                {owo}
+                vibe (is_eq w / 3 //) </3 0 &&> iabs gx // <=3 3 &&> gy </3 4 &&> gy <3 16 {uwu}
+                    r ~> 56 >_< g ~> 214 >_< b ~> 255 >_<
+                {owo}
+                vibe iabs gx // <=3 1 &&> gy <3 4 {uwu}
+                    r ~> 32 >_< g ~> 36 >_< b ~> 42 >_<
+                {owo}
+                put_px (cx +_+ gx) / (base_y -_- gun_h +_+ gy) / (pack_rgba r / g / b //) // >_<
+            {owo}
+            gx ~> gx +_+ 1 >_<
+        {owo}
+        gy ~> gy +_+ 1 >_<
+    {owo}
+
+    ~//~ Center crosshair + red hit-confirm ticks
+    fr d-_-b hx ~> FB_W <>> 1 >_<
+    fr d-_-b hy ~> HALF_H >_<
+    jk d-_-b cc ~> pack_rgba 226 / 248 / 255 // >_<
+    vibe st_get ST_HIT_T // </3 0 {uwu} cc ~> pack_rgba 255 / 72 / 72 // >_< {owo}
+    put_px (hx -_- 3) / hy / cc // >_<
+    put_px (hx -_- 2) / hy / cc // >_<
+    put_px (hx +_+ 2) / hy / cc // >_<
+    put_px (hx +_+ 3) / hy / cc // >_<
+    put_px hx / (hy -_- 3) / cc // >_<
+    put_px hx / (hy -_- 2) / cc // >_<
+    put_px hx / (hy +_+ 2) / cc // >_<
+    put_px hx / (hy +_+ 3) / cc // >_<
+
+    ~//~ Pain / pickup screen-edge border flash
+    fr d-_-b pain ~> st_get ST_PAIN_T // >_<
+    fr d-_-b pick ~> st_get ST_PICKUP_T // >_<
+    vibe pain </3 0 ||> pick </3 0 {uwu}
+        jk d-_-b edge_c ~> pack_rgba 235 / 42 / 42 // >_<
+        vibe pain <=3 0 {uwu} edge_c ~> pack_rgba 250 / 204 / 21 // >_< {owo}
+        jk d-_-b bx ~> 0 >_<
+        doomscroll bx <3 FB_W {uwu}
+            put_px bx / 0 / edge_c // >_<
+            put_px bx / 1 / edge_c // >_<
+            put_px bx / (FB_H -_- 1) / edge_c // >_<
+            put_px bx / (FB_H -_- 2) / edge_c // >_<
+            bx ~> bx +_+ 1 >_<
+        {owo}
+        jk d-_-b by ~> 0 >_<
+        doomscroll by <3 FB_H {uwu}
+            put_px 0 / by / edge_c // >_<
+            put_px 1 / by / edge_c // >_<
+            put_px (FB_W -_- 1) / by / edge_c // >_<
+            put_px (FB_W -_- 2) / by / edge_c // >_<
+            by ~> by +_+ 1 >_<
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Main Exported HR-Lang Frame Renderer (DDA + Sprites + Weapon) ───────
+cook doom_render || ~> d-_-b {uwu}
+    fr d-_-b px ~> st_get ST_PX // >_<
+    fr d-_-b py ~> st_get ST_PY // >_<
+    fr d-_-b ang ~> st_get ST_ANGLE // >_<
+    fr d-_-b dir_x ~> cos_q10 ang // >_<
+    fr d-_-b dir_y ~> sin_q10 ang // >_<
+    fr d-_-b pl_x ~> ((0 -_- dir_y) *_* 676) <>> 10 >_<
+    fr d-_-b pl_y ~> (dir_x *_* 676) <>> 10 >_<
+    fr d-_-b muzzle_boost ~> st_get ST_MUZZLE_T // *_* 18 >_<
+    fr d-_-b lv ~> st_get ST_LEVEL // >_<
+
+    jk d-_-b col ~> 0 >_<
+    doomscroll col <3 FB_W {uwu}
+        fr d-_-b cam_x ~> safe_div ((col <<> 11) -_- (FB_W <<> 10)) / FB_W // >_<
+        fr d-_-b rdx ~> dir_x +_+ ((pl_x *_* cam_x) <>> 10) >_<
+        fr d-_-b rdy ~> dir_y +_+ ((pl_y *_* cam_x) <>> 10) >_<
+
+        jk d-_-b mx ~> px <>> 10 >_<
+        jk d-_-b my ~> py <>> 10 >_<
+        fr d-_-b adx ~> iabs rdx // >_<
+        fr d-_-b ady ~> iabs rdy // >_<
+        jk d-_-b ddx ~> 65536 >_<
+        jk d-_-b ddy ~> 65536 >_<
+        vibe adx </3 0 {uwu} ddx ~> safe_div 1048576 / adx // >_< {owo}
+        vibe ady </3 0 {uwu} ddy ~> safe_div 1048576 / ady // >_< {owo}
+
+        jk d-_-b step_x ~> 1 >_<
+        jk d-_-b sdx ~> ((((mx +_+ 1) <<> 10) -_- px) *_* ddx) <>> 10 >_<
+        vibe rdx <3 0 {uwu}
+            step_x ~> 0 -_- 1 >_<
+            sdx ~> ((px -_- (mx <<> 10)) *_* ddx) <>> 10 >_<
+        {owo}
+        jk d-_-b step_y ~> 1 >_<
+        jk d-_-b sdy ~> ((((my +_+ 1) <<> 10) -_- py) *_* ddy) <>> 10 >_<
+        vibe rdy <3 0 {uwu}
+            step_y ~> 0 -_- 1 >_<
+            sdy ~> ((py -_- (my <<> 10)) *_* ddy) <>> 10 >_<
+        {owo}
+
+        jk d-_-b hit_tile ~> 0 >_<
+        jk d-_-b side ~> 0 >_<
+        jk d-_-b steps ~> 0 >_<
+        doomscroll hit_tile <=3 0 &&> steps <3 32 {uwu}
+            jk d-_-b took_x ~> 0 >_<
+            vibe sdx <3 sdy {uwu}
+                sdx ~> sdx +_+ ddx >_<
+                mx ~> mx +_+ step_x >_<
+                side ~> 0 >_<
+                took_x ~> 1 >_<
+            {owo}
+            vibe took_x <=3 0 {uwu}
+                sdy ~> sdy +_+ ddy >_<
+                my ~> my +_+ step_y >_<
+                side ~> 1 >_<
+            {owo}
+            fr d-_-b t ~> map_get mx / my // >_<
+            vibe t </3 0 {uwu}
+                vibe (is_eq t / TILE_DOOR //) </3 0 ||> (is_eq t / TILE_LOCK_BLUE //) </3 0 {uwu}
+                    vibe door_get_open mx / my // <3 200 {uwu}
+                        hit_tile ~> t >_<
+                    {owo}
+                {owo}
+                vibe (is_eq t / TILE_DOOR //) <=3 0 &&> (is_eq t / TILE_LOCK_BLUE //) <=3 0 {uwu}
+                    hit_tile ~> t >_<
+                {owo}
+            {owo}
+            steps ~> steps +_+ 1 >_<
+        {owo}
+        vibe hit_tile <=3 0 {uwu} hit_tile ~> TILE_STEEL >_< {owo}
+
+        jk d-_-b perp ~> 64 >_<
+        vibe (is_eq side / 0 //) </3 0 {uwu}
+            perp ~> sdx -_- ddx >_<
+        {owo}
+        vibe side </3 0 {uwu}
+            perp ~> sdy -_- ddy >_<
+        {owo}
+        vibe perp <3 64 {uwu} perp ~> 64 >_< {owo}
+        hr_memory_write_u32 (MEM_ZBUF +_+ (col <<> 2)) / perp // >_<
+
+        fr d-_-b line_h ~> safe_div (FB_H *_* 1320) / perp // >_<
+        jk d-_-b wall_top ~> HALF_H -_- (line_h <>> 1) >_<
+        jk d-_-b wall_bot ~> wall_top +_+ line_h >_<
+        fr d-_-b y_start ~> clamp wall_top / 0 / FB_H // >_<
+        fr d-_-b y_end ~> clamp wall_bot / 0 / FB_H // >_<
+
+        jk d-_-b wall_hit ~> 0 >_<
+        vibe (is_eq side / 0 //) </3 0 {uwu}
+            wall_hit ~> (py +_+ ((perp *_* rdy) <>> 10)) &> 1023 >_<
+        {owo}
+        vibe side </3 0 {uwu}
+            wall_hit ~> (px +_+ ((perp *_* rdx) <>> 10)) &> 1023 >_<
+        {owo}
+        vibe (is_eq hit_tile / TILE_DOOR //) </3 0 ||> (is_eq hit_tile / TILE_LOCK_BLUE //) </3 0 {uwu}
+            wall_hit ~> (wall_hit +_+ (door_get_open mx / my // <<> 2)) &> 1023 >_<
+        {owo}
+        fr d-_-b tex_u ~> (wall_hit <>> 6) &> 15 >_<
+
+        jk d-_-b lum ~> clamp (268 -_- (perp <>> 5) +_+ muzzle_boost) / 38 / 290 // >_<
+        vibe side </3 0 {uwu} lum ~> (lum *_* 190) <>> 8 >_< {owo}
+
+        ~//~ Ceiling gradient
+        jk d-_-b y ~> 0 >_<
+        doomscroll y <3 y_start {uwu}
+            fr d-_-b c_lum ~> 28 +_+ ((HALF_H -_- y) <<> 1) >_<
+            jk d-_-b cr ~> c_lum <>> 1 >_<
+            jk d-_-b cg ~> (c_lum *_* 5) <>> 3 >_<
+            jk d-_-b cb ~> c_lum >_<
+            vibe (is_eq lv / 2 //) </3 0 {uwu} cr ~> c_lum >_< cg ~> c_lum <>> 2 >_< cb ~> c_lum <>> 2 >_< {owo}
+            put_px col / y / (pack_rgba cr / cg / cb //) // >_<
+            y ~> y +_+ 1 >_<
+        {owo}
+
+        ~//~ Textured wall slice
+        jk d-_-b safe_lh ~> line_h >_<
+        vibe safe_lh <=3 0 {uwu} safe_lh ~> 1 >_< {owo}
+        y ~> y_start >_<
+        doomscroll y <3 y_end {uwu}
+            fr d-_-b tex_v ~> safe_div ((y -_- wall_top) *_* 16) / safe_lh // >_<
+            put_px col / y / (sample_wall_rgb hit_tile / tex_u / tex_v / lum //) // >_<
+            y ~> y +_+ 1 >_<
+        {owo}
+
+        ~//~ Perspective-shaded floor
+        y ~> y_end >_<
+        doomscroll y <3 FB_H {uwu}
+            fr d-_-b f_lum ~> 36 +_+ ((y -_- HALF_H) <<> 1) >_<
+            put_px col / y / (pack_rgba ((f_lum *_* 6) <>> 3) / ((f_lum *_* 6) <>> 3) / ((f_lum *_* 7) <>> 3) //) // >_<
+            y ~> y +_+ 1 >_<
+        {owo}
+        col ~> col +_+ 1 >_<
+    {owo}
+
+    ~//~ Painter's-order back-to-front pickup + enemy + projectile billboards
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_ITEMS {uwu}
+        vibe hr_memory_read_u32 (it_addr i / 0 //) // </3 0 {uwu}
+            fr d-_-b ix ~> hr_memory_read_u32 (it_addr i / 8 //) // >_<
+            fr d-_-b iy ~> hr_memory_read_u32 (it_addr i / 12 //) // >_<
+            draw_billboard ix / iy / 1 / (hr_memory_read_u32 (it_addr i / 4 //) //) / 0 / 0 / 100 // >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    ~//~ Cache Manhattan distance for enemy back-to-front draw
+    i ~> 0 >_<
+    doomscroll i <3 MAX_ENEMIES {uwu}
+        vibe hr_memory_read_u32 (en_addr i / 0 //) // </3 0 {uwu}
+            fr d-_-b ex ~> hr_memory_read_u32 (en_addr i / 8 //) // >_<
+            fr d-_-b ey ~> hr_memory_read_u32 (en_addr i / 12 //) // >_<
+            hr_memory_write_u32 (en_addr i / 36 //) / ((mdist (ex -_- px) / (ey -_- py) //) +_+ 1) // >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    jk d-_-b pass ~> 0 >_<
+    doomscroll pass <3 MAX_ENEMIES {uwu}
+        jk d-_-b far_i ~> 0 -_- 1 >_<
+        jk d-_-b far_d ~> 0 >_<
+        jk d-_-b k ~> 0 >_<
+        doomscroll k <3 MAX_ENEMIES {uwu}
+            vibe hr_memory_read_u32 (en_addr k / 0 //) // </3 0 {uwu}
+                fr d-_-b kd ~> hr_memory_read_u32 (en_addr k / 36 //) // >_<
+                vibe kd </3 far_d {uwu}
+                    far_d ~> kd >_<
+                    far_i ~> k >_<
+                {owo}
+            {owo}
+            k ~> k +_+ 1 >_<
+        {owo}
+        vibe far_i <3 0 {uwu} pass ~> MAX_ENEMIES >_< {owo}
+        vibe far_i <=/3 0 {uwu}
+            hr_memory_write_u32 (en_addr far_i / 36 //) / 0 // >_<
+            fr d-_-b max_hp ~> hr_memory_read_u32 (en_addr far_i / 20 //) // >_<
+            fr d-_-b cur_hp ~> hr_memory_read_u32 (en_addr far_i / 16 //) // >_<
+            fr d-_-b pct ~> safe_div (cur_hp *_* 100) / max_hp // >_<
+            draw_billboard (hr_memory_read_u32 (en_addr far_i / 8 //) //) / (hr_memory_read_u32 (en_addr far_i / 12 //) //) / 0 / (hr_memory_read_u32 (en_addr far_i / 4 //) //) / (hr_memory_read_u32 (en_addr far_i / 24 //) //) / (hr_memory_read_u32 (en_addr far_i / 32 //) //) / pct // >_<
+        {owo}
+        pass ~> pass +_+ 1 >_<
+    {owo}
+
+    i ~> 0 >_<
+    doomscroll i <3 MAX_PROJ {uwu}
+        vibe hr_memory_read_u32 (proj_addr i / 0 //) // </3 0 {uwu}
+            draw_billboard (hr_memory_read_u32 (proj_addr i / 8 //) //) / (hr_memory_read_u32 (proj_addr i / 12 //) //) / 2 / (hr_memory_read_u32 (proj_addr i / 4 //) //) / 0 / 0 / 100 // >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    draw_weapon_and_fx // >_<
+    cooked MEM_FB >_<
+{owo}
+
+~//~ ── Public Lifecycle & Tick Exports ─────────────────────────────────────
+cook doom_init |d-_-b level_idx| ~> d-_-b {uwu}
+    init_trig_lut // >_<
+    st_set ST_HP / 100 // >_<
+    st_set ST_ARMOR / 25 // >_<
+    st_set ST_AMMO_PISTOL / 60 // >_<
+    jk d-_-b start_shells ~> 8 >_<
+    jk d-_-b start_cells ~> 0 >_<
+    jk d-_-b start_owned ~> 1 >_<
+    vibe level_idx <=/3 1 {uwu} start_owned ~> 3 >_< start_shells ~> 14 >_< {owo}
+    vibe level_idx <=/3 2 {uwu} start_owned ~> 7 >_< start_cells ~> 28 >_< {owo}
+    st_set ST_AMMO_SHELLS / start_shells // >_<
+    st_set ST_AMMO_CELLS / start_cells // >_<
+    st_set ST_WEAPON / 1 // >_<
+    st_set ST_WEAP_OWNED / start_owned // >_<
+    st_set ST_FIRE_CD / 0 // >_<
+    st_set ST_MUZZLE_T / 0 // >_<
+    st_set ST_PAIN_T / 0 // >_<
+    st_set ST_PICKUP_T / 0 // >_<
+    st_set ST_BOB_PHASE / 0 // >_<
+    st_set ST_SCORE / 0 // >_<
+    st_set ST_TICKS / 0 // >_<
+    st_set ST_SFX / 0 // >_<
+    st_set ST_HIT_T / 0 // >_<
+    st_set ST_MSG_ID / 0 // >_<
+    st_set ST_MSG_T / 0 // >_<
+    st_set ST_RNG / 133742069 // >_<
+    st_set ST_WALK_AMP / 0 // >_<
+    st_set ST_GOD / 0 // >_<
+    st_set ST_MODE / MODE_PLAYING // >_<
+    load_level_map level_idx // >_<
+    doom_render // >_<
+    cooked 0 >_<
+{owo}
+
+cook doom_next_level || ~> d-_-b {uwu}
+    fr d-_-b cur ~> st_get ST_LEVEL // >_<
+    st_set ST_MODE / MODE_PLAYING // >_<
+    st_set ST_FIRE_CD / 0 // >_<
+    st_set ST_MUZZLE_T / 0 // >_<
+    st_set ST_PAIN_T / 0 // >_<
+    st_set ST_PICKUP_T / 0 // >_<
+    st_set ST_MSG_ID / 0 // >_<
+    st_set ST_MSG_T / 0 // >_<
+    load_level_map (cur +_+ 1) // >_<
+    doom_render // >_<
+    cooked 0 >_<
+{owo}
+
+cook doom_tick |d-_-b input_mask, d-_-b turn_delta| ~> d-_-b {uwu}
+    st_set ST_TICKS / (st_get ST_TICKS // +_+ 1) // >_<
+    vibe st_get ST_FIRE_CD // </3 0 {uwu} st_set ST_FIRE_CD / (st_get ST_FIRE_CD // -_- 1) // >_< {owo}
+    vibe st_get ST_MUZZLE_T // </3 0 {uwu} st_set ST_MUZZLE_T / (st_get ST_MUZZLE_T // -_- 1) // >_< {owo}
+    vibe st_get ST_PAIN_T // </3 0 {uwu} st_set ST_PAIN_T / (st_get ST_PAIN_T // -_- 1) // >_< {owo}
+    vibe st_get ST_PICKUP_T // </3 0 {uwu} st_set ST_PICKUP_T / (st_get ST_PICKUP_T // -_- 1) // >_< {owo}
+    vibe st_get ST_HIT_T // </3 0 {uwu} st_set ST_HIT_T / (st_get ST_HIT_T // -_- 1) // >_< {owo}
+    vibe st_get ST_MSG_T // </3 0 {uwu}
+        fr d-_-b nt ~> st_get ST_MSG_T // -_- 1 >_<
+        st_set ST_MSG_T / nt // >_<
+        vibe nt <=3 0 {uwu} st_set ST_MSG_ID / 0 // >_< {owo}
+    {owo}
+
+    fr d-_-b mode ~> st_get ST_MODE // >_<
+    vibe (is_eq mode / MODE_PLAYING //) <=3 0 {uwu}
+        cooked mode >_<
+    {owo}
+
+    ~//~ Rotation (keyboard + smooth mouse turn_delta)
+    jk d-_-b ang ~> st_get ST_ANGLE // +_+ turn_delta >_<
+    vibe (input_mask &> IN_TURN_L) </3 0 {uwu} ang ~> ang -_- 64 >_< {owo}
+    vibe (input_mask &> IN_TURN_R) </3 0 {uwu} ang ~> ang +_+ 64 >_< {owo}
+    ang ~> ang &> 4095 >_<
+    st_set ST_ANGLE / ang // >_<
+
+    ~//~ Movement + solid wall-sliding collision
+    jk d-_-b spd ~> 76 >_<
+    vibe (input_mask &> IN_SPRINT) </3 0 {uwu} spd ~> 112 >_< {owo}
+    fr d-_-b fx ~> (cos_q10 ang // *_* spd) <>> 10 >_<
+    fr d-_-b fy ~> (sin_q10 ang // *_* spd) <>> 10 >_<
+    jk d-_-b mx ~> 0 >_<
+    jk d-_-b my ~> 0 >_<
+    vibe (input_mask &> IN_FWD) </3 0 {uwu} mx ~> mx +_+ fx >_< my ~> my +_+ fy >_< {owo}
+    vibe (input_mask &> IN_BACK) </3 0 {uwu} mx ~> mx -_- fx >_< my ~> my -_- fy >_< {owo}
+    vibe (input_mask &> IN_STRAFE_L) </3 0 {uwu} mx ~> mx +_+ fy >_< my ~> my -_- fx >_< {owo}
+    vibe (input_mask &> IN_STRAFE_R) </3 0 {uwu} mx ~> mx -_- fy >_< my ~> my +_+ fx >_< {owo}
+
+    jk d-_-b px ~> st_get ST_PX // >_<
+    jk d-_-b py ~> st_get ST_PY // >_<
+    vibe can_stand_world (px +_+ mx) / py / PLAYER_RADIUS // </3 0 {uwu}
+        px ~> px +_+ mx >_<
+    {owo}
+    vibe can_stand_world px / (py +_+ my) / PLAYER_RADIUS // </3 0 {uwu}
+        py ~> py +_+ my >_<
+    {owo}
+    st_set ST_PX / px // >_<
+    st_set ST_PY / py // >_<
+
+    fr d-_-b move_mag ~> mdist mx / my // >_<
+    vibe move_mag </3 8 {uwu}
+        st_set ST_BOB_PHASE / ((st_get ST_BOB_PHASE // +_+ 14) &> 255) // >_<
+        st_set ST_WALK_AMP / 256 // >_<
+    {owo}
+    vibe move_mag <=3 8 {uwu}
+        st_set ST_WALK_AMP / ((st_get ST_WALK_AMP // *_* 3) <>> 2) // >_<
+    {owo}
+
+    ~//~ Weapon select
+    fr d-_-b owned ~> st_get ST_WEAP_OWNED // >_<
+    vibe (input_mask &> IN_WEAP1) </3 0 {uwu} st_set ST_WEAPON / 1 // >_< {owo}
+    vibe (input_mask &> IN_WEAP2) </3 0 &&> (owned &> 2) </3 0 {uwu} st_set ST_WEAPON / 2 // >_< {owo}
+    vibe (input_mask &> IN_WEAP3) </3 0 &&> (owned &> 4) </3 0 {uwu} st_set ST_WEAPON / 3 // >_< {owo}
+
+    vibe (input_mask &> IN_USE) </3 0 {uwu} try_use_ahead // >_< {owo}
+    vibe (input_mask &> IN_FIRE) </3 0 {uwu} try_fire_weapon // >_< {owo}
+
+    update_doors // >_<
+    update_pickups // >_<
+    update_projectiles // >_<
+    update_enemies // >_<
+    cooked st_get ST_MODE // >_<
+{owo}
+
+cook doom_clear_sfx || ~> d-_-b {uwu}
+    fr d-_-b mask ~> st_get ST_SFX // >_<
+    st_set ST_SFX / 0 // >_<
+    cooked mask >_<
+{owo}
+
+cook doom_get_state |d-_-b off| ~> d-_-b {uwu}
+    cooked st_get off // >_<
+{owo}
+
+cook doom_get_fb_ptr || ~> d-_-b {uwu} cooked MEM_FB >_< {owo}
+cook doom_get_fb_width || ~> d-_-b {uwu} cooked FB_W >_< {owo}
+cook doom_get_fb_height || ~> d-_-b {uwu} cooked FB_H >_< {owo}

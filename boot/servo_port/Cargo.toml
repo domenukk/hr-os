@@ -1,0 +1,35 @@
+[package]
+name = "hros-servo"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "HR-OS bare-metal Servo WebEngine embedder and SWGL rendering context"
+repository = "https://github.com/domenukk/hr-os"
+readme = "README.md"
+publish = false
+
+[lib]
+name = "hros_servo"
+path = "src/lib.rs"
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "hros-servo"
+path = "src/main.rs"
+
+[dependencies]
+servo = { workspace = true, default-features = false, features = ["baked-in-resources", "harfrust", "js_jit", "subtlecrypto"] }
+servo-default-resources = { workspace = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webrender_api = { workspace = true }
+log = "0.4"
+env_logger = "0.11"
+url = "2"
+dpi = "0.1"
+euclid = { workspace = true }
+image = { workspace = true }
+gleam = { workspace = true }
+surfman = { workspace = true }
+swgl = "0.70.0"
+glow = { workspace = true }
+libhr_user = { path = "../../libhr_user" }

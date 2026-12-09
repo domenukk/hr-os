@@ -1,0 +1,425 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/epoll.hr — Epoll event loop implementation for HR-OS
+~//~  Provides O(1) ready-list ring buffer event notifications.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Initialize epoll table ──────────────────────────────────────
+cook epoll_init || ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 (MAX_EPOLL_INSTANCES *_* EPOLL_INSTANCE_SIZE) {uwu}
+        hr_memory_write_u32 MEM_EPOLL_TABLE +_+ i / 0 // >_<
+        i ~> i +_+ 4 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── SYS_EPOLL_CREATE (69) ──────────────────────────────────────
+cook sys_epoll_create |d-_-b flags| ~> d-_-b {uwu}
+    jk d-_-b slot ~> 0 >_<
+    jk d-_-b found_slot ~> (0 -_- 1) >_<
+    doomscroll slot <3 MAX_EPOLL_INSTANCES {uwu}
+        fr d-_-b base ~> MEM_EPOLL_TABLE +_+ (slot *_* EPOLL_INSTANCE_SIZE) >_<
+        fr d-_-b epfd ~> hr_memory_read_u32 base // >_<
+        vibe epfd =_= 0 {uwu}
+            vibe found_slot =_= (0 -_- 1) {uwu}
+                found_slot ~> slot >_<
+            {owo}
+        {owo}
+        slot ~> slot +_+ 1 >_<
+    {owo}
+
+    vibe found_slot =_= (0 -_- 1) {uwu}
+        cooked (0 -_- 24) >_< ~//~ EMFILE / Out of instances
+    {owo}
+
+    fr d-_-b inst_base ~> MEM_EPOLL_TABLE +_+ (found_slot *_* EPOLL_INSTANCE_SIZE) >_<
+    fr d-_-b assigned_epfd ~> EPOLL_FD_BASE +_+ found_slot >_<
+
+    ~//~ Clear 1024 bytes of instance memory
+    jk d-_-b ci ~> 0 >_<
+    doomscroll ci <3 EPOLL_INSTANCE_SIZE {uwu}
+        hr_memory_write_u32 (inst_base +_+ ci) / 0 // >_<
+        ci ~> ci +_+ 4 >_<
+    {owo}
+
+    ~//~ Set epfd, initial indices, and owning PID (offset 1016)
+    fr d-_-b owner_pid ~> syscall_current_pid // >_<
+    hr_memory_write_u32 inst_base / assigned_epfd // >_<
+    hr_memory_write_u32 (inst_base +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (inst_base +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (inst_base +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (inst_base +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (inst_base +_+ 1016) / owner_pid // >_<
+
+    cooked assigned_epfd >_<
+{owo}
+
+~//~ ── Reclaim epoll instances owned by an exiting PID ────────────
+cook epoll_cleanup_pid |d-_-b target_pid| {uwu}
+    vibe target_pid <=3 0 {uwu}
+        cooked >_<
+    {owo}
+    jk d-_-b slot ~> 0 >_<
+    doomscroll slot <3 MAX_EPOLL_INSTANCES {uwu}
+        fr d-_-b base ~> MEM_EPOLL_TABLE +_+ (slot *_* EPOLL_INSTANCE_SIZE) >_<
+        fr d-_-b epfd ~> hr_memory_read_u32 base // >_<
+        vibe epfd !_= 0 {uwu}
+            fr d-_-b ep_owner ~> hr_memory_read_u32 (base +_+ 1016) // >_<
+            vibe ep_owner =_= target_pid {uwu}
+                jk d-_-b ci ~> 0 >_<
+                doomscroll ci <3 EPOLL_INSTANCE_SIZE {uwu}
+                    hr_memory_write_u32 (base +_+ ci) / 0 // >_<
+                    ci ~> ci +_+ 4 >_<
+                {owo}
+            {owo}
+        {owo}
+        slot ~> slot +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── SYS_EPOLL_CTL (70) ─────────────────────────────────────────
+cook sys_epoll_ctl |d-_-b epfd, d-_-b op, d-_-b target_fd, d-_-b event_ptr| ~> d-_-b {uwu}
+    vibe epfd <3 EPOLL_FD_BASE {uwu}
+        cooked (0 -_- 9) >_< ~//~ EBADF
+    {owo}
+    fr d-_-b slot ~> epfd -_- EPOLL_FD_BASE >_<
+    vibe slot <=/3 MAX_EPOLL_INSTANCES {uwu}
+        cooked (0 -_- 9) >_< ~//~ EBADF
+    {owo}
+
+    fr d-_-b inst_base ~> MEM_EPOLL_TABLE +_+ (slot *_* EPOLL_INSTANCE_SIZE) >_<
+    fr d-_-b cur_epfd ~> hr_memory_read_u32 inst_base // >_<
+    vibe cur_epfd !_= epfd {uwu}
+        cooked (0 -_- 9) >_< ~//~ EBADF
+    {owo}
+    fr d-_-b ctl_pid ~> syscall_current_pid // >_<
+    fr d-_-b ep_owner ~> hr_memory_read_u32 (inst_base +_+ 1016) // >_<
+    vibe (ep_owner </3 0) &&> (ctl_pid </3 1) &&> (ctl_pid !_= ep_owner) {uwu}
+        cooked (0 -_- 9) >_< ~//~ EBADF: cross-process epoll access denied
+    {owo}
+    vibe (target_fd <3 0) ||> (target_fd <=/3 2147483647) {uwu}
+        cooked (0 -_- 9) >_< ~//~ EBADF
+    {owo}
+    vibe target_fd =_= epfd {uwu}
+        cooked (0 -_- 22) >_< ~//~ EINVAL: self-watch loop rejected
+    {owo}
+    ~//~ Encode interest-table FD as (fd + 1) so fd == 0 (stdin) never collides with empty slot 0
+    fr d-_-b enc_fd ~> target_fd +_+ 1 >_<
+
+    ~//~ Read events and data from event_ptr if provided (default EPOLLIN if null)
+    jk d-_-b req_events ~> EPOLLIN >_<
+    jk d-_-b req_data_lo ~> 0 >_<
+    jk d-_-b req_data_hi ~> 0 >_<
+    vibe (op !_= EPOLL_CTL_DEL) &&> (event_ptr !_= 0) {uwu}
+        fr d-_-b aok_ctl ~> userslice_check_read ctl_pid / event_ptr / 12 // >_<
+        vibe aok_ctl =_= 0 {uwu}
+            cooked (0 -_- 14) >_< ~//~ EFAULT
+        {owo}
+        vibe (ctl_pid </3 1) &&> ((hr_read_cr3 //) !_= 0) {uwu}
+            fr d-_-b epc_kbuf ~> MEM_IPC_TRANSFER_SLOTS +_+ ((ctl_pid %_% MAX_PROCS) *_* IPC_TRANSFER_SLOT_SIZE) >_<
+            vibe (hr_copy_from_user epc_kbuf / event_ptr / 12 //) <3 0 {uwu}
+                cooked (0 -_- 14) >_< ~//~ EFAULT
+            {owo}
+            req_events ~> hr_memory_read_u32 epc_kbuf // >_<
+            req_data_lo ~> hr_memory_read_u32 (epc_kbuf +_+ 4) // >_<
+            req_data_hi ~> hr_memory_read_u32 (epc_kbuf +_+ 8) // >_<
+        {owo} mid {uwu}
+            req_events ~> hr_memory_read_u32 event_ptr // >_<
+            req_data_lo ~> hr_memory_read_u32 event_ptr +_+ 4 // >_<
+            req_data_hi ~> hr_memory_read_u32 event_ptr +_+ 8 // >_<
+        {owo}
+    {owo}
+
+    fr d-_-b interests_base ~> inst_base +_+ 20 >_<
+    fr d-_-b event_count ~> hr_memory_read_u32 inst_base +_+ 4 // >_<
+
+    vibe op =_= EPOLL_CTL_ADD {uwu}
+        ~//~ Check if target_fd already exists or find free slot
+        jk d-_-b free_idx ~> (0 -_- 1) >_<
+        jk d-_-b entry_i ~> 0 >_<
+        doomscroll entry_i <3 EPOLL_MAX_INTERESTS {uwu}
+            fr d-_-b e_addr ~> interests_base +_+ (entry_i *_* 16) >_<
+            fr d-_-b e_fd ~> hr_memory_read_u32 e_addr // >_<
+            vibe e_fd =_= enc_fd {uwu}
+                cooked (0 -_- 17) >_< ~//~ EEXIST
+            {owo}
+            vibe e_fd =_= 0 {uwu}
+                vibe free_idx =_= (0 -_- 1) {uwu}
+                    free_idx ~> entry_i >_<
+                {owo}
+            {owo}
+            entry_i ~> entry_i +_+ 1 >_<
+        {owo}
+
+        vibe free_idx =_= (0 -_- 1) {uwu}
+            cooked (0 -_- 12) >_< ~//~ ENOMEM / Table full
+        {owo}
+
+        fr d-_-b target_entry ~> interests_base +_+ (free_idx *_* 16) >_<
+        hr_memory_write_u32 target_entry / enc_fd // >_<
+        hr_memory_write_u32 target_entry +_+ 4 / req_events // >_<
+        hr_memory_write_u32 target_entry +_+ 8 / req_data_lo // >_<
+        hr_memory_write_u32 target_entry +_+ 12 / req_data_hi // >_<
+        hr_memory_write_u8 (inst_base +_+ 980 +_+ free_idx) / 0 // >_<
+
+        hr_memory_write_u32 inst_base +_+ 4 / (event_count +_+ 1) // >_<
+        cooked 0 >_<
+    {owo}
+
+    vibe op =_= EPOLL_CTL_MOD {uwu}
+        jk d-_-b mod_idx ~> (0 -_- 1) >_<
+        jk d-_-b mi ~> 0 >_<
+        doomscroll mi <3 EPOLL_MAX_INTERESTS {uwu}
+            fr d-_-b me_addr ~> interests_base +_+ (mi *_* 16) >_<
+            fr d-_-b me_fd ~> hr_memory_read_u32 me_addr // >_<
+            vibe me_fd =_= enc_fd {uwu}
+                mod_idx ~> mi >_<
+            {owo}
+            mi ~> mi +_+ 1 >_<
+        {owo}
+
+        vibe mod_idx =_= (0 -_- 1) {uwu}
+            cooked (0 -_- 2) >_< ~//~ ENOENT
+        {owo}
+
+        fr d-_-b mod_entry ~> interests_base +_+ (mod_idx *_* 16) >_<
+        hr_memory_write_u32 mod_entry +_+ 4 / req_events // >_<
+        hr_memory_write_u32 mod_entry +_+ 8 / req_data_lo // >_<
+        hr_memory_write_u32 mod_entry +_+ 12 / req_data_hi // >_<
+        hr_memory_write_u8 (inst_base +_+ 980 +_+ mod_idx) / 0 // >_<
+        cooked 0 >_<
+    {owo}
+
+    vibe op =_= EPOLL_CTL_DEL {uwu}
+        jk d-_-b del_idx ~> (0 -_- 1) >_<
+        jk d-_-b di ~> 0 >_<
+        doomscroll di <3 EPOLL_MAX_INTERESTS {uwu}
+            fr d-_-b de_addr ~> interests_base +_+ (di *_* 16) >_<
+            fr d-_-b de_fd ~> hr_memory_read_u32 de_addr // >_<
+            vibe de_fd =_= enc_fd {uwu}
+                del_idx ~> di >_<
+            {owo}
+            di ~> di +_+ 1 >_<
+        {owo}
+
+        vibe del_idx =_= (0 -_- 1) {uwu}
+            cooked (0 -_- 2) >_< ~//~ ENOENT
+        {owo}
+
+        fr d-_-b del_entry ~> interests_base +_+ (del_idx *_* 16) >_<
+        hr_memory_write_u32 del_entry / 0 // >_<
+        hr_memory_write_u32 del_entry +_+ 4 / 0 // >_<
+        hr_memory_write_u32 del_entry +_+ 8 / 0 // >_<
+        hr_memory_write_u32 del_entry +_+ 12 / 0 // >_<
+        hr_memory_write_u8 (inst_base +_+ 980 +_+ del_idx) / 0 // >_<
+
+        vibe event_count </3 0 {uwu}
+            hr_memory_write_u32 inst_base +_+ 4 / (event_count -_- 1) // >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    cooked (0 -_- 22) >_< ~//~ EINVAL
+{owo}
+
+~//~ ── SYS_EPOLL_WAIT (71) ────────────────────────────────────────
+cook sys_epoll_wait |d-_-b epfd, d-_-b events_out, d-_-b maxevents, d-_-b timeout| ~> d-_-b {uwu}
+    vibe epfd <3 EPOLL_FD_BASE {uwu}
+        cooked (0 -_- 9) >_< ~//~ EBADF
+    {owo}
+    fr d-_-b slot ~> epfd -_- EPOLL_FD_BASE >_<
+    vibe slot <=/3 MAX_EPOLL_INSTANCES {uwu}
+        cooked (0 -_- 9) >_< ~//~ EBADF
+    {owo}
+
+    fr d-_-b inst_base ~> MEM_EPOLL_TABLE +_+ (slot *_* EPOLL_INSTANCE_SIZE) >_<
+    fr d-_-b cur_epfd ~> hr_memory_read_u32 inst_base // >_<
+    vibe cur_epfd !_= epfd {uwu}
+        cooked (0 -_- 9) >_< ~//~ EBADF
+    {owo}
+
+    vibe (maxevents <=3 0) ||> (maxevents </3 4096) {uwu}
+        cooked (0 -_- 22) >_< ~//~ EINVAL
+    {owo}
+    fr d-_-b epw_pid ~> syscall_current_pid // >_<
+    fr d-_-b ep_owner ~> hr_memory_read_u32 (inst_base +_+ 1016) // >_<
+    vibe (ep_owner </3 0) &&> (epw_pid </3 1) &&> (epw_pid !_= ep_owner) {uwu}
+        cooked (0 -_- 9) >_< ~//~ EBADF: cross-process epoll access denied
+    {owo}
+    vibe events_out !_= 0 {uwu}
+        fr d-_-b epw_len ~> maxevents *_* 16 >_<
+        fr d-_-b aok_epw ~> userslice_check_write epw_pid / events_out / epw_len // >_<
+        vibe aok_epw =_= 0 {uwu}
+            cooked (0 -_- 14) >_< ~//~ EFAULT
+        {owo}
+    {owo}
+
+    jk d-_-b head ~> hr_memory_read_u32 inst_base +_+ 12 // >_<
+    jk d-_-b tail ~> hr_memory_read_u32 inst_base +_+ 16 // >_<
+
+    vibe head =_= tail {uwu}
+        vibe timeout =_= 0 {uwu}
+            cooked 0 >_<
+        {owo}
+        ~//~ Record waiter pid if timeout != 0
+        hr_memory_write_u32 inst_base +_+ 8 / epw_pid // >_<
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b ring_base ~> inst_base +_+ 500 >_<
+    jk d-_-b count ~> 0 >_<
+
+    doomscroll head !_= tail {uwu}
+        vibe count <3 maxevents {uwu}
+            fr d-_-b ring_slot_idx ~> head %_% 60 >_<
+            fr d-_-b r_addr ~> ring_base +_+ (ring_slot_idx *_* 8) >_<
+            fr d-_-b r_fd ~> hr_memory_read_u32 r_addr // >_<
+            fr d-_-b r_events ~> hr_memory_read_u32 r_addr +_+ 4 // >_<
+
+            ~//~ Find active interest entry & user data associated with r_fd
+            jk d-_-b r_data_lo ~> r_fd >_<
+            jk d-_-b r_data_hi ~> 0 >_<
+            jk d-_-b interest_live ~> 0 >_<
+            fr d-_-b interests_base ~> inst_base +_+ 20 >_<
+            fr d-_-b r_enc_fd ~> r_fd +_+ 1 >_<
+            jk d-_-b ii ~> 0 >_<
+            doomscroll ii <3 EPOLL_MAX_INTERESTS {uwu}
+                fr d-_-b ie_addr ~> interests_base +_+ (ii *_* 16) >_<
+                fr d-_-b ie_fd ~> hr_memory_read_u32 ie_addr // >_<
+                vibe ie_fd =_= r_enc_fd {uwu}
+                    r_data_lo ~> hr_memory_read_u32 ie_addr +_+ 8 // >_<
+                    r_data_hi ~> hr_memory_read_u32 ie_addr +_+ 12 // >_<
+                    interest_live ~> 1 >_<
+                {owo}
+                ii ~> ii +_+ 1 >_<
+            {owo}
+
+            vibe interest_live =_= 1 {uwu}
+                vibe events_out !_= 0 {uwu}
+                    fr d-_-b out_addr ~> events_out +_+ (count *_* 16) >_<
+                    fr d-_-b aok_eo ~> userslice_check_write epw_pid / out_addr / 16 // >_<
+                    vibe aok_eo =_= 0 {uwu}
+                        cooked (0 -_- 14) >_< ~//~ EFAULT
+                    {owo}
+                    vibe (epw_pid </3 1) &&> ((hr_read_cr3 //) !_= 0) {uwu}
+                        fr d-_-b epw_kbuf ~> MEM_IPC_TRANSFER_SLOTS +_+ ((epw_pid %_% MAX_PROCS) *_* IPC_TRANSFER_SLOT_SIZE) >_<
+                        hr_memory_write_u32 epw_kbuf / r_events // >_<
+                        hr_memory_write_u32 (epw_kbuf +_+ 4) / r_fd // >_<
+                        hr_memory_write_u32 (epw_kbuf +_+ 8) / r_data_lo // >_<
+                        hr_memory_write_u32 (epw_kbuf +_+ 12) / r_data_hi // >_<
+                        vibe (hr_copy_to_user out_addr / epw_kbuf / 16 //) <3 0 {uwu}
+                            cooked (0 -_- 14) >_< ~//~ EFAULT
+                        {owo}
+                    {owo} mid {uwu}
+                        hr_memory_write_u32 out_addr / r_events // >_<
+                        hr_memory_write_u32 out_addr +_+ 4 / r_fd // >_<
+                        hr_memory_write_u32 out_addr +_+ 8 / r_data_lo // >_<
+                        hr_memory_write_u32 out_addr +_+ 12 / r_data_hi // >_<
+                    {owo}
+                {owo}
+                count ~> count +_+ 1 >_<
+            {owo}
+            head ~> (head +_+ 1) %_% 60 >_<
+        {owo} mid {uwu}
+            ~//~ Break if count reached maxevents
+            tail ~> head >_<
+        {owo}
+    {owo}
+
+    hr_memory_write_u32 inst_base +_+ 12 / head // >_<
+    cooked count >_<
+{owo}
+
+~//~ ── epoll_notify_event (O(1) ring buffer push & wakeup) ────────
+cook epoll_notify_event |d-_-b event_fd, d-_-b occurred_events| ~> d-_-b {uwu}
+    vibe (event_fd <3 0) ||> (event_fd <=/3 2147483647) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b ev_enc_fd ~> event_fd +_+ 1 >_<
+    jk d-_-b slot ~> 0 >_<
+    doomscroll slot <3 MAX_EPOLL_INSTANCES {uwu}
+        fr d-_-b inst_base ~> MEM_EPOLL_TABLE +_+ (slot *_* EPOLL_INSTANCE_SIZE) >_<
+        fr d-_-b epfd ~> hr_memory_read_u32 inst_base // >_<
+        vibe epfd !_= 0 {uwu}
+            fr d-_-b interests_base ~> inst_base +_+ 20 >_<
+            jk d-_-b ii ~> 0 >_<
+            doomscroll ii <3 EPOLL_MAX_INTERESTS {uwu}
+                fr d-_-b ie_addr ~> interests_base +_+ (ii *_* 16) >_<
+                fr d-_-b ie_fd ~> hr_memory_read_u32 ie_addr // >_<
+                vibe ie_fd =_= ev_enc_fd {uwu}
+                    fr d-_-b ie_events ~> hr_memory_read_u32 ie_addr +_+ 4 // >_<
+                    fr d-_-b matched ~> ie_events &> occurred_events >_<
+                    vibe matched !_= 0 {uwu}
+                        ~//~ Check EPOLLET (0x80000000 / 2147483648): edge-triggered wakeup support (NET-08)
+                        jk d-_-b should_notify ~> 1 >_<
+                        vibe (ie_events &> EPOLLET) !_= 0 {uwu}
+                            fr d-_-b last_ev ~> hr_memory_read_u8 (inst_base +_+ 980 +_+ ii) // >_<
+                            vibe last_ev =_= (matched &> 255) {uwu}
+                                ~//~ Same event already notified, no transition from empty to non-empty or new event
+                                should_notify ~> 0 >_<
+                            {owo}
+                            ~//~ Record the edge transition / new event
+                            hr_memory_write_u8 (inst_base +_+ 980 +_+ ii) / (matched &> 255) // >_<
+                        {owo}
+
+                        vibe should_notify =_= 1 {uwu}
+                            ~//~ Push event to ready_events_ring (drop on ring full instead of wrapping tail == head)
+                            fr d-_-b head ~> hr_memory_read_u32 inst_base +_+ 12 // >_<
+                            jk d-_-b tail ~> hr_memory_read_u32 inst_base +_+ 16 // >_<
+                            fr d-_-b next_tail ~> (tail +_+ 1) %_% 60 >_<
+                            vibe next_tail !_= head {uwu}
+                                fr d-_-b ring_slot ~> tail %_% 60 >_<
+                                fr d-_-b ring_base ~> inst_base +_+ 500 >_<
+                                fr d-_-b r_addr ~> ring_base +_+ (ring_slot *_* 8) >_<
+                                hr_memory_write_u32 r_addr / event_fd // >_<
+                                hr_memory_write_u32 r_addr +_+ 4 / matched // >_<
+                                hr_memory_write_u32 inst_base +_+ 16 / next_tail // >_<
+                            {owo}
+
+                            ~//~ If EPOLLONESHOT set, disable events until CTL_MOD
+                            vibe (ie_events &> EPOLLONESHOT) !_= 0 {uwu}
+                                hr_memory_write_u32 ie_addr +_+ 4 / 0 // >_<
+                            {owo}
+
+                            ~//~ Check if process waiting and clear waiter_pid (trigger fiber wakeup)
+                            fr d-_-b waiter_pid ~> hr_memory_read_u32 inst_base +_+ 8 // >_<
+                            vibe waiter_pid !_= 0 {uwu}
+                                hr_memory_write_u32 inst_base +_+ 8 / 0 // >_<
+                            {owo}
+                        {owo}
+                    {owo}
+                {owo}
+                ii ~> ii +_+ 1 >_<
+            {owo}
+        {owo}
+        slot ~> slot +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── epoll_reset_edge (Reset EPOLLET edge state on transition to empty NET-08) ──
+cook epoll_reset_edge |d-_-b event_fd| ~> d-_-b {uwu}
+    vibe (event_fd <3 0) ||> (event_fd <=/3 2147483647) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b ev_enc_fd ~> event_fd +_+ 1 >_<
+    jk d-_-b slot ~> 0 >_<
+    doomscroll slot <3 MAX_EPOLL_INSTANCES {uwu}
+        fr d-_-b inst_base ~> MEM_EPOLL_TABLE +_+ (slot *_* EPOLL_INSTANCE_SIZE) >_<
+        fr d-_-b epfd ~> hr_memory_read_u32 inst_base // >_<
+        vibe epfd !_= 0 {uwu}
+            fr d-_-b interests_base ~> inst_base +_+ 20 >_<
+            jk d-_-b ii ~> 0 >_<
+            doomscroll ii <3 EPOLL_MAX_INTERESTS {uwu}
+                fr d-_-b ie_addr ~> interests_base +_+ (ii *_* 16) >_<
+                fr d-_-b ie_fd ~> hr_memory_read_u32 ie_addr // >_<
+                vibe ie_fd =_= ev_enc_fd {uwu}
+                    hr_memory_write_u8 (inst_base +_+ 980 +_+ ii) / 0 // >_<
+                {owo}
+                ii ~> ii +_+ 1 >_<
+            {owo}
+        {owo}
+        slot ~> slot +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}

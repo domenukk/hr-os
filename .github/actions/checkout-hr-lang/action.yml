@@ -1,0 +1,36 @@
+name: Checkout HR-Lang & CIT
+description: >
+  Checks out the sibling domenukk/hr-lang repository (path: hr-lang) with shallow
+  history and delegates the sibling domenukk/cit checkout to hr-lang's own
+  pinned `./hr-lang/.github/actions/checkout-cit` action so `cit-ref` has a
+  single source of truth matching `hr-lang/Cargo.lock`.
+  Must run after checking out hr-os into path: hr-os.
+
+inputs:
+  hr-lang-ref:
+    description: Git ref (branch, tag, or SHA) of domenukk/hr-lang to check out.
+    required: false
+    default: main
+  cit-ref:
+    description: Optional override for domenukk/cit ref (defaults to hr-lang's pinned SHA).
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Checkout sibling domenukk/hr-lang
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with:
+        repository: domenukk/hr-lang
+        ref: ${{ inputs.hr-lang-ref }}
+        path: hr-lang
+        fetch-depth: 1
+    - name: Checkout sibling domenukk/cit (pinned by hr-lang)
+      if: ${{ inputs.cit-ref == '' }}
+      uses: ./hr-lang/.github/actions/checkout-cit
+    - name: Checkout sibling domenukk/cit (explicit override)
+      if: ${{ inputs.cit-ref != '' }}
+      uses: ./hr-lang/.github/actions/checkout-cit
+      with:
+        cit-ref: ${{ inputs.cit-ref }}

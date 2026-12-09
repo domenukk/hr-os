@@ -1,0 +1,222 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  net/dispatch.hr — Packet dispatch & Multi-Driver Support for HR-OS
+~//~  Routes received packets to the correct protocol handler.
+~//~  Supports selecting HostNetDriver, VirtIO-Net, and E1000 drivers.
+~//~  Passes TcpConn struct through for TCP state management.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ No imports needed — all dependencies (constants, ffi, e1000, virtio_net, host_net)
+~//~ are imported at the root level (main.hr) before this module.
+
+~//~ ── Driver Selection and Multiplexing (HOST-02 / DRV-01) ─────────
+
+cook net_set_driver |d-_-b drv_type| {uwu}
+    hr_memory_write_u32 MEM_NET_ACTIVE_DRIVER / drv_type // >_<
+{owo}
+
+cook net_get_driver || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_NET_ACTIVE_DRIVER // >_<
+{owo}
+
+cook net_driver_init |d-_-b drv_type, d-_-b config_param| ~> d-_-b {uwu}
+    net_set_driver drv_type // >_<
+
+    vibe drv_type =_= NET_DRIVER_HOST {uwu}
+        jk d-_-b res ~> host_net_init config_param // >_<
+        cooked res >_<
+    {owo}
+
+    vibe drv_type =_= NET_DRIVER_VIRTIO {uwu}
+        jk d-_-b res ~> virtio_net_init config_param // >_<
+        cooked res >_<
+    {owo}
+
+    ~//~ Default fallback: E1000 driver
+    cooked 1 >_<
+{owo}
+
+~//~ ── Unified Transmit Dispatcher ─────────────────────────────────
+cook net_send_packet |d-_-b pkt_addr, d-_-b pkt_len| ~> d-_-b {uwu}
+    fr d-_-b drv ~> net_get_driver // >_<
+
+    vibe drv =_= NET_DRIVER_HOST {uwu}
+        cooked host_net_send_packet pkt_addr / pkt_len // >_<
+    {owo}
+
+    vibe drv =_= NET_DRIVER_VIRTIO {uwu}
+        cooked virtio_net_send_packet pkt_addr / pkt_len // >_<
+    {owo}
+
+    ~//~ Default: E1000
+    cooked e1000_send pkt_addr / pkt_len // >_<
+{owo}
+
+~//~ ── Unified Receive Dispatcher ──────────────────────────────────
+cook net_receive_packet |d-_-b out_buf_addr| ~> d-_-b {uwu}
+    fr d-_-b drv ~> net_get_driver // >_<
+
+    vibe drv =_= NET_DRIVER_HOST {uwu}
+        cooked host_net_receive_packet out_buf_addr // >_<
+    {owo}
+
+    vibe drv =_= NET_DRIVER_VIRTIO {uwu}
+        cooked virtio_net_receive_packet out_buf_addr // >_<
+    {owo}
+
+    ~//~ Default: E1000
+    cooked e1000_recv out_buf_addr // >_<
+{owo}
+
+~//~ ── Unified Driver Polling Check ────────────────────────────────
+cook net_poll || ~> d-_-b {uwu}
+    fr d-_-b drv ~> net_get_driver // >_<
+
+    vibe drv =_= NET_DRIVER_HOST {uwu}
+        cooked host_net_poll // >_<
+    {owo}
+
+    vibe drv =_= NET_DRIVER_VIRTIO {uwu}
+        cooked virtio_net_get_link_status // >_<
+    {owo}
+
+    cooked 1 >_<
+{owo}
+
+~//~ ── Poll and Dispatch Inbound Packet ─────────────────────────────
+cook net_poll_and_dispatch |jk TcpConn conn, SerialPort serial| ~> TcpConn {uwu}
+    jk d-_-b recv_len ~> net_receive_packet NET_PKT_SCRATCH // >_<
+    vibe recv_len </3 0 {uwu}
+        cooked net_dispatch NET_PKT_SCRATCH / recv_len / conn / serial // >_<
+    {owo}
+    cooked conn >_<
+{owo}
+
+~//~ ── Dispatch a received packet by ethertype/protocol ──────────
+~//~ Returns the updated TcpConn after processing.
+cook net_dispatch |d-_-b pkt_addr, d-_-b pkt_len, jk TcpConn conn, SerialPort serial| ~> TcpConn {uwu}
+    vibe pkt_len <3 ETH_HEADER_SIZE {uwu}
+        cooked conn >_<
+    {owo}
+    fr d-_-b ethertype ~> eth_get_ethertype pkt_addr // >_<
+
+    vibe ethertype =_= ETH_TYPE_ARP {uwu}
+        arp_handle pkt_addr / pkt_len / serial // >_<
+        cooked conn >_<
+    {owo}
+
+    vibe ethertype =_= ETH_TYPE_IPV4 {uwu}
+        vibe (pkt_addr <=3 0) ||> (pkt_len <3 (ETH_HEADER_SIZE +_+ IP_HEADER_SIZE)) {uwu}
+            cooked conn >_<
+        {owo}
+        fr d-_-b ip_buf ~> pkt_addr +_+ ETH_HEADER_SIZE >_<
+        vibe (ip_validate_header ip_buf / (pkt_len -_- ETH_HEADER_SIZE) //) =_= 0 {uwu}
+            cooked conn >_<
+        {owo}
+        fr d-_-b ip_hdr_len ~> ((hr_memory_read_u8 ip_buf //) &> 15) *_* 4 >_<
+        fr d-_-b ip_total ~> ip_get_total_len ip_buf // >_<
+        fr d-_-b protocol ~> ip_get_protocol ip_buf // >_<
+
+        vibe protocol =_= IP_PROTO_ICMP {uwu}
+            icmp_handle pkt_addr / pkt_len / serial // >_<
+            cooked conn >_<
+        {owo}
+
+        vibe protocol =_= IP_PROTO_TCP {uwu}
+            vibe ip_total <3 (ip_hdr_len +_+ TCP_HEADER_SIZE) {uwu}
+                cooked conn >_<
+            {owo}
+            jk TcpConn updated ~> tcp_handle conn / pkt_addr / pkt_len / serial // >_<
+            fr d-_-b tcp_buf ~> ip_buf +_+ ip_hdr_len >_<
+            fr d-_-b tcp_hdr_len ~> tcp_get_header_len tcp_buf // >_<
+            vibe (tcp_hdr_len <3 TCP_HEADER_SIZE) ||> (ip_total <3 (ip_hdr_len +_+ tcp_hdr_len)) {uwu}
+                cooked updated >_<
+            {owo}
+            fr d-_-b dst_port ~> tcp_get_dst_port tcp_buf // >_<
+            fr d-_-b tcp_data_len ~> ip_total -_- ip_hdr_len -_- tcp_hdr_len >_<
+            ~//~ Gate TCP application & socket ready dispatch on ESTABLISHED connection state
+            vibe updated's state =_= TCP_STATE_ESTABLISHED {uwu}
+                jk d-_-b t_si ~> 0 >_<
+                doomscroll t_si <3 MAX_SOCKETS {uwu}
+                    fr d-_-b t_sb ~> MEM_SOCKET_TABLE +_+ t_si *_* SOCKET_ENTRY_SIZE >_<
+                    fr d-_-b t_ss ~> hr_memory_read_u32 t_sb // >_<
+                    vibe t_ss </3 0 {uwu}
+                        fr d-_-b t_sp ~> hr_memory_read_u32 t_sb +_+ 8 // >_<
+                        vibe t_sp =_= dst_port {uwu}
+                            fr d-_-b t_fd ~> SOCKET_FD_BASE +_+ t_si >_<
+                            vibe tcp_data_len </3 0 {uwu}
+                                epoll_notify_event t_fd / EPOLLIN // >_<
+                            {owo}
+                        {owo}
+                    {owo}
+                    t_si ~> t_si +_+ 1 >_<
+                {owo}
+                vibe dst_port =_= 80 {uwu}
+                    vibe tcp_data_len </3 0 {uwu}
+                        fr d-_-b src_port ~> tcp_get_src_port tcp_buf // >_<
+                        fr d-_-b data_addr ~> tcp_buf +_+ tcp_hdr_len >_<
+                        fr d-_-b is_h2 ~> h2_validate_preface data_addr / tcp_data_len // >_<
+                        vibe is_h2 =_= 1 {uwu}
+                            fr d-_-b h2_res_len ~> h2_process_connection 0 / data_addr / tcp_data_len / HTTP_RESP_BUF // >_<
+                            vibe h2_res_len </3 0 {uwu}
+                                tcp_send_response pkt_addr / dst_port / src_port / updated's our_seq / updated's peer_seq +_+ tcp_data_len / (TCP_ACK |> TCP_PSH) / HTTP_RESP_BUF / h2_res_len // >_<
+                                updated's our_seq ~> updated's our_seq +_+ h2_res_len >_<
+                            {owo}
+                        {owo} mid {uwu}
+                            fr d-_-b new_seq ~> http_handle pkt_addr / data_addr / tcp_data_len / src_port / updated's our_seq / updated's peer_seq / serial // >_<
+                            updated's our_seq ~> new_seq >_<
+                        {owo}
+                    {owo}
+                {owo}
+                vibe dst_port =_= 443 {uwu}
+                    vibe tcp_data_len </3 0 {uwu}
+                        fr d-_-b src_port ~> tcp_get_src_port tcp_buf // >_<
+                        fr d-_-b data_addr ~> tcp_buf +_+ tcp_hdr_len >_<
+                        fr d-_-b new_seq ~> tls_handle pkt_addr / data_addr / tcp_data_len / src_port / updated's our_seq / updated's peer_seq / serial // >_<
+                        updated's our_seq ~> new_seq >_<
+                    {owo}
+                {owo}
+            {owo}
+            cooked updated >_<
+        {owo}
+
+        vibe protocol =_= IP_PROTO_UDP {uwu}
+            vibe (ip_total <3 (ip_hdr_len +_+ UDP_HEADER_SIZE)) ||> (pkt_len <3 (34 +_+ UDP_HEADER_SIZE)) {uwu}
+                cooked conn >_<
+            {owo}
+            fr d-_-b udp_hdr ~> ip_buf +_+ ip_hdr_len >_<
+            fr d-_-b udp_len ~> udp_get_length udp_hdr // >_<
+            vibe (udp_len <3 UDP_HEADER_SIZE) ||> ((34 +_+ udp_len) </3 pkt_len) ||> ((ETH_HEADER_SIZE +_+ ip_hdr_len +_+ udp_len) </3 pkt_len) ||> ((ip_hdr_len +_+ udp_len) </3 ip_total) {uwu}
+                cooked conn >_<
+            {owo}
+            fr d-_-b udp_dst_port ~> udp_get_dst_port udp_hdr // >_<
+            fr d-_-b udp_data_len ~> udp_len -_- UDP_HEADER_SIZE >_<
+            ~//~ NET-08: Check socket ownership and EPOLLET edge-triggered wakeup on transition from empty to non-empty
+            jk d-_-b u_si ~> 0 >_<
+            doomscroll u_si <3 MAX_SOCKETS {uwu}
+                fr d-_-b u_sb ~> MEM_SOCKET_TABLE +_+ u_si *_* SOCKET_ENTRY_SIZE >_<
+                fr d-_-b u_ss ~> hr_memory_read_u32 u_sb // >_<
+                vibe u_ss </3 0 {uwu}
+                    fr d-_-b u_sp ~> hr_memory_read_u32 u_sb +_+ 8 // >_<
+                    vibe u_sp =_= udp_dst_port {uwu}
+                        fr d-_-b u_fd ~> SOCKET_FD_BASE +_+ u_si >_<
+                        vibe udp_data_len </3 0 {uwu}
+                            epoll_notify_event u_fd / EPOLLIN // >_<
+                        {owo}
+                    {owo}
+                {owo}
+                u_si ~> u_si +_+ 1 >_<
+            {owo}
+            vibe udp_dst_port =_= 443 {uwu}
+                fr d-_-b udp_data_addr ~> udp_hdr +_+ UDP_HEADER_SIZE >_<
+                fr d-_-b udp_src_port ~> udp_get_src_port udp_hdr // >_<
+                fr d-_-b quic_res ~> quic_handle_packet pkt_addr / udp_data_addr / udp_data_len / udp_src_port / serial // >_<
+            {owo} mid {uwu}
+                udp_handle pkt_addr / pkt_len / serial // >_<
+            {owo}
+            cooked conn >_<
+        {owo}
+    {owo}
+
+    cooked conn >_<
+{owo}
+

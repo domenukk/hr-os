@@ -1,0 +1,24 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  arch/aarch64/syscall.hr — AArch64 SVC syscall handler
+~//~  Handles SVC #0 from userspace (Lower EL Synchronous exception).
+~//~  Reads x8 for syscall number, x0-x2 for arguments.
+~//~  Dispatches to the shared syscall_dispatch in kernel/syscall.hr.
+~//~  Returns result in x0.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── AArch64 SVC handler ────────────────────────────────────────
+~//~ Called from the vector table assembly (vectors.s) with:
+~//~   nr   = syscall number (from x8)
+~//~   arg0 = first argument (from x0)
+~//~   arg1 = second argument (from x1)
+~//~   arg2 = third argument (from x2)
+~//~ The assembly stub handles register save/restore and places
+~//~ the return value back into x0.
+cook aarch64_svc_dispatch |d-_-b nr, d-_-b arg0, d-_-b arg1, d-_-b arg2| ~> d-_-b {uwu}
+    ~//~ Create a serial port for diagnostic output (PL011 UART)
+    jk SerialPort serial ~> serial's serial_create // >_<
+
+    ~//~ Dispatch through the shared syscall handler
+    fr d-_-b result ~> syscall_dispatch nr / arg0 / arg1 / arg2 / serial // >_<
+    cooked result >_<
+{owo}

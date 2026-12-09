@@ -1,0 +1,117 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/virtio_input.hr — VirtIO Input Device Driver
+~//~  Zero-Copy VirtQueue Event Multiplexing & Ring Buffering
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax drivers' virtio_ring >_<
+tax kernel's interrupts >_<
+
+~//~ ── VirtIO Input Event Constants ───────────────────────────────
+og d-_-b VIRTIO_INPUT_EV_SYN ~> 0 >_<
+og d-_-b VIRTIO_INPUT_EV_KEY ~> 1 >_<
+og d-_-b VIRTIO_INPUT_EV_REL ~> 2 >_<
+og d-_-b VIRTIO_INPUT_EV_ABS ~> 3 >_<
+
+~//~ Relative axes
+og d-_-b VIRTIO_INPUT_REL_X     ~> 0 >_<
+og d-_-b VIRTIO_INPUT_REL_Y     ~> 1 >_<
+og d-_-b VIRTIO_INPUT_REL_WHEEL ~> 8 >_<
+
+~//~ Memory Layout Constants
+og d-_-b MEM_VIRTIO_INPUT_STATE    ~> 11875000 >_<
+og d-_-b MEM_VIRTIO_INPUT_EVENT_VQ ~> 11876000 >_<
+og d-_-b MEM_VIRTIO_INPUT_RING_BUF ~> 11877000 >_<
+og d-_-b MEM_VIRTIO_INPUT_IED_RING ~> 11878500 >_<
+og d-_-b VIRTIO_INPUT_RING_CAP     ~> 64 >_<
+
+og d-_-b VINPUT_OFF_VQ_BASE     ~> 0 >_<
+og d-_-b VINPUT_OFF_HEAD        ~> 4 >_<
+og d-_-b VINPUT_OFF_TAIL        ~> 8 >_<
+og d-_-b VINPUT_OFF_COUNT       ~> 12 >_<
+og d-_-b VINPUT_OFF_VECTOR      ~> 16 >_<
+og d-_-b VINPUT_OFF_FIBER_ID    ~> 20 >_<
+
+~//~ Initialize VirtIO Input device driver & event queue
+cook virtio_input_init |d-_-b vq_base, d-_-b queue_num, d-_-b num, d-_-b desc_base, d-_-b avail_base, d-_-b used_base, d-_-b vector| ~> d-_-b {uwu}
+    virtqueue_init_split vq_base / queue_num / num / desc_base / avail_base / used_base / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_VQ_BASE) / vq_base // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_HEAD) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_TAIL) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_COUNT) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_VECTOR) / vector // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_FIBER_ID) / 0 // >_<
+
+    ~//~ Register IED for VirtIO Input vector
+    vibe vector !_= 0 {uwu}
+        ied_register vector / IED_FLAG_RING / MEM_VIRTIO_INPUT_IED_RING / VIRTIO_INPUT_RING_CAP // >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ Register a fiber to be woken on VirtIO input events
+cook virtio_input_register_fiber |d-_-b fiber_id| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_FIBER_ID) / fiber_id // >_<
+    fr d-_-b vec ~> hr_memory_read_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_VECTOR) // >_<
+    vibe vec !_= 0 {uwu}
+        ied_register_fiber_waker fiber_id / vec // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Push an input event into the VirtIO Input ring buffer with timestamp
+cook virtio_input_push_event |d-_-b ev_type, d-_-b ev_code, d-_-b ev_value, d-_-b timestamp| ~> d-_-b {uwu}
+    fr d-_-b head ~> hr_memory_read_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_HEAD) // >_<
+    fr d-_-b tail ~> hr_memory_read_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_TAIL) // >_<
+    fr d-_-b next_head ~> (head +_+ 1) %_% VIRTIO_INPUT_RING_CAP >_<
+
+    vibe next_head =_= tail {uwu}
+        cooked 0 >_< ~//~ Buffer full
+    {owo}
+
+    fr d-_-b entry_addr ~> MEM_VIRTIO_INPUT_RING_BUF +_+ (head *_* 16) >_<
+    hr_memory_write_u32 entry_addr / ev_type // >_<
+    hr_memory_write_u32 (entry_addr +_+ 4) / ev_code // >_<
+    hr_memory_write_u32 (entry_addr +_+ 8) / ev_value // >_<
+    hr_memory_write_u32 (entry_addr +_+ 12) / timestamp // >_<
+
+    hr_memory_write_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_HEAD) / next_head // >_<
+    fr d-_-b count ~> hr_memory_read_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_COUNT) // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_COUNT) / count +_+ 1 // >_<
+
+    ~//~ Trigger IED & fiber wake
+    fr d-_-b vec ~> hr_memory_read_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_VECTOR) // >_<
+    vibe vec !_= 0 {uwu}
+        ied_trigger vec / ev_code // >_<
+    {owo}
+
+    cooked 1 >_<
+{owo}
+
+~//~ Pop an event from the VirtIO Input ring buffer into out_buf
+cook virtio_input_pop_event |d-_-b out_buf| ~> d-_-b {uwu}
+    fr d-_-b head ~> hr_memory_read_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_HEAD) // >_<
+    fr d-_-b tail ~> hr_memory_read_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_TAIL) // >_<
+
+    vibe head =_= tail {uwu}
+        cooked 0 >_< ~//~ Ring buffer empty
+    {owo}
+
+    fr d-_-b entry_addr ~> MEM_VIRTIO_INPUT_RING_BUF +_+ (tail *_* 16) >_<
+    fr d-_-b ev_type ~> hr_memory_read_u32 entry_addr // >_<
+    fr d-_-b ev_code ~> hr_memory_read_u32 (entry_addr +_+ 4) // >_<
+    fr d-_-b ev_value ~> hr_memory_read_u32 (entry_addr +_+ 8) // >_<
+    fr d-_-b timestamp ~> hr_memory_read_u32 (entry_addr +_+ 12) // >_<
+
+    vibe out_buf !_= 0 {uwu}
+        hr_memory_write_u32 out_buf / ev_type // >_<
+        hr_memory_write_u32 (out_buf +_+ 4) / ev_code // >_<
+        hr_memory_write_u32 (out_buf +_+ 8) / ev_value // >_<
+        hr_memory_write_u32 (out_buf +_+ 12) / timestamp // >_<
+    {owo}
+
+    fr d-_-b next_tail ~> (tail +_+ 1) %_% VIRTIO_INPUT_RING_CAP >_<
+    hr_memory_write_u32 (MEM_VIRTIO_INPUT_STATE +_+ VINPUT_OFF_TAIL) / next_tail // >_<
+
+    cooked 1 >_<
+{owo}
+

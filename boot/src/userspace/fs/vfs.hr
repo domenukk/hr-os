@@ -1,0 +1,719 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  userspace/fs/vfs.hr — Virtual Filesystem layer
+~//~  Provides a uniform file API (open/read/write/close/stat/seek/readdir)
+~//~  with directory/mode/NoFatChain/whence enforcement over ExFAT.
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b MEM_VFS_FD_TABLE  ~> 8585216 >_<
+og d-_-b VFS_FD_ENTRY_SIZE ~> 32 >_<
+og d-_-b VFS_MAX_FDS       ~> 32 >_<
+
+~//~ VFS FD Field Offsets
+og d-_-b VFS_FD_STATE_OFFSET         ~> 0 >_<
+og d-_-b VFS_FD_FS_TYPE_OFFSET       ~> 4 >_<
+og d-_-b VFS_FD_FIRST_CLUSTER_OFFSET ~> 8 >_<
+og d-_-b VFS_FD_FILE_SIZE_OFFSET     ~> 12 >_<
+og d-_-b VFS_FD_CURSOR_OFFSET        ~> 16 >_<
+og d-_-b VFS_FD_FLAGS_OFFSET         ~> 20 >_<
+og d-_-b VFS_FD_DIR_CLUSTER_OFFSET   ~> 24 >_<
+og d-_-b VFS_FD_STREAM_OFFSET_OFFSET ~> 28 >_<
+
+~//~ POSIX open() flags (accepted by vfs_open_flags)
+og d-_-b VFS_O_RDONLY  ~> 0 >_<
+og d-_-b VFS_O_WRONLY  ~> 1 >_<
+og d-_-b VFS_O_RDWR    ~> 2 >_<
+og d-_-b VFS_O_ACCMODE ~> 3 >_<
+og d-_-b VFS_O_CREAT   ~> 64 >_<
+og d-_-b VFS_O_TRUNC   ~> 512 >_<
+og d-_-b VFS_O_APPEND  ~> 1024 >_<
+
+~//~ Internal VFS FD permission & metadata flags (stored at VFS_FD_FLAGS_OFFSET)
+og d-_-b VFS_PERM_READ        ~> 1 >_<
+og d-_-b VFS_PERM_WRITE       ~> 2 >_<
+og d-_-b VFS_PERM_APPEND      ~> 4 >_<
+og d-_-b VFS_PERM_IS_DIR      ~> 16 >_<
+og d-_-b VFS_PERM_NOFATCHAIN  ~> 32 >_<
+og d-_-b VFS_PERM_RO_ATTR     ~> 64 >_<
+
+~//~ VFS Stat Field Offsets
+og d-_-b VFS_STAT_SIZE_OFFSET     ~> 0 >_<
+og d-_-b VFS_STAT_ATTRS_OFFSET    ~> 4 >_<
+og d-_-b VFS_STAT_FS_TYPE_OFFSET  ~> 8 >_<
+og d-_-b VFS_STAT_RESERVED_OFFSET ~> 12 >_<
+
+~//~ VFS FD states
+og d-_-b VFS_FD_FREE ~> 0 >_<
+og d-_-b VFS_FD_OPEN ~> 1 >_<
+
+~//~ Filesystem types
+og d-_-b VFS_FS_NONE  ~> 0 >_<
+og d-_-b VFS_FS_EXFAT ~> 1 >_<
+og d-_-b VFS_FS_RAMFS ~> 2 >_<
+
+~//~ Mount state (at MEM_VFS_MOUNT, 16 bytes)
+og d-_-b MEM_VFS_MOUNT ~> 8586240 >_<
+
+~//~ Seek constants
+og d-_-b SEEK_SET         ~> 0 >_<
+og d-_-b SEEK_CUR         ~> 1 >_<
+og d-_-b SEEK_END         ~> 2 >_<
+og d-_-b VFS_MAX_FILE_POS ~> 1073741824 >_<
+
+~//~ Read directory constants
+og d-_-b VFS_DIRENT_SIZE         ~> 64 >_<
+og d-_-b VFS_READDIR_MAX_ENTRIES ~> 375 >_<
+og d-_-b VFS_READDIR_MAX_BYTES   ~> 24000 >_<
+
+jailbreak {{rust}} {uwu}
+    cook hr_memory_write_u8 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u8 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u32 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u32 |d-_-b addr| ~> d-_-b >_<
+{owo}
+
+cook vfs_fd_addr |d-_-b fd| ~> d-_-b {uwu}
+    cooked MEM_VFS_FD_TABLE +_+ fd *_* VFS_FD_ENTRY_SIZE >_<
+{owo}
+
+cook vfs_is_root_path |d-_-b path_ptr| ~> d-_-b {uwu}
+    vibe path_ptr <=3 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    jk d-_-b p ~> 0 >_<
+    doomscroll (hr_memory_read_u8 (path_ptr +_+ p) //) =_= 47 {uwu}
+        p ~> p +_+ 1 >_<
+    {owo}
+    vibe (hr_memory_read_u8 (path_ptr +_+ p) //) =_= 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook vfs_strip_leading_slashes |d-_-b path_ptr| ~> d-_-b {uwu}
+    jk d-_-b cur ~> path_ptr >_<
+    doomscroll (hr_memory_read_u8 cur //) =_= 47 {uwu}
+        cur ~> cur +_+ 1 >_<
+    {owo}
+    cooked cur >_<
+{owo}
+
+cook vfs_init || {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 VFS_MAX_FDS {uwu}
+        fr d-_-b addr ~> vfs_fd_addr i // >_<
+        hr_memory_write_u32 addr +_+ VFS_FD_STATE_OFFSET / VFS_FD_FREE // >_<
+        hr_memory_write_u32 addr +_+ VFS_FD_FS_TYPE_OFFSET / VFS_FS_NONE // >_<
+        hr_memory_write_u32 addr +_+ VFS_FD_FIRST_CLUSTER_OFFSET / 0 // >_<
+        hr_memory_write_u32 addr +_+ VFS_FD_FILE_SIZE_OFFSET / 0 // >_<
+        hr_memory_write_u32 addr +_+ VFS_FD_CURSOR_OFFSET / 0 // >_<
+        hr_memory_write_u32 addr +_+ VFS_FD_FLAGS_OFFSET / 0 // >_<
+        hr_memory_write_u32 addr +_+ VFS_FD_DIR_CLUSTER_OFFSET / 0 // >_<
+        hr_memory_write_u32 addr +_+ VFS_FD_STREAM_OFFSET_OFFSET / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    hr_memory_write_u32 MEM_VFS_MOUNT / 0 // >_<
+    hr_memory_write_u32 MEM_VFS_MOUNT +_+ 4 / VFS_FS_NONE // >_<
+{owo}
+
+cook vfs_mount_exfat || ~> d-_-b {uwu}
+    hr_memory_write_u32 MEM_VFS_MOUNT / 0 // >_<
+    hr_memory_write_u32 (MEM_VFS_MOUNT +_+ 4) / VFS_FS_NONE // >_<
+    fr d-_-b read_result ~> blk_read_sector 0 / MEM_EXFAT_SECTOR // >_<
+    vibe read_result !_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b parse_result ~> exfat_parse_boot_sector MEM_EXFAT_SECTOR // >_<
+    vibe parse_result !_= 0 {uwu}
+        cooked parse_result >_<
+    {owo}
+    hr_memory_write_u32 MEM_VFS_MOUNT / 1 // >_<
+    hr_memory_write_u32 MEM_VFS_MOUNT +_+ 4 / VFS_FS_EXFAT // >_<
+    cooked 0 >_<
+{owo}
+
+cook vfs_unmount || ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 VFS_MAX_FDS {uwu}
+        fr d-_-b addr ~> vfs_fd_addr i // >_<
+        hr_memory_write_u32 addr / VFS_FD_FREE // >_<
+        hr_memory_write_u32 (addr +_+ VFS_FD_FLAGS_OFFSET) / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    hr_memory_write_u32 MEM_VFS_MOUNT / 0 // >_<
+    hr_memory_write_u32 MEM_VFS_MOUNT +_+ 4 / VFS_FS_NONE // >_<
+    cooked 0 >_<
+{owo}
+
+cook vfs_is_mounted || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_VFS_MOUNT // >_<
+{owo}
+
+cook vfs_alloc_fd || ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 VFS_MAX_FDS {uwu}
+        fr d-_-b addr ~> vfs_fd_addr i // >_<
+        fr d-_-b state ~> hr_memory_read_u32 addr // >_<
+        vibe state =_= VFS_FD_FREE {uwu}
+            cooked i >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 24) >_< ~//~ EMFILE
+{owo}
+
+~//~ ── Open file with explicit POSIX access mode & flags ──────────
+cook vfs_open_flags |d-_-b path_ptr, d-_-b open_flags| ~> d-_-b {uwu}
+    vibe (vfs_is_mounted //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe path_ptr <=3 0 {uwu}
+        cooked (0 -_- 14) >_<
+    {owo}
+    fr d-_-b acc ~> open_flags &> VFS_O_ACCMODE >_<
+    vibe acc =_= 3 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    jk d-_-b want_read ~> 0 >_<
+    jk d-_-b want_write ~> 0 >_<
+    vibe (acc =_= VFS_O_RDONLY) ||> (acc =_= VFS_O_RDWR) {uwu}
+        want_read ~> 1 >_<
+    {owo}
+    vibe (acc =_= VFS_O_WRONLY) ||> (acc =_= VFS_O_RDWR) {uwu}
+        want_write ~> 1 >_<
+    {owo}
+    vibe ((open_flags &> VFS_O_TRUNC) !_= 0) &&> (want_write =_= 0) {uwu}
+        cooked (0 -_- 13) >_< ~//~ EACCES: O_TRUNC on O_RDONLY
+    {owo}
+
+    ~//~ Root path "/" is a directory
+    vibe (vfs_is_root_path path_ptr //) =_= 1 {uwu}
+        vibe (hr_memory_read_u8 path_ptr //) !_= 47 {uwu}
+            cooked (0 -_- 22) >_<
+        {owo}
+        vibe (want_write !_= 0) ||> ((open_flags &> (VFS_O_TRUNC |> VFS_O_CREAT)) !_= 0) {uwu}
+            cooked (0 -_- 21) >_< ~//~ EISDIR
+        {owo}
+        fr d-_-b rfd ~> vfs_alloc_fd // >_<
+        vibe rfd <3 0 {uwu} cooked rfd >_< {owo}
+        fr d-_-b raddr ~> vfs_fd_addr rfd // >_<
+        hr_memory_write_u32 raddr +_+ VFS_FD_STATE_OFFSET / VFS_FD_OPEN // >_<
+        hr_memory_write_u32 raddr +_+ VFS_FD_FS_TYPE_OFFSET / VFS_FS_EXFAT // >_<
+        hr_memory_write_u32 raddr +_+ VFS_FD_FIRST_CLUSTER_OFFSET / (exfat_get_root_cluster //) // >_<
+        hr_memory_write_u32 raddr +_+ VFS_FD_FILE_SIZE_OFFSET / 0 // >_<
+        hr_memory_write_u32 raddr +_+ VFS_FD_CURSOR_OFFSET / 0 // >_<
+        hr_memory_write_u32 raddr +_+ VFS_FD_FLAGS_OFFSET / VFS_PERM_IS_DIR // >_<
+        hr_memory_write_u32 raddr +_+ VFS_FD_DIR_CLUSTER_OFFSET / 0 // >_<
+        hr_memory_write_u32 raddr +_+ VFS_FD_STREAM_OFFSET_OFFSET / 0 // >_<
+        cooked rfd >_<
+    {owo}
+
+    fr d-_-b name_ptr ~> vfs_strip_leading_slashes path_ptr // >_<
+    jk d-_-b find_result ~> exfat_find_file name_ptr // >_<
+    vibe find_result !_= 0 {uwu}
+        vibe (find_result =_= (0 -_- 20)) ||> (find_result =_= (0 -_- 22)) {uwu}
+            cooked find_result >_<
+        {owo}
+        vibe (open_flags &> VFS_O_CREAT) !_= 0 {uwu}
+            hr_memory_write_u8 MEM_EXFAT_SECTOR / 0 // >_<
+            fr d-_-b cr_rc ~> exfat_write_file name_ptr / MEM_EXFAT_SECTOR / 0 // >_<
+            vibe cr_rc !_= 0 {uwu}
+                cooked cr_rc >_<
+            {owo}
+            find_result ~> exfat_find_file name_ptr // >_<
+            vibe find_result !_= 0 {uwu}
+                cooked find_result >_<
+            {owo}
+        {owo} mid {uwu}
+            cooked (0 -_- 2) >_<
+        {owo}
+    {owo}
+
+    vibe (hr_memory_read_u32 MEM_EXFAT_DIRENT //) =_= 0 {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+
+    fr d-_-b file_attrs ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 12 // >_<
+    vibe (file_attrs &> EXFAT_ATTR_DIRECTORY) !_= 0 {uwu}
+        vibe (want_write !_= 0) ||> ((open_flags &> (VFS_O_TRUNC |> VFS_O_CREAT)) !_= 0) {uwu}
+            cooked (0 -_- 21) >_< ~//~ EISDIR: cannot open directory for writing/truncation
+        {owo}
+        fr d-_-b dfd ~> vfs_alloc_fd // >_<
+        vibe dfd <3 0 {uwu} cooked dfd >_< {owo}
+        fr d-_-b daddr ~> vfs_fd_addr dfd // >_<
+        hr_memory_write_u32 daddr +_+ VFS_FD_STATE_OFFSET / VFS_FD_OPEN // >_<
+        hr_memory_write_u32 daddr +_+ VFS_FD_FS_TYPE_OFFSET / VFS_FS_EXFAT // >_<
+        hr_memory_write_u32 daddr +_+ VFS_FD_FIRST_CLUSTER_OFFSET / (hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 4 //) // >_<
+        hr_memory_write_u32 daddr +_+ VFS_FD_FILE_SIZE_OFFSET / 0 // >_<
+        hr_memory_write_u32 daddr +_+ VFS_FD_CURSOR_OFFSET / 0 // >_<
+        hr_memory_write_u32 daddr +_+ VFS_FD_FLAGS_OFFSET / VFS_PERM_IS_DIR // >_<
+        hr_memory_write_u32 daddr +_+ VFS_FD_DIR_CLUSTER_OFFSET / (hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 20 //) // >_<
+        hr_memory_write_u32 daddr +_+ VFS_FD_STREAM_OFFSET_OFFSET / (hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 24 //) // >_<
+        cooked dfd >_<
+    {owo}
+
+    vibe ((file_attrs &> EXFAT_ATTR_READONLY) !_= 0) &&> (want_write !_= 0) {uwu}
+        cooked (0 -_- 13) >_< ~//~ EACCES: read-only file
+    {owo}
+
+    vibe (open_flags &> VFS_O_TRUNC) !_= 0 {uwu}
+        fr d-_-b tr_rc ~> exfat_truncate name_ptr / 0 // >_<
+        vibe tr_rc !_= 0 {uwu}
+            cooked tr_rc >_<
+        {owo}
+        vibe (exfat_find_file name_ptr //) !_= 0 {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+    {owo}
+
+    fr d-_-b fd ~> vfs_alloc_fd // >_<
+    vibe fd <3 0 {uwu}
+        cooked fd >_<
+    {owo}
+
+    jk d-_-b fd_perms ~> 0 >_<
+    vibe want_read !_= 0 {uwu} fd_perms ~> fd_perms |> VFS_PERM_READ >_< {owo}
+    vibe want_write !_= 0 {uwu} fd_perms ~> fd_perms |> VFS_PERM_WRITE >_< {owo}
+    vibe (open_flags &> VFS_O_APPEND) !_= 0 {uwu} fd_perms ~> fd_perms |> VFS_PERM_APPEND >_< {owo}
+    fr d-_-b sflags ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 28 // >_<
+    vibe (sflags &> EXFAT_STREAM_NO_FAT_CHAIN) !_= 0 {uwu}
+        fd_perms ~> fd_perms |> VFS_PERM_NOFATCHAIN >_<
+    {owo}
+    vibe (file_attrs &> EXFAT_ATTR_READONLY) !_= 0 {uwu}
+        fd_perms ~> fd_perms |> VFS_PERM_RO_ATTR >_<
+    {owo}
+
+    fr d-_-b addr ~> vfs_fd_addr fd // >_<
+    fr d-_-b file_cluster ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 4 // >_<
+    fr d-_-b file_size ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 8 // >_<
+    fr d-_-b dir_cluster ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 20 // >_<
+    fr d-_-b stream_offset ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 24 // >_<
+    hr_memory_write_u32 addr +_+ VFS_FD_STATE_OFFSET / VFS_FD_OPEN // >_<
+    hr_memory_write_u32 addr +_+ VFS_FD_FS_TYPE_OFFSET / VFS_FS_EXFAT // >_<
+    hr_memory_write_u32 addr +_+ VFS_FD_FIRST_CLUSTER_OFFSET / file_cluster // >_<
+    hr_memory_write_u32 addr +_+ VFS_FD_FILE_SIZE_OFFSET / file_size // >_<
+    hr_memory_write_u32 addr +_+ VFS_FD_CURSOR_OFFSET / 0 // >_<
+    hr_memory_write_u32 addr +_+ VFS_FD_FLAGS_OFFSET / fd_perms // >_<
+    hr_memory_write_u32 addr +_+ VFS_FD_DIR_CLUSTER_OFFSET / dir_cluster // >_<
+    hr_memory_write_u32 addr +_+ VFS_FD_STREAM_OFFSET_OFFSET / stream_offset // >_<
+
+    cooked fd >_<
+{owo}
+
+~//~ ── Open a regular file by path (R/W for normal files, R/O for read-only, -EISDIR for dirs) ──
+cook vfs_open |d-_-b path_ptr| ~> d-_-b {uwu}
+    fr d-_-b rc ~> vfs_open_flags path_ptr / VFS_O_RDWR // >_<
+    vibe rc =_= (0 -_- 13) {uwu}
+        cooked vfs_open_flags path_ptr / VFS_O_RDONLY // >_<
+    {owo}
+    cooked rc >_<
+{owo}
+
+~//~ ── Read from a file descriptor ────────────────────────────────
+cook vfs_read |d-_-b fd, d-_-b buf_ptr, d-_-b count| ~> d-_-b {uwu}
+    vibe (fd <3 0) ||> (fd <=/3 VFS_MAX_FDS) {uwu}
+        cooked (0 -_- 9) >_<
+    {owo}
+    fr d-_-b addr ~> vfs_fd_addr fd // >_<
+    vibe (hr_memory_read_u32 addr //) !_= VFS_FD_OPEN {uwu}
+        cooked (0 -_- 9) >_<
+    {owo}
+    fr d-_-b flags ~> hr_memory_read_u32 (addr +_+ VFS_FD_FLAGS_OFFSET) // >_<
+    vibe (flags &> VFS_PERM_IS_DIR) !_= 0 {uwu}
+        cooked (0 -_- 21) >_< ~//~ EISDIR: cannot read() a directory
+    {owo}
+    vibe (flags &> VFS_PERM_READ) =_= 0 {uwu}
+        cooked (0 -_- 9) >_< ~//~ EBADF: opened O_WRONLY
+    {owo}
+    vibe count <3 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe count =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe buf_ptr <=3 0 {uwu}
+        cooked (0 -_- 14) >_<
+    {owo}
+
+    fr d-_-b file_size ~> hr_memory_read_u32 addr +_+ 12 // >_<
+    fr d-_-b cursor ~> hr_memory_read_u32 addr +_+ 16 // >_<
+    vibe cursor <=/3 file_size {uwu}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b available ~> file_size -_- cursor >_<
+    jk d-_-b to_read ~> count >_<
+    vibe to_read </3 available {uwu}
+        to_read ~> available >_<
+    {owo}
+
+    fr d-_-b first_cluster ~> hr_memory_read_u32 addr +_+ 8 // >_<
+    fr d-_-b no_fat_chain ~> flags &> VFS_PERM_NOFATCHAIN >_<
+    fr d-_-b bpc ~> exfat_get_bytes_per_cluster // >_<
+    vibe bpc <=3 0 {uwu}
+        cooked (0 -_- 5) >_<
+    {owo}
+    fr d-_-b max_clusters ~> (exfat_get_cluster_count //) +_+ 1 >_<
+
+    jk d-_-b cur_cluster ~> first_cluster >_<
+    jk d-_-b skip_bytes ~> cursor >_<
+    jk d-_-b steps ~> 0 >_<
+
+    vibe no_fat_chain !_= 0 {uwu}
+        fr d-_-b skip_cl ~> cursor /_/ bpc >_<
+        vibe skip_cl </3 max_clusters {uwu} cooked (0 -_- 5) >_< {owo}
+        cur_cluster ~> first_cluster +_+ skip_cl >_<
+        skip_bytes ~> cursor %_% bpc >_<
+        steps ~> skip_cl >_<
+    {owo} mid {uwu}
+        doomscroll skip_bytes <=/3 bpc {uwu}
+            vibe cur_cluster <=/3 0xFFFFFFF8 {uwu}
+                cooked 0 >_<
+            {owo}
+            vibe ((exfat_valid_cluster cur_cluster //) =_= 0) ||> (cur_cluster =_= EXFAT_FAT_BAD) ||> (steps </3 max_clusters) {uwu}
+                cooked (0 -_- 5) >_<
+            {owo}
+            fr d-_-b next_skip ~> exfat_get_next_cluster cur_cluster // >_<
+            vibe next_skip =_= cur_cluster {uwu}
+                cooked (0 -_- 5) >_<
+            {owo}
+            cur_cluster ~> next_skip >_<
+            skip_bytes ~> skip_bytes -_- bpc >_<
+            steps ~> steps +_+ 1 >_<
+        {owo}
+    {owo}
+
+    jk d-_-b bytes_read ~> 0 >_<
+    doomscroll bytes_read <3 to_read {uwu}
+        vibe (no_fat_chain =_= 0) &&> (cur_cluster <=/3 0xFFFFFFF8) {uwu}
+            hr_memory_write_u32 addr +_+ 16 / cursor +_+ bytes_read // >_<
+            cooked bytes_read >_<
+        {owo}
+        vibe ((exfat_valid_cluster cur_cluster //) =_= 0) ||> (cur_cluster =_= EXFAT_FAT_BAD) ||> (steps </3 max_clusters) {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+
+        fr d-_-b rd_result ~> exfat_read_cluster cur_cluster / MEM_EXFAT_CLUST // >_<
+        vibe rd_result <3 0 {uwu}
+            vibe bytes_read </3 0 {uwu}
+                hr_memory_write_u32 addr +_+ 16 / cursor +_+ bytes_read // >_<
+                cooked bytes_read >_<
+            {owo}
+            cooked (0 -_- 5) >_<
+        {owo}
+
+        fr d-_-b avail_in_cluster ~> bpc -_- skip_bytes >_<
+        fr d-_-b remaining ~> to_read -_- bytes_read >_<
+        jk d-_-b copy_len ~> avail_in_cluster >_<
+        vibe copy_len </3 remaining {uwu}
+            copy_len ~> remaining >_<
+        {owo}
+
+        jk d-_-b ci ~> 0 >_<
+        doomscroll ci <3 copy_len {uwu}
+            fr d-_-b b ~> hr_memory_read_u8 MEM_EXFAT_CLUST +_+ skip_bytes +_+ ci // >_<
+            hr_memory_write_u8 buf_ptr +_+ bytes_read +_+ ci / b // >_<
+            ci ~> ci +_+ 1 >_<
+        {owo}
+
+        bytes_read ~> bytes_read +_+ copy_len >_<
+        skip_bytes ~> 0 >_<
+        vibe bytes_read <3 to_read {uwu}
+            vibe no_fat_chain !_= 0 {uwu}
+                cur_cluster ~> cur_cluster +_+ 1 >_<
+            {owo} mid {uwu}
+                fr d-_-b next_cl ~> exfat_get_next_cluster cur_cluster // >_<
+                vibe next_cl =_= cur_cluster {uwu}
+                    cooked (0 -_- 5) >_<
+                {owo}
+                cur_cluster ~> next_cl >_<
+            {owo}
+        {owo}
+        steps ~> steps +_+ 1 >_<
+    {owo}
+
+    hr_memory_write_u32 addr +_+ 16 / cursor +_+ bytes_read // >_<
+    cooked bytes_read >_<
+{owo}
+
+~//~ ── Write to a file descriptor ─────────────────────────────────
+cook vfs_write |d-_-b fd, d-_-b buf_ptr, d-_-b count| ~> d-_-b {uwu}
+    vibe (fd <3 0) ||> (fd <=/3 VFS_MAX_FDS) {uwu}
+        cooked (0 -_- 9) >_<
+    {owo}
+    fr d-_-b addr ~> vfs_fd_addr fd // >_<
+    vibe (hr_memory_read_u32 addr //) !_= VFS_FD_OPEN {uwu}
+        cooked (0 -_- 9) >_<
+    {owo}
+    fr d-_-b flags ~> hr_memory_read_u32 (addr +_+ VFS_FD_FLAGS_OFFSET) // >_<
+    vibe (flags &> VFS_PERM_IS_DIR) !_= 0 {uwu}
+        cooked (0 -_- 21) >_< ~//~ EISDIR
+    {owo}
+    vibe (flags &> VFS_PERM_RO_ATTR) !_= 0 {uwu}
+        cooked (0 -_- 13) >_< ~//~ EACCES: read-only file
+    {owo}
+    vibe (flags &> VFS_PERM_WRITE) =_= 0 {uwu}
+        cooked (0 -_- 9) >_< ~//~ EBADF: opened O_RDONLY
+    {owo}
+    vibe count <3 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe count =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe buf_ptr <=3 0 {uwu}
+        cooked (0 -_- 14) >_<
+    {owo}
+
+    fr d-_-b fs_type ~> hr_memory_read_u32 addr +_+ 4 // >_<
+    vibe fs_type !_= VFS_FS_EXFAT {uwu}
+        cooked (0 -_- 3) >_<
+    {owo}
+
+    fr d-_-b first_cluster ~> hr_memory_read_u32 addr +_+ 8 // >_<
+    fr d-_-b file_size ~> hr_memory_read_u32 addr +_+ 12 // >_<
+    jk d-_-b cursor ~> hr_memory_read_u32 addr +_+ 16 // >_<
+    vibe (flags &> VFS_PERM_APPEND) !_= 0 {uwu}
+        cursor ~> file_size >_<
+    {owo}
+    vibe count </3 (VFS_MAX_FILE_POS -_- cursor) {uwu}
+        cooked (0 -_- 27) >_< ~//~ EFBIG
+    {owo}
+    fr d-_-b dir_cluster ~> hr_memory_read_u32 addr +_+ 24 // >_<
+    fr d-_-b stream_offset ~> hr_memory_read_u32 addr +_+ 28 // >_<
+
+    fr d-_-b bytes_written ~> exfat_write_in_place first_cluster / cursor / buf_ptr / count / dir_cluster / stream_offset / file_size // >_<
+    vibe bytes_written <3 0 {uwu}
+        cooked bytes_written >_<
+    {owo}
+
+    ~//~ exfat_write_in_place materializes NoFatChain into FAT chain
+    vibe (flags &> VFS_PERM_NOFATCHAIN) !_= 0 {uwu}
+        hr_memory_write_u32 (addr +_+ VFS_FD_FLAGS_OFFSET) / (flags &> (4294967295 ^> VFS_PERM_NOFATCHAIN)) // >_<
+    {owo}
+
+    hr_memory_write_u32 addr +_+ 16 / (cursor +_+ bytes_written) // >_<
+
+    fr d-_-b new_first_cluster ~> exfat_get_found_cluster // >_<
+    vibe new_first_cluster !_= 0 {uwu}
+        hr_memory_write_u32 addr +_+ 8 / new_first_cluster // >_<
+    {owo}
+
+    fr d-_-b new_size ~> exfat_get_found_size // >_<
+    vibe new_size </3 file_size {uwu}
+        hr_memory_write_u32 addr +_+ 12 / new_size // >_<
+    {owo}
+
+    cooked bytes_written >_<
+{owo}
+
+~//~ ── Close a file descriptor ────────────────────────────────────
+cook vfs_close |d-_-b fd| ~> d-_-b {uwu}
+    vibe (fd <3 0) ||> (fd <=/3 VFS_MAX_FDS) {uwu}
+        cooked (0 -_- 9) >_<
+    {owo}
+    fr d-_-b addr ~> vfs_fd_addr fd // >_<
+    vibe (hr_memory_read_u32 addr //) !_= VFS_FD_OPEN {uwu}
+        cooked (0 -_- 9) >_<
+    {owo}
+    hr_memory_write_u32 addr / VFS_FD_FREE // >_<
+    hr_memory_write_u32 addr +_+ 4 / VFS_FS_NONE // >_<
+    hr_memory_write_u32 addr +_+ 8 / 0 // >_<
+    hr_memory_write_u32 addr +_+ 12 / 0 // >_<
+    hr_memory_write_u32 addr +_+ 16 / 0 // >_<
+    hr_memory_write_u32 addr +_+ 20 / 0 // >_<
+    hr_memory_write_u32 addr +_+ 24 / 0 // >_<
+    hr_memory_write_u32 addr +_+ 28 / 0 // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Stat a file or directory by path ───────────────────────────
+cook vfs_stat |d-_-b path_ptr, d-_-b stat_ptr| ~> d-_-b {uwu}
+    vibe (vfs_is_mounted //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (path_ptr <=3 0) ||> (stat_ptr <=3 0) {uwu}
+        cooked (0 -_- 14) >_<
+    {owo}
+    vibe (vfs_is_root_path path_ptr //) =_= 1 {uwu}
+        vibe (hr_memory_read_u8 path_ptr //) !_= 47 {uwu}
+            cooked (0 -_- 22) >_<
+        {owo}
+        hr_memory_write_u32 stat_ptr / 0 // >_<
+        hr_memory_write_u32 stat_ptr +_+ 4 / EXFAT_ATTR_DIRECTORY // >_<
+        hr_memory_write_u32 stat_ptr +_+ 8 / VFS_FS_EXFAT // >_<
+        hr_memory_write_u32 stat_ptr +_+ 12 / 0 // >_<
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b name_ptr ~> vfs_strip_leading_slashes path_ptr // >_<
+    fr d-_-b find_result ~> exfat_find_file name_ptr // >_<
+    vibe find_result !_= 0 {uwu}
+        vibe (find_result =_= (0 -_- 20)) ||> (find_result =_= (0 -_- 22)) {uwu}
+            cooked find_result >_<
+        {owo}
+        cooked (0 -_- 2) >_<
+    {owo}
+    vibe (hr_memory_read_u32 MEM_EXFAT_DIRENT //) =_= 0 {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+
+    hr_memory_write_u32 stat_ptr / (hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 8 //) // >_<
+    hr_memory_write_u32 stat_ptr +_+ 4 / (hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 12 //) // >_<
+    hr_memory_write_u32 stat_ptr +_+ 8 / VFS_FS_EXFAT // >_<
+    hr_memory_write_u32 stat_ptr +_+ 12 / 0 // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Stat an open file descriptor ───────────────────────────────
+cook vfs_fstat |d-_-b fd, d-_-b stat_ptr| ~> d-_-b {uwu}
+    vibe (fd <3 0) ||> (fd <=/3 VFS_MAX_FDS) {uwu}
+        cooked (0 -_- 9) >_<
+    {owo}
+    vibe stat_ptr <=3 0 {uwu}
+        cooked (0 -_- 14) >_<
+    {owo}
+    fr d-_-b addr ~> vfs_fd_addr fd // >_<
+    vibe (hr_memory_read_u32 addr //) !_= VFS_FD_OPEN {uwu}
+        cooked (0 -_- 9) >_<
+    {owo}
+    fr d-_-b fs_type ~> hr_memory_read_u32 addr +_+ 4 // >_<
+    fr d-_-b file_size ~> hr_memory_read_u32 addr +_+ 12 // >_<
+    fr d-_-b flags ~> hr_memory_read_u32 addr +_+ VFS_FD_FLAGS_OFFSET // >_<
+    jk d-_-b attrs ~> 0 >_<
+    vibe (flags &> VFS_PERM_IS_DIR) !_= 0 {uwu} attrs ~> attrs |> EXFAT_ATTR_DIRECTORY >_< {owo}
+    vibe (flags &> VFS_PERM_RO_ATTR) !_= 0 {uwu} attrs ~> attrs |> EXFAT_ATTR_READONLY >_< {owo}
+
+    hr_memory_write_u32 stat_ptr / file_size // >_<
+    hr_memory_write_u32 stat_ptr +_+ 4 / attrs // >_<
+    hr_memory_write_u32 stat_ptr +_+ 8 / fs_type // >_<
+    hr_memory_write_u32 stat_ptr +_+ 12 / 0 // >_<
+    cooked 0 >_<
+{owo}
+
+cook vfs_sync || ~> d-_-b {uwu}
+    vibe (vfs_is_mounted //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    cooked exfat_bcache_sync // >_<
+{owo}
+
+~//~ ── Seek in an open file descriptor (validates whence & bounds) ─
+cook vfs_seek |d-_-b fd, d-_-b offset, d-_-b whence| ~> d-_-b {uwu}
+    vibe (fd <3 0) ||> (fd <=/3 VFS_MAX_FDS) {uwu}
+        cooked (0 -_- 9) >_<
+    {owo}
+    fr d-_-b addr ~> vfs_fd_addr fd // >_<
+    vibe (hr_memory_read_u32 addr //) !_= VFS_FD_OPEN {uwu}
+        cooked (0 -_- 9) >_<
+    {owo}
+    fr d-_-b flags ~> hr_memory_read_u32 (addr +_+ VFS_FD_FLAGS_OFFSET) // >_<
+    vibe (flags &> VFS_PERM_IS_DIR) !_= 0 {uwu}
+        cooked (0 -_- 21) >_< ~//~ EISDIR
+    {owo}
+    vibe (whence !_= SEEK_SET) &&> (whence !_= SEEK_CUR) &&> (whence !_= SEEK_END) {uwu}
+        cooked (0 -_- 22) >_< ~//~ EINVAL: unknown whence
+    {owo}
+    vibe (offset <3 (0 -_- VFS_MAX_FILE_POS)) ||> (offset </3 VFS_MAX_FILE_POS) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+
+    fr d-_-b file_size ~> hr_memory_read_u32 addr +_+ VFS_FD_FILE_SIZE_OFFSET // >_<
+    fr d-_-b cursor ~> hr_memory_read_u32 addr +_+ VFS_FD_CURSOR_OFFSET // >_<
+    jk d-_-b new_cursor ~> offset >_<
+    vibe whence =_= SEEK_CUR {uwu}
+        new_cursor ~> cursor +_+ offset >_<
+    {owo}
+    vibe whence =_= SEEK_END {uwu}
+        new_cursor ~> file_size +_+ offset >_<
+    {owo}
+
+    vibe (new_cursor <3 0) ||> (new_cursor </3 VFS_MAX_FILE_POS) {uwu}
+        cooked (0 -_- 22) >_< ~//~ EINVAL: negative or out-of-range offset
+    {owo}
+
+    hr_memory_write_u32 addr +_+ VFS_FD_CURSOR_OFFSET / new_cursor // >_<
+    cooked new_cursor >_<
+{owo}
+
+cook vfs_mkdir |d-_-b path_ptr| ~> d-_-b {uwu}
+    vibe (vfs_is_mounted //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe path_ptr <=3 0 {uwu}
+        cooked (0 -_- 14) >_<
+    {owo}
+    vibe (vfs_is_root_path path_ptr //) =_= 1 {uwu}
+        cooked (0 -_- 17) >_<
+    {owo}
+    cooked exfat_mkdir (vfs_strip_leading_slashes path_ptr //) // >_<
+{owo}
+
+~//~ ── Read directory entries (honors path_ptr for root & subdirs!) ─
+cook vfs_readdir_bounded |d-_-b path_ptr, d-_-b out_buf, d-_-b max_bytes| ~> d-_-b {uwu}
+    vibe max_bytes <3 VFS_DIRENT_SIZE {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe (vfs_is_mounted //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe out_buf <=3 0 {uwu}
+        cooked (0 -_- 14) >_<
+    {owo}
+    jk d-_-b max_entries ~> max_bytes /_/ VFS_DIRENT_SIZE >_<
+    vibe max_entries </3 VFS_READDIR_MAX_ENTRIES {uwu}
+        max_entries ~> VFS_READDIR_MAX_ENTRIES >_<
+    {owo}
+
+    ~//~ Root directory: NULL, empty "", or "/"
+    vibe (vfs_is_root_path path_ptr //) =_= 1 {uwu}
+        cooked exfat_list_root_dir_bounded out_buf / max_entries // >_<
+    {owo}
+
+    ~//~ Resolve requested subdirectory path and verify EXFAT_ATTR_DIRECTORY
+    fr d-_-b name_ptr ~> vfs_strip_leading_slashes path_ptr // >_<
+    fr d-_-b f_rc ~> exfat_find_file name_ptr // >_<
+    vibe f_rc !_= 0 {uwu}
+        vibe (f_rc =_= (0 -_- 20)) ||> (f_rc =_= (0 -_- 22)) {uwu}
+            cooked f_rc >_<
+        {owo}
+        cooked (0 -_- 2) >_<
+    {owo}
+    fr d-_-b d_attrs ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 12) // >_<
+    vibe (d_attrs &> EXFAT_ATTR_DIRECTORY) =_= 0 {uwu}
+        cooked (0 -_- 20) >_< ~//~ ENOTDIR: target is a regular file
+    {owo}
+    fr d-_-b d_cluster ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 4) // >_<
+    fr d-_-b d_size ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 8) // >_<
+    fr d-_-b d_sflags ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 28) // >_<
+    cooked exfat_list_dir_bounded d_cluster / d_sflags / d_size / out_buf / max_entries // >_<
+{owo}
+
+cook vfs_readdir |d-_-b path_ptr, d-_-b buf_ptr| ~> d-_-b {uwu}
+    cooked vfs_readdir_bounded path_ptr / buf_ptr / VFS_READDIR_MAX_BYTES // >_<
+{owo}
+
+cook vfs_truncate |d-_-b path_ptr, d-_-b new_size| ~> d-_-b {uwu}
+    vibe (vfs_is_mounted //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe path_ptr <=3 0 {uwu}
+        cooked (0 -_- 14) >_<
+    {owo}
+    vibe (vfs_is_root_path path_ptr //) =_= 1 {uwu}
+        cooked (0 -_- 21) >_<
+    {owo}
+    cooked exfat_truncate (vfs_strip_leading_slashes path_ptr //) / new_size // >_<
+{owo}
+
+cook vfs_delete |d-_-b path_ptr| ~> d-_-b {uwu}
+    vibe (vfs_is_mounted //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe path_ptr <=3 0 {uwu}
+        cooked (0 -_- 14) >_<
+    {owo}
+    vibe (vfs_is_root_path path_ptr //) =_= 1 {uwu}
+        cooked (0 -_- 16) >_< ~//~ EBUSY: cannot delete root directory
+    {owo}
+    cooked exfat_delete_file (vfs_strip_leading_slashes path_ptr //) // >_<
+{owo}

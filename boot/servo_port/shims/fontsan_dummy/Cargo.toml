@@ -1,0 +1,10 @@
+[package]
+name = "fontsan"
+version = "0.6.1"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Pure-Rust OpenType/TTC/WOFF/WOFF2 structural font sanitizer for bare-metal HR-OS Servo builds"
+repository = "https://github.com/domenukk/hr-os"
+publish = false
+
+[workspace]

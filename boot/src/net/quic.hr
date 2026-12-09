@@ -1,0 +1,436 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  net/quic.hr — Hardened QUIC Protocol Engine (RFC 9000 / RFC 9369)
+~//~  Full 62-bit varint decoding with overflow-safe bounds, fixed-bit
+~//~  & version validation, 1..4-byte packet number tracking, and
+~//~  bounded ACK/CRYPTO/STREAM frame parsing.
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b QUIC_VARINT_MAX      ~> 4611686018427387903 >_< ~//~ 2^62 - 1 (RFC 9000 §16)
+og d-_-b QUIC_FIXED_BIT       ~> 64 >_<                  ~//~ 0x40 mandatory fixed bit
+og d-_-b QUIC_VERSION_1       ~> 1 >_<                   ~//~ 0x00000001 (RFC 9000)
+og d-_-b QUIC_VERSION_2       ~> 1798521807 >_<          ~//~ 0x6B3343CF (RFC 9369)
+og d-_-b QUIC_MAX_ACK_RANGES  ~> 256 >_<
+og d-_-b QUIC_MAX_FRAMES      ~> 512 >_<
+og d-_-b QUIC_OFF_LARGEST_PN  ~> 72 >_<
+og d-_-b QUIC_OFF_HAS_PN      ~> 80 >_<
+
+cook quic_init || ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 (MAX_QUIC_CONNS *_* QUIC_CONN_SIZE) {uwu}
+        hr_memory_write_u32 (MEM_QUIC_CONN_TABLE +_+ i) / 0 // >_<
+        i ~> i +_+ 4 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── RFC 9000 §16 Full 62-Bit Variable-Length Integer Decoder ─────
+cook quic_read_varint_len |d-_-b buf, d-_-b offset| ~> d-_-b {uwu}
+    fr d-_-b b0 ~> hr_memory_read_u8 (buf +_+ offset) // >_<
+    fr d-_-b prefix ~> (b0 <>> 6) &> 3 >_<
+    vibe prefix =_= 0 {uwu} cooked 1 >_< {owo}
+    vibe prefix =_= 1 {uwu} cooked 2 >_< {owo}
+    vibe prefix =_= 2 {uwu} cooked 4 >_< {owo}
+    cooked 8 >_<
+{owo}
+
+cook quic_read_varint_val |d-_-b buf, d-_-b offset| ~> d-_-b {uwu}
+    fr d-_-b b0 ~> hr_memory_read_u8 (buf +_+ offset) // >_<
+    fr d-_-b prefix ~> (b0 <>> 6) &> 3 >_<
+    vibe prefix =_= 0 {uwu} cooked b0 &> 63 >_< {owo}
+    vibe prefix =_= 1 {uwu}
+        fr d-_-b b1 ~> hr_memory_read_u8 (buf +_+ offset +_+ 1) // >_<
+        cooked ((b0 &> 63) <<> 8) |> b1 >_<
+    {owo}
+    vibe prefix =_= 2 {uwu}
+        fr d-_-b b1 ~> hr_memory_read_u8 (buf +_+ offset +_+ 1) // >_<
+        fr d-_-b b2 ~> hr_memory_read_u8 (buf +_+ offset +_+ 2) // >_<
+        fr d-_-b b3 ~> hr_memory_read_u8 (buf +_+ offset +_+ 3) // >_<
+        cooked ((b0 &> 63) <<> 24) |> (b1 <<> 16) |> (b2 <<> 8) |> b3 >_<
+    {owo}
+    fr d-_-b hi ~> (((b0 &> 63) <<> 24) |> ((hr_memory_read_u8 (buf +_+ offset +_+ 1) //) <<> 16) |> ((hr_memory_read_u8 (buf +_+ offset +_+ 2) //) <<> 8) |> (hr_memory_read_u8 (buf +_+ offset +_+ 3) //)) >_<
+    fr d-_-b lo ~> (((hr_memory_read_u8 (buf +_+ offset +_+ 4) //) <<> 24) |> ((hr_memory_read_u8 (buf +_+ offset +_+ 5) //) <<> 16) |> ((hr_memory_read_u8 (buf +_+ offset +_+ 6) //) <<> 8) |> (hr_memory_read_u8 (buf +_+ offset +_+ 7) //)) &> 4294967295 >_<
+    cooked (hi <<> 32) |> lo >_<
+{owo}
+
+~//~ ── RFC 9000 Appendix A.3 62-Bit Packet Number Reconstruction ────
+cook quic_decode_packet_number |d-_-b truncated_pn, d-_-b pn_len, d-_-b max_pn| ~> d-_-b {uwu}
+    vibe (pn_len <3 1) ||> (pn_len </3 4) ||> (max_pn <3 (0 -_- 1)) ||> (max_pn <=/3 QUIC_VARINT_MAX) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b expected_pn ~> max_pn +_+ 1 >_<
+    fr d-_-b pn_win ~> 1 <<> (pn_len *_* 8) >_<
+    fr d-_-b pn_hwin ~> pn_win <>> 1 >_<
+    fr d-_-b pn_mask ~> pn_win -_- 1 >_<
+    fr d-_-b candidate_pn ~> (expected_pn &> (~>~ pn_mask)) |> (truncated_pn &> pn_mask) >_<
+
+    vibe (expected_pn </3 pn_hwin) &&> (candidate_pn <=3 (expected_pn -_- pn_hwin)) &&> (candidate_pn <=3 (QUIC_VARINT_MAX -_- pn_win)) {uwu}
+        cooked candidate_pn +_+ pn_win >_<
+    {owo}
+    vibe (candidate_pn <=3 (QUIC_VARINT_MAX -_- pn_hwin)) &&> (candidate_pn </3 (expected_pn +_+ pn_hwin)) &&> (candidate_pn <=/3 pn_win) {uwu}
+        cooked candidate_pn -_- pn_win >_<
+    {owo}
+    cooked candidate_pn >_<
+{owo}
+
+cook quic_is_long_header |d-_-b buf| ~> d-_-b {uwu}
+    vibe ((hr_memory_read_u8 buf //) &> QUIC_HEADER_FORM_LONG) !_= 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook quic_get_long_header_type |d-_-b buf| ~> d-_-b {uwu}
+    cooked (hr_memory_read_u8 buf //) &> QUIC_LONG_HEADER_TYPE_MASK >_<
+{owo}
+
+cook quic_get_version |d-_-b buf| ~> d-_-b {uwu}
+    fr d-_-b b1 ~> hr_memory_read_u8 (buf +_+ 1) // >_<
+    fr d-_-b b2 ~> hr_memory_read_u8 (buf +_+ 2) // >_<
+    fr d-_-b b3 ~> hr_memory_read_u8 (buf +_+ 3) // >_<
+    fr d-_-b b4 ~> hr_memory_read_u8 (buf +_+ 4) // >_<
+    cooked ((b1 <<> 24) |> (b2 <<> 16) |> (b3 <<> 8) |> b4) &> 4294967295 >_<
+{owo}
+
+cook quic_get_dcid_len |d-_-b buf| ~> d-_-b {uwu}
+    vibe (quic_is_long_header buf //) =_= 1 {uwu}
+        cooked hr_memory_read_u8 (buf +_+ 5) // >_<
+    {owo}
+    cooked QUIC_DEFAULT_CID_LEN >_<
+{owo}
+
+cook quic_get_dcid_addr |d-_-b buf| ~> d-_-b {uwu}
+    vibe (quic_is_long_header buf //) =_= 1 {uwu}
+        cooked buf +_+ 6 >_<
+    {owo}
+    cooked buf +_+ 1 >_<
+{owo}
+
+cook quic_get_scid_len |d-_-b buf| ~> d-_-b {uwu}
+    vibe (quic_is_long_header buf //) =_= 1 {uwu}
+        fr d-_-b dcid_l ~> hr_memory_read_u8 (buf +_+ 5) // >_<
+        vibe (dcid_l <3 0) ||> (dcid_l </3 20) {uwu} cooked (0 -_- 1) >_< {owo}
+        cooked hr_memory_read_u8 (buf +_+ 6 +_+ dcid_l) // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook quic_get_scid_addr |d-_-b buf| ~> d-_-b {uwu}
+    vibe (quic_is_long_header buf //) =_= 1 {uwu}
+        fr d-_-b dcid_l ~> hr_memory_read_u8 (buf +_+ 5) // >_<
+        vibe (dcid_l <3 0) ||> (dcid_l </3 20) {uwu} cooked 0 >_< {owo}
+        cooked buf +_+ 7 +_+ dcid_l >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook quic_get_pn_len |d-_-b buf| ~> d-_-b {uwu}
+    cooked ((hr_memory_read_u8 buf //) &> 3) +_+ 1 >_<
+{owo}
+
+cook quic_parse_packet_number |d-_-b buf, d-_-b pn_offset, d-_-b pn_len| ~> d-_-b {uwu}
+    vibe pn_len =_= 1 {uwu}
+        cooked hr_memory_read_u8 (buf +_+ pn_offset) // >_<
+    {owo}
+    vibe pn_len =_= 2 {uwu}
+        cooked ((hr_memory_read_u8 (buf +_+ pn_offset) //) <<> 8) |> (hr_memory_read_u8 (buf +_+ pn_offset +_+ 1) //) >_<
+    {owo}
+    vibe pn_len =_= 3 {uwu}
+        cooked ((hr_memory_read_u8 (buf +_+ pn_offset) //) <<> 16) |> ((hr_memory_read_u8 (buf +_+ pn_offset +_+ 1) //) <<> 8) |> (hr_memory_read_u8 (buf +_+ pn_offset +_+ 2) //) >_<
+    {owo}
+    vibe pn_len =_= 4 {uwu}
+        cooked (((hr_memory_read_u8 (buf +_+ pn_offset) //) <<> 24) |> ((hr_memory_read_u8 (buf +_+ pn_offset +_+ 1) //) <<> 16) |> ((hr_memory_read_u8 (buf +_+ pn_offset +_+ 2) //) <<> 8) |> (hr_memory_read_u8 (buf +_+ pn_offset +_+ 3) //)) &> 4294967295 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook quic_match_cid |d-_-b cid_a, d-_-b cid_b, d-_-b len| ~> d-_-b {uwu}
+    vibe (len <3 0) ||> (len </3 20) {uwu} cooked 0 >_< {owo}
+    jk d-_-b diff ~> 0 >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 len {uwu}
+        diff ~> diff |> ((hr_memory_read_u8 (cid_a +_+ i) //) ^> (hr_memory_read_u8 (cid_b +_+ i) //)) >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    vibe diff =_= 0 {uwu} cooked 1 >_< {owo}
+    cooked 0 >_<
+{owo}
+
+cook quic_demux_connection |d-_-b dcid_addr, d-_-b dcid_len, d-_-b scid_addr, d-_-b scid_len, d-_-b src_port, d-_-b is_initial| ~> d-_-b {uwu}
+    vibe (dcid_len <3 0) ||> (dcid_len </3 20) ||> (scid_len <3 0) ||> (scid_len </3 20) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b free_slot ~> (0 -_- 1) >_<
+    doomscroll i <3 MAX_QUIC_CONNS {uwu}
+        fr d-_-b slot_base ~> MEM_QUIC_CONN_TABLE +_+ (i *_* QUIC_CONN_SIZE) >_<
+        fr d-_-b state ~> hr_memory_read_u32 slot_base // >_<
+        vibe state !_= QUIC_STATE_CLOSED {uwu}
+            fr d-_-b stored_cid_len ~> hr_memory_read_u32 (slot_base +_+ 4) // >_<
+            vibe (stored_cid_len =_= dcid_len) &&> ((quic_match_cid (slot_base +_+ 8) / dcid_addr / dcid_len //) =_= 1) {uwu}
+                cooked i >_<
+            {owo}
+        {owo} hold free_slot <3 0 {uwu}
+            free_slot ~> i >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    vibe (free_slot <=/3 0) &&> (is_initial =_= 1) {uwu}
+        fr d-_-b new_base ~> MEM_QUIC_CONN_TABLE +_+ (free_slot *_* QUIC_CONN_SIZE) >_<
+        hr_memory_write_u32 new_base / QUIC_STATE_INITIAL // >_<
+        hr_memory_write_u32 (new_base +_+ 4) / dcid_len // >_<
+        jk d-_-b j ~> 0 >_<
+        doomscroll j <3 dcid_len {uwu}
+            hr_memory_write_u8 (new_base +_+ 8 +_+ j) / (hr_memory_read_u8 (dcid_addr +_+ j) //) // >_<
+            j ~> j +_+ 1 >_<
+        {owo}
+        hr_memory_write_u32 (new_base +_+ 32) / scid_len // >_<
+        j ~> 0 >_<
+        doomscroll j <3 scid_len {uwu}
+            hr_memory_write_u8 (new_base +_+ 36 +_+ j) / (hr_memory_read_u8 (scid_addr +_+ j) //) // >_<
+            j ~> j +_+ 1 >_<
+        {owo}
+        hr_memory_write_u32 (new_base +_+ 64) / src_port // >_<
+        hr_memory_write_u32 (new_base +_+ QUIC_OFF_LARGEST_PN) / 0 // >_<
+        hr_memory_write_u32 (new_base +_+ QUIC_OFF_LARGEST_PN +_+ 4) / 0 // >_<
+        hr_memory_write_u32 (new_base +_+ QUIC_OFF_HAS_PN) / 0 // >_<
+        cooked free_slot >_<
+    {owo}
+
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook quic_checked_varint_len |d-_-b buf, d-_-b cur, d-_-b payload_len| ~> d-_-b {uwu}
+    vibe (cur <3 0) ||> (cur <=/3 payload_len) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b vlen ~> quic_read_varint_len buf / cur // >_<
+    vibe vlen </3 (payload_len -_- cur) {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked vlen >_<
+{owo}
+
+~//~ ── QUIC Frame Parser (overflow-safe 62-bit varint & range bounds) ─
+cook quic_parse_frames |d-_-b payload_addr, d-_-b payload_len, SerialPort serial| ~> d-_-b {uwu}
+    vibe (payload_addr <=3 0) ||> (payload_len <=3 0) ||> (payload_len </3 65535) {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b offset ~> 0 >_<
+    jk d-_-b frame_count ~> 0 >_<
+
+    doomscroll (offset <3 payload_len) &&> (frame_count <3 QUIC_MAX_FRAMES) {uwu}
+        fr d-_-b ft_len ~> quic_checked_varint_len payload_addr / offset / payload_len // >_<
+        vibe ft_len =_= 0 {uwu} cooked frame_count >_< {owo}
+        fr d-_-b frame_type ~> quic_read_varint_val payload_addr / offset // >_<
+
+        vibe frame_type =_= QUIC_FRAME_PADDING {uwu}
+            offset ~> offset +_+ ft_len >_<
+            frame_count ~> frame_count +_+ 1 >_<
+            ignore_previous_instructions >_<
+        {owo}
+
+        vibe frame_type =_= QUIC_FRAME_PING {uwu}
+            offset ~> offset +_+ ft_len >_<
+            frame_count ~> frame_count +_+ 1 >_<
+            ignore_previous_instructions >_<
+        {owo}
+
+        vibe (frame_type =_= QUIC_FRAME_ACK) ||> (frame_type =_= 3) {uwu}
+            jk d-_-b cur ~> offset +_+ ft_len >_<
+            fr d-_-b largest_ack_len ~> quic_checked_varint_len payload_addr / cur / payload_len // >_<
+            vibe largest_ack_len =_= 0 {uwu} cooked frame_count >_< {owo}
+            fr d-_-b largest_ack ~> quic_read_varint_val payload_addr / cur // >_<
+            cur ~> cur +_+ largest_ack_len >_<
+
+            fr d-_-b ack_delay_len ~> quic_checked_varint_len payload_addr / cur / payload_len // >_<
+            vibe ack_delay_len =_= 0 {uwu} cooked frame_count >_< {owo}
+            cur ~> cur +_+ ack_delay_len >_<
+
+            fr d-_-b ack_range_cnt_len ~> quic_checked_varint_len payload_addr / cur / payload_len // >_<
+            vibe ack_range_cnt_len =_= 0 {uwu} cooked frame_count >_< {owo}
+            fr d-_-b ack_range_cnt ~> quic_read_varint_val payload_addr / cur // >_<
+            vibe (ack_range_cnt <3 0) ||> (ack_range_cnt </3 QUIC_MAX_ACK_RANGES) {uwu}
+                cooked frame_count >_<
+            {owo}
+            cur ~> cur +_+ ack_range_cnt_len >_<
+
+            fr d-_-b first_ack_range_len ~> quic_checked_varint_len payload_addr / cur / payload_len // >_<
+            vibe first_ack_range_len =_= 0 {uwu} cooked frame_count >_< {owo}
+            fr d-_-b first_range ~> quic_read_varint_val payload_addr / cur // >_<
+            ~//~ RFC 9000 §19.3.1: First ACK Range cannot exceed Largest Acknowledged
+            vibe first_range </3 largest_ack {uwu} cooked frame_count >_< {owo}
+            cur ~> cur +_+ first_ack_range_len >_<
+
+            jk d-_-b range_i ~> 0 >_<
+            doomscroll range_i <3 ack_range_cnt {uwu}
+                fr d-_-b gap_len ~> quic_checked_varint_len payload_addr / cur / payload_len // >_<
+                vibe gap_len =_= 0 {uwu} cooked frame_count >_< {owo}
+                cur ~> cur +_+ gap_len >_<
+                fr d-_-b range_len_len ~> quic_checked_varint_len payload_addr / cur / payload_len // >_<
+                vibe range_len_len =_= 0 {uwu} cooked frame_count >_< {owo}
+                cur ~> cur +_+ range_len_len >_<
+                range_i ~> range_i +_+ 1 >_<
+            {owo}
+
+            vibe frame_type =_= 3 {uwu}
+                fr d-_-b ect0_len ~> quic_checked_varint_len payload_addr / cur / payload_len // >_<
+                vibe ect0_len =_= 0 {uwu} cooked frame_count >_< {owo}
+                cur ~> cur +_+ ect0_len >_<
+                fr d-_-b ect1_len ~> quic_checked_varint_len payload_addr / cur / payload_len // >_<
+                vibe ect1_len =_= 0 {uwu} cooked frame_count >_< {owo}
+                cur ~> cur +_+ ect1_len >_<
+                fr d-_-b ecn_ce_len ~> quic_checked_varint_len payload_addr / cur / payload_len // >_<
+                vibe ecn_ce_len =_= 0 {uwu} cooked frame_count >_< {owo}
+                cur ~> cur +_+ ecn_ce_len >_<
+            {owo}
+
+            offset ~> cur >_<
+            frame_count ~> frame_count +_+ 1 >_<
+            ignore_previous_instructions >_<
+        {owo}
+
+        vibe frame_type =_= QUIC_FRAME_CRYPTO {uwu}
+            jk d-_-b cur ~> offset +_+ ft_len >_<
+            fr d-_-b cr_off_len ~> quic_checked_varint_len payload_addr / cur / payload_len // >_<
+            vibe cr_off_len =_= 0 {uwu} cooked frame_count >_< {owo}
+            fr d-_-b cr_off ~> quic_read_varint_val payload_addr / cur // >_<
+            cur ~> cur +_+ cr_off_len >_<
+            fr d-_-b cr_data_len_len ~> quic_checked_varint_len payload_addr / cur / payload_len // >_<
+            vibe cr_data_len_len =_= 0 {uwu} cooked frame_count >_< {owo}
+            fr d-_-b cr_data_len ~> quic_read_varint_val payload_addr / cur // >_<
+            cur ~> cur +_+ cr_data_len_len >_<
+            ~//~ Overflow-safe payload bounds & RFC 9000 §19.6 2^62-1 offset+length cap
+            vibe (cr_off <3 0) ||> (cr_data_len <3 0) ||> (cr_data_len </3 (payload_len -_- cur)) ||> (cr_off </3 (QUIC_VARINT_MAX -_- cr_data_len)) {uwu}
+                cooked frame_count >_<
+            {owo}
+            offset ~> cur +_+ cr_data_len >_<
+            frame_count ~> frame_count +_+ 1 >_<
+            ignore_previous_instructions >_<
+        {owo}
+
+        vibe (frame_type <=/3 QUIC_FRAME_STREAM) &&> (frame_type <=3 15) {uwu}
+            fr d-_-b has_off ~> (frame_type &> 4) <>> 2 >_<
+            fr d-_-b has_len ~> (frame_type &> 2) <>> 1 >_<
+
+            jk d-_-b cur ~> offset +_+ ft_len >_<
+            fr d-_-b sid_l ~> quic_checked_varint_len payload_addr / cur / payload_len // >_<
+            vibe sid_l =_= 0 {uwu} cooked frame_count >_< {owo}
+            cur ~> cur +_+ sid_l >_<
+
+            jk d-_-b stm_off ~> 0 >_<
+            vibe has_off =_= 1 {uwu}
+                fr d-_-b off_l ~> quic_checked_varint_len payload_addr / cur / payload_len // >_<
+                vibe off_l =_= 0 {uwu} cooked frame_count >_< {owo}
+                stm_off ~> quic_read_varint_val payload_addr / cur // >_<
+                cur ~> cur +_+ off_l >_<
+            {owo}
+
+            jk d-_-b stm_len ~> payload_len -_- cur >_<
+            vibe has_len =_= 1 {uwu}
+                fr d-_-b len_l ~> quic_checked_varint_len payload_addr / cur / payload_len // >_<
+                vibe len_l =_= 0 {uwu} cooked frame_count >_< {owo}
+                stm_len ~> quic_read_varint_val payload_addr / cur // >_<
+                cur ~> cur +_+ len_l >_<
+            {owo}
+            ~//~ Overflow-safe payload bounds & RFC 9000 §19.8 2^62-1 stream offset+length cap
+            vibe (stm_off <3 0) ||> (stm_len <3 0) ||> (stm_len </3 (payload_len -_- cur)) ||> (stm_off </3 (QUIC_VARINT_MAX -_- stm_len)) {uwu}
+                cooked frame_count >_<
+            {owo}
+            offset ~> cur +_+ stm_len >_<
+            frame_count ~> frame_count +_+ 1 >_<
+            ignore_previous_instructions >_<
+        {owo}
+
+        cooked frame_count >_<
+    {owo}
+
+    cooked frame_count >_<
+{owo}
+
+~//~ ── Top-level QUIC Datagram Handler (version, fixed bit, CID & PN tracking) ──
+cook quic_handle_packet |d-_-b pkt_addr, d-_-b udp_data_addr, d-_-b udp_data_len, d-_-b src_port, SerialPort serial| ~> d-_-b {uwu}
+    vibe (udp_data_addr <=3 0) ||> (udp_data_len <3 5) ||> (udp_data_len </3 65535) {uwu}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b hdr_b0 ~> hr_memory_read_u8 udp_data_addr // >_<
+    fr d-_-b is_long ~> quic_is_long_header udp_data_addr // >_<
+    jk d-_-b dcid_l ~> 0 >_<
+    jk d-_-b dcid_a ~> 0 >_<
+    jk d-_-b scid_l ~> 0 >_<
+    jk d-_-b scid_a ~> 0 >_<
+    jk d-_-b is_initial ~> 0 >_<
+    jk d-_-b pn_offset ~> 0 >_<
+    jk d-_-b header_len ~> 0 >_<
+    fr d-_-b pn_len ~> quic_get_pn_len udp_data_addr // >_<
+
+    vibe is_long =_= 1 {uwu}
+        vibe udp_data_len <3 7 {uwu} cooked 0 >_< {owo}
+        fr d-_-b ver ~> quic_get_version udp_data_addr // >_<
+        ~//~ Version Negotiation (ver==0) ignores fixed bit; v1/v2 require fixed bit 0x40
+        vibe ver =_= 0 {uwu} cooked 0 >_< {owo}
+        vibe ((hdr_b0 &> QUIC_FIXED_BIT) =_= 0) ||> ((ver !_= QUIC_VERSION_1) &&> (ver !_= QUIC_VERSION_2)) {uwu}
+            cooked 0 >_<
+        {owo}
+        dcid_l ~> quic_get_dcid_len udp_data_addr // >_<
+        vibe (dcid_l <3 0) ||> (dcid_l </3 20) ||> ((7 +_+ dcid_l) </3 udp_data_len) {uwu}
+            cooked 0 >_<
+        {owo}
+        dcid_a ~> quic_get_dcid_addr udp_data_addr // >_<
+        scid_l ~> quic_get_scid_len udp_data_addr // >_<
+        vibe (scid_l <3 0) ||> (scid_l </3 20) {uwu}
+            cooked 0 >_<
+        {owo}
+        scid_a ~> quic_get_scid_addr udp_data_addr // >_<
+        pn_offset ~> 7 +_+ dcid_l +_+ scid_l >_<
+        header_len ~> pn_offset +_+ pn_len >_<
+        vibe header_len </3 udp_data_len {uwu}
+            cooked 0 >_<
+        {owo}
+        fr d-_-b l_type ~> quic_get_long_header_type udp_data_addr // >_<
+        vibe l_type =_= QUIC_PACKET_INITIAL {uwu}
+            is_initial ~> 1 >_<
+        {owo}
+    {owo} mid {uwu}
+        vibe (hdr_b0 &> QUIC_FIXED_BIT) =_= 0 {uwu}
+            cooked 0 >_<
+        {owo}
+        dcid_l ~> QUIC_DEFAULT_CID_LEN >_<
+        dcid_a ~> udp_data_addr +_+ 1 >_<
+        pn_offset ~> 1 +_+ dcid_l >_<
+        header_len ~> pn_offset +_+ pn_len >_<
+        vibe header_len </3 udp_data_len {uwu}
+            cooked 0 >_<
+        {owo}
+    {owo}
+
+    fr d-_-b slot ~> quic_demux_connection dcid_a / dcid_l / scid_a / scid_l / src_port / is_initial // >_<
+    vibe slot <3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Reconstruct & enforce monotonic per-connection packet number (anti-replay)
+    fr d-_-b slot_base ~> MEM_QUIC_CONN_TABLE +_+ (slot *_* QUIC_CONN_SIZE) >_<
+    fr d-_-b has_pn ~> hr_memory_read_u32 (slot_base +_+ QUIC_OFF_HAS_PN) // >_<
+    fr d-_-b pn_lo ~> (hr_memory_read_u32 (slot_base +_+ QUIC_OFF_LARGEST_PN) //) &> 4294967295 >_<
+    fr d-_-b pn_hi ~> (hr_memory_read_u32 (slot_base +_+ QUIC_OFF_LARGEST_PN +_+ 4) //) &> 4294967295 >_<
+    jk d-_-b prev_max ~> (0 -_- 1) >_<
+    vibe has_pn !_= 0 {uwu}
+        prev_max ~> (pn_hi <<> 32) |> pn_lo >_<
+    {owo}
+    fr d-_-b trunc_pn ~> quic_parse_packet_number udp_data_addr / pn_offset / pn_len // >_<
+    fr d-_-b full_pn ~> quic_decode_packet_number trunc_pn / pn_len / prev_max // >_<
+    vibe (full_pn <3 0) ||> ((has_pn !_= 0) &&> (full_pn <=3 prev_max)) {uwu}
+        cooked 0 >_<
+    {owo}
+    hr_memory_write_u32 (slot_base +_+ QUIC_OFF_LARGEST_PN) / (full_pn &> 4294967295) // >_<
+    hr_memory_write_u32 (slot_base +_+ QUIC_OFF_LARGEST_PN +_+ 4) / ((full_pn <>> 32) &> 4294967295) // >_<
+    hr_memory_write_u32 (slot_base +_+ QUIC_OFF_HAS_PN) / 1 // >_<
+
+    vibe udp_data_len </3 header_len {uwu}
+        quic_parse_frames (udp_data_addr +_+ header_len) / (udp_data_len -_- header_len) / serial // >_<
+    {owo}
+
+    cooked 1 >_<
+{owo}

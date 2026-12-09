@@ -1,0 +1,135 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  net/ethernet.hr — Ethernet frame helpers for HR-OS
+~//~  Write headers, read ethertypes, extract MACs.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ No imports needed — all dependencies (constants, ffi, e1000)
+~//~ are imported at the root level (main.hr) before this module.
+
+~//~ ── Write an Ethernet header at buf_addr ──────────────────────
+cook eth_write_header |d-_-b buf, d-_-b dm0, d-_-b dm1, d-_-b dm2, d-_-b dm3, d-_-b dm4, d-_-b dm5, d-_-b ethertype| ~> d-_-b {uwu}
+    ~//~ Destination MAC
+    hr_memory_write_u8 buf / dm0 // >_<
+    jk d-_-b a1 ~> buf +_+ 1 >_<
+    hr_memory_write_u8 a1 / dm1 // >_<
+    jk d-_-b a2 ~> buf +_+ 2 >_<
+    hr_memory_write_u8 a2 / dm2 // >_<
+    jk d-_-b a3 ~> buf +_+ 3 >_<
+    hr_memory_write_u8 a3 / dm3 // >_<
+    jk d-_-b a4 ~> buf +_+ 4 >_<
+    hr_memory_write_u8 a4 / dm4 // >_<
+    jk d-_-b a5 ~> buf +_+ 5 >_<
+    hr_memory_write_u8 a5 / dm5 // >_<
+
+    ~//~ Source MAC (our MAC)
+    jk d-_-b s0 ~> buf +_+ 6 >_<
+    hr_memory_write_u8 s0 / OUR_MAC_0 // >_<
+    jk d-_-b s1 ~> buf +_+ 7 >_<
+    hr_memory_write_u8 s1 / OUR_MAC_1 // >_<
+    jk d-_-b s2 ~> buf +_+ 8 >_<
+    hr_memory_write_u8 s2 / OUR_MAC_2 // >_<
+    jk d-_-b s3 ~> buf +_+ 9 >_<
+    hr_memory_write_u8 s3 / OUR_MAC_3 // >_<
+    jk d-_-b s4 ~> buf +_+ 10 >_<
+    hr_memory_write_u8 s4 / OUR_MAC_4 // >_<
+    jk d-_-b s5 ~> buf +_+ 11 >_<
+    hr_memory_write_u8 s5 / OUR_MAC_5 // >_<
+
+    ~//~ EtherType (big-endian)
+    jk d-_-b et_hi ~> (ethertype <>> 8) &> 255 >_<
+    jk d-_-b et_lo ~> ethertype &> 255 >_<
+    jk d-_-b e0 ~> buf +_+ 12 >_<
+    hr_memory_write_u8 e0 / et_hi // >_<
+    jk d-_-b e1 ~> buf +_+ 13 >_<
+    hr_memory_write_u8 e1 / et_lo // >_<
+
+    cooked buf +_+ ETH_HEADER_SIZE >_<
+{owo}
+
+~//~ ── Read ethertype from a received packet ─────────────────────
+cook eth_get_ethertype |d-_-b buf| ~> d-_-b {uwu}
+    jk d-_-b hi_addr ~> buf +_+ 12 >_<
+    jk d-_-b hi ~> hr_memory_read_u8 hi_addr // >_<
+    jk d-_-b lo_addr ~> buf +_+ 13 >_<
+    jk d-_-b lo ~> hr_memory_read_u8 lo_addr // >_<
+    cooked (hi <<> 8) |> lo >_<
+{owo}
+
+~//~ ── Read source MAC byte at index (0..5) from packet ─────────────
+cook eth_get_src_mac |d-_-b buf, d-_-b idx| ~> d-_-b {uwu}
+    vibe (buf <=3 0) ||> (idx <3 0) ||> (idx <=/3 6) {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked hr_memory_read_u8 (buf +_+ 6 +_+ idx) // >_<
+{owo}
+
+~//~ ── Validate Ethernet frame length (14..1518 bytes) ──────────────
+cook eth_validate_len |d-_-b pkt_len| ~> d-_-b {uwu}
+    vibe (pkt_len <3 ETH_HEADER_SIZE) ||> (pkt_len </3 2048) {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ ── Zero-Copy Socket Buffer (SKB) Descriptor Ring (NET-17) ─────────
+cook skb_entry_base |d-_-b skb_id| ~> d-_-b {uwu}
+    cooked MEM_SKB_TABLE +_+ (skb_id *_* SKB_ENTRY_SIZE) >_<
+{owo}
+
+cook skb_alloc_buf |d-_-b pkt, d-_-b pkt_len| ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_SKB_ENTRIES {uwu}
+        fr d-_-b base ~> skb_entry_base i // >_<
+        fr d-_-b in_use ~> hr_memory_read_u32 (base +_+ 4) // >_<
+        vibe in_use =_= 0 {uwu}
+            hr_memory_write_u32 base / pkt // >_<
+            hr_memory_write_u32 (base +_+ 4) / 1 // >_<
+            hr_memory_write_u32 (base +_+ 8) / 0 // >_<
+            hr_memory_write_u32 (base +_+ 12) / 0 // >_<
+            hr_memory_write_u32 (base +_+ 16) / pkt_len // >_<
+            hr_memory_write_u32 (base +_+ 20) / 0 // >_<
+            hr_memory_write_u32 (base +_+ 24) / 0 // >_<
+            cooked i >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook skb_set_offsets |d-_-b skb_id, d-_-b l2_off, d-_-b l3_off, d-_-b l4_off, d-_-b payload_off, d-_-b payload_len| {uwu}
+    vibe skb_id <3 0 {uwu} cooked >_< {owo}
+    vibe skb_id <=/3 MAX_SKB_ENTRIES {uwu} cooked >_< {owo}
+    fr d-_-b base ~> skb_entry_base skb_id // >_<
+    hr_memory_write_u32 (base +_+ 8) / ((l2_off &> 65535) |> ((l3_off &> 65535) <<> 16)) // >_<
+    hr_memory_write_u32 (base +_+ 12) / ((l4_off &> 65535) |> ((payload_off &> 65535) <<> 16)) // >_<
+    hr_memory_write_u32 (base +_+ 20) / payload_len // >_<
+{owo}
+
+cook skb_parse_headers |d-_-b skb_id| {uwu}
+    vibe skb_id <3 0 {uwu} cooked >_< {owo}
+    vibe skb_id <=/3 MAX_SKB_ENTRIES {uwu} cooked >_< {owo}
+    fr d-_-b base ~> skb_entry_base skb_id // >_<
+    fr d-_-b pkt ~> hr_memory_read_u32 base // >_<
+    fr d-_-b pkt_len ~> hr_memory_read_u32 (base +_+ 16) // >_<
+    vibe (pkt <=3 0) ||> (pkt_len <3 ETH_HEADER_SIZE) ||> (pkt_len </3 2048) {uwu} cooked >_< {owo}
+    fr d-_-b etype ~> eth_get_ethertype pkt // >_<
+    vibe (etype =_= ETH_TYPE_IPV4) &&> (pkt_len <=/3 (ETH_HEADER_SIZE +_+ IP_HEADER_SIZE)) {uwu}
+        fr d-_-b ver_ihl ~> hr_memory_read_u8 (pkt +_+ ETH_HEADER_SIZE) // >_<
+        fr d-_-b ip_ver ~> (ver_ihl <>> 4) &> 15 >_<
+        fr d-_-b ihl_bytes ~> (ver_ihl &> 15) *_* 4 >_<
+        fr d-_-b l4_off ~> ETH_HEADER_SIZE +_+ ihl_bytes >_<
+        vibe (ip_ver =_= 4) &&> (ihl_bytes <=/3 IP_HEADER_SIZE) &&> ((l4_off +_+ 8) <=3 pkt_len) {uwu}
+            fr d-_-b proto ~> hr_memory_read_u8 (pkt +_+ ETH_HEADER_SIZE +_+ 9) // >_<
+            skb_set_offsets skb_id / 0 / ETH_HEADER_SIZE / l4_off / (l4_off +_+ 8) / (pkt_len -_- l4_off) // >_<
+            hr_memory_write_u32 (base +_+ 24) / ((etype &> 65535) |> ((proto &> 65535) <<> 16)) // >_<
+        {owo}
+    {owo}
+{owo}
+
+cook skb_free_buf |d-_-b skb_id| {uwu}
+    vibe skb_id <3 0 {uwu} cooked >_< {owo}
+    vibe skb_id <=/3 MAX_SKB_ENTRIES {uwu} cooked >_< {owo}
+    fr d-_-b base ~> skb_entry_base skb_id // >_<
+    hr_memory_write_u32 (base +_+ 4) / 0 // >_<
+{owo}
+

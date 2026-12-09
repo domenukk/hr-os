@@ -1,0 +1,123 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  arch/aarch64/gic.hr — GICv2 interrupt controller driver
+~//~  For QEMU virt machine: GICD at 0x08000000, GICC at 0x08010000
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── GICv2 Base Addresses (QEMU virt) ───────────────────────────
+og d-_-b GICD_BASE ~> 134217728 >_<
+og d-_-b GICC_BASE ~> 134283264 >_<
+
+~//~ ── GICD Register Offsets ──────────────────────────────────────
+og d-_-b GICD_CTLR         ~> 0 >_<
+og d-_-b GICD_TYPER         ~> 4 >_<
+og d-_-b GICD_ISENABLER0    ~> 256 >_<
+og d-_-b GICD_ICENABLER0    ~> 384 >_<
+og d-_-b GICD_IPRIORITYR0   ~> 1024 >_<
+og d-_-b GICD_ITARGETSR0    ~> 2048 >_<
+og d-_-b GICD_ICFGR0        ~> 3072 >_<
+
+~//~ ── GICC Register Offsets ──────────────────────────────────────
+og d-_-b GICC_CTLR  ~> 0 >_<
+og d-_-b GICC_PMR   ~> 4 >_<
+og d-_-b GICC_IAR   ~> 12 >_<
+og d-_-b GICC_EOIR  ~> 16 >_<
+
+~//~ ── Spurious IRQ number ────────────────────────────────────────
+og d-_-b GIC_SPURIOUS_IRQ ~> 1023 >_<
+
+~//~ ── GIC fill patterns ───────────────────────────────────────
+og d-_-b GIC_PRIO_ALL_LOW ~> 2694881440 >_<
+og d-_-b GIC_TARGET_CPU0  ~> 16843009 >_<
+og d-_-b GIC_DISABLE_ALL  ~> 4294967295 >_<
+
+~//~ ── Initialize the GICv2 Distributor and CPU Interface ─────────
+~//~ Enables interrupt forwarding, sets all priorities to lowest,
+~//~ targets all interrupts to CPU 0, sets priority mask to accept all.
+cook gic_init || {uwu}
+    ~//~ Disable GICD while configuring
+    hr_memory_write_u32 GICD_BASE +_+ GICD_CTLR / 0 // >_<
+
+    ~//~ Read TYPER to find out how many interrupt lines exist
+    fr d-_-b typer ~> hr_memory_read_u32 GICD_BASE +_+ GICD_TYPER // >_<
+    fr d-_-b it_lines ~> (typer &> 31) +_+ 1 >_<
+    fr d-_-b num_regs ~> it_lines *_* 32 /_/ 32 >_<
+
+    ~//~ Set all interrupts to lowest priority (0xA0)
+    ~//~ Priority registers are byte-accessible but we write u32 (4 IRQs at a time)
+    fr d-_-b total_prio_regs ~> num_regs *_* 32 /_/ 4 >_<
+    grind pi <-- 0..total_prio_regs {uwu}
+        fr d-_-b prio_addr ~> GICD_BASE +_+ GICD_IPRIORITYR0 +_+ pi *_* 4 >_<
+        hr_memory_write_u32 prio_addr / GIC_PRIO_ALL_LOW // >_<
+    {owo}
+
+    ~//~ Target all SPIs to CPU 0 (bit 0 in each byte)
+    ~//~ SPI targets start at IRQ 32 = register index 8
+    fr d-_-b total_target_regs ~> num_regs *_* 32 /_/ 4 >_<
+    grind ti <-- 8..total_target_regs {uwu}
+        fr d-_-b tgt_addr ~> GICD_BASE +_+ GICD_ITARGETSR0 +_+ ti *_* 4 >_<
+        hr_memory_write_u32 tgt_addr / GIC_TARGET_CPU0 // >_<
+    {owo}
+
+    ~//~ Disable all interrupts initially
+    grind di <-- 0..num_regs {uwu}
+        fr d-_-b dis_addr ~> GICD_BASE +_+ GICD_ICENABLER0 +_+ di *_* 4 >_<
+        hr_memory_write_u32 dis_addr / GIC_DISABLE_ALL // >_<
+    {owo}
+
+    ~//~ Enable GICD (Group 0 forwarding)
+    hr_memory_write_u32 GICD_BASE +_+ GICD_CTLR / 1 // >_<
+
+    ~//~ Configure GICC (CPU Interface)
+    ~//~ Set priority mask to accept all priorities (0xFF)
+    hr_memory_write_u32 GICC_BASE +_+ GICC_PMR / 255 // >_<
+    ~//~ Enable GICC (Group 0 signals)
+    hr_memory_write_u32 GICC_BASE +_+ GICC_CTLR / 1 // >_<
+{owo}
+
+~//~ ── Enable a specific IRQ in the GIC Distributor ───────────────
+~//~ IRQ number must be 0-1019. Calculates the correct ISENABLER
+~//~ register and bit position.
+cook gic_enable_irq |d-_-b irq| {uwu}
+    fr d-_-b reg_idx ~> irq /_/ 32 >_<
+    fr d-_-b bit_pos ~> irq %_% 32 >_<
+    fr d-_-b addr ~> GICD_BASE +_+ GICD_ISENABLER0 +_+ reg_idx *_* 4 >_<
+    fr d-_-b bit_val ~> 1 <<> bit_pos >_<
+    hr_memory_write_u32 addr / bit_val // >_<
+{owo}
+
+~//~ ── Disable a specific IRQ in the GIC Distributor ──────────────
+cook gic_disable_irq |d-_-b irq| {uwu}
+    fr d-_-b reg_idx ~> irq /_/ 32 >_<
+    fr d-_-b bit_pos ~> irq %_% 32 >_<
+    fr d-_-b addr ~> GICD_BASE +_+ GICD_ICENABLER0 +_+ reg_idx *_* 4 >_<
+    fr d-_-b bit_val ~> 1 <<> bit_pos >_<
+    hr_memory_write_u32 addr / bit_val // >_<
+{owo}
+
+~//~ ── Acknowledge an IRQ (read IAR) ──────────────────────────────
+~//~ Returns the IRQ number of the highest-priority pending interrupt.
+~//~ Returns GIC_SPURIOUS_IRQ (1023) if no interrupt is pending.
+cook gic_ack_irq || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 GICC_BASE +_+ GICC_IAR // >_<
+{owo}
+
+~//~ ── Signal end of interrupt (write EOIR) ───────────────────────
+~//~ Must be called after handling an IRQ to allow new interrupts.
+cook gic_end_irq |d-_-b irq| {uwu}
+    hr_memory_write_u32 GICC_BASE +_+ GICC_EOIR / irq // >_<
+{owo}
+
+~//~ ── Set priority for a specific IRQ ────────────────────────────
+~//~ Lower value = higher priority. Writes to the byte within the
+~//~ IPRIORITYR register group.
+cook gic_set_priority |d-_-b irq, d-_-b priority| {uwu}
+    fr d-_-b reg_idx ~> irq /_/ 4 >_<
+    fr d-_-b byte_off ~> irq %_% 4 >_<
+    fr d-_-b addr ~> GICD_BASE +_+ GICD_IPRIORITYR0 +_+ reg_idx *_* 4 >_<
+    fr d-_-b cur_val ~> hr_memory_read_u32 addr // >_<
+    ~//~ Clear the byte for this IRQ and set new priority
+    fr d-_-b shift ~> byte_off *_* 8 >_<
+    fr d-_-b mask ~> ~>~ (255 <<> shift) >_<
+    fr d-_-b new_val ~> (cur_val &> mask) |> ((priority &> 255) <<> shift) >_<
+    hr_memory_write_u32 addr / new_val // >_<
+{owo}

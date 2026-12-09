@@ -1,0 +1,423 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  codegen_aarch64.hr — AArch64 Compiler Backend
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Code Generator State ────────────────────────────────────────
+jk [d-_-b] code_bytes ~> [0] >_<
+jk d-_-b current_pc ~> 0 >_<
+
+~//~ Variable and Parameter Stack Slot Mapping
+jk [$_$] var_names ~> [{{{}}}] >_<
+jk d-_-b max_reg ~> 0 >_<
+
+~//~ Label Map (for jumps and calls)
+jk [$_$] label_names ~> [{{{}}}] >_<
+jk [d-_-b] label_pcs ~> [0] >_<
+
+cook init_codegen || {uwu}
+    code_bytes ~> [0] >_<
+    withdraw code_bytes // >_<
+    current_pc ~> 0 >_<
+    var_names ~> [{{{}}}] >_<
+    withdraw var_names // >_<
+    max_reg ~> 0 >_<
+    label_names ~> [{{{}}}] >_<
+    withdraw label_names // >_<
+    label_pcs ~> [0] >_<
+    withdraw label_pcs // >_<
+{owo}
+
+cook record_label |$_$ name, d-_-b pc| {uwu}
+    yeet label_names / name // >_<
+    yeet label_pcs / pc // >_<
+{owo}
+
+cook get_label_pc |$_$ name| ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b n ~> #label_names >_<
+    doomscroll i <3 n {uwu}
+        vibe label_names @ i =_= name {uwu}
+            cooked label_pcs @ i >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 -_- 1 >_<
+{owo}
+
+cook get_var_slot |$_$ name| ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b n ~> #var_names >_<
+    doomscroll i <3 n {uwu}
+        vibe var_names @ i =_= name {uwu}
+            cooked max_reg +_+ i >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    yeet var_names / name // >_<
+    cooked max_reg +_+ n >_<
+{owo}
+
+cook emit_32 |d-_-b inst, vibes is_pass2| {uwu}
+    vibe is_pass2 {uwu}
+        yeet code_bytes / inst &> 255 // >_<
+        yeet code_bytes / (inst <>> 8) &> 255 // >_<
+        yeet code_bytes / (inst <>> 16) &> 255 // >_<
+        yeet code_bytes / (inst <>> 24) &> 255 // >_<
+    {owo}
+    current_pc ~> current_pc +_+ 4 >_<
+{owo}
+
+~//~ ── Instruction Translators ──────────────────────────────────────
+
+cook translate_inst |d-_-b inst_id, vibes is_pass2| {uwu}
+    jk IrInst inst ~> ir_pool @ inst_id >_<
+    
+    ~//~ 1. IR_CONST: load 16-bit unsigned immediate into dest slot
+    vibe inst's kind =_= IR_CONST {uwu}
+        ~//~ movz x11, #imm_val -> 0xD2800000 | (imm_val << 5) | 11
+        jk d-_-b mov_inst ~> 3531603968 +_+ (inst's imm_val <<> 5) +_+ 11 >_<
+        emit_32 mov_inst / is_pass2 // >_<
+        
+        ~//~ str x11, [sp, #8*dest] -> 0xF90003E0 | (dest << 10) | 11
+        jk d-_-b str_inst ~> 4177527776 +_+ (inst's dest <<> 10) +_+ 11 >_<
+        emit_32 str_inst / is_pass2 // >_<
+    {owo}
+    
+    ~//~ 2. IR_LOAD_VAR: load variable from stack slot into dest slot
+    vibe inst's kind =_= IR_LOAD_VAR {uwu}
+        jk d-_-b var_slot ~> get_var_slot inst's name // >_<
+        ~//~ ldr x11, [sp, #8*var_slot] -> 0xF94003E0 | (var_slot << 10) | 11
+        jk d-_-b ldr_inst ~> 4181722080 +_+ (var_slot <<> 10) +_+ 11 >_<
+        emit_32 ldr_inst / is_pass2 // >_<
+        
+        ~//~ str x11, [sp, #8*dest] -> 0xF90003E0 | (dest << 10) | 11
+        jk d-_-b str_inst ~> 4177527776 +_+ (inst's dest <<> 10) +_+ 11 >_<
+        emit_32 str_inst / is_pass2 // >_<
+    {owo}
+    
+    ~//~ 3. IR_STORE_VAR: store left register value into variable slot
+    vibe inst's kind =_= IR_STORE_VAR {uwu}
+        jk d-_-b var_slot ~> get_var_slot inst's name // >_<
+        ~//~ ldr x11, [sp, #8*left] -> 0xF94003E0 | (left << 10) | 11
+        jk d-_-b ldr_inst ~> 4181722080 +_+ (inst's left <<> 10) +_+ 11 >_<
+        emit_32 ldr_inst / is_pass2 // >_<
+        
+        ~//~ str x11, [sp, #8*var_slot] -> 0xF90003E0 | (var_slot << 10) | 11
+        jk d-_-b str_inst ~> 4177527776 +_+ (var_slot <<> 10) +_+ 11 >_<
+        emit_32 str_inst / is_pass2 // >_<
+    {owo}
+    
+    ~//~ 4. IR_BINOP: arithmetic and comparison
+    vibe inst's kind =_= IR_BINOP {uwu}
+        ~//~ ldr x9, [sp, #8*left] -> 0xF94003E0 | (left << 10) | 9
+        jk d-_-b ldr_l ~> 4181722080 +_+ (inst's left <<> 10) +_+ 9 >_<
+        emit_32 ldr_l / is_pass2 // >_<
+        
+        ~//~ ldr x10, [sp, #8*right] -> 0xF94003E0 | (right << 10) | 10
+        jk d-_-b ldr_r ~> 4181722080 +_+ (inst's right <<> 10) +_+ 10 >_<
+        emit_32 ldr_r / is_pass2 // >_<
+        
+        jk d-_-b op_inst ~> 0 >_<
+        
+        ~//~ Arithmetic Ops
+        vibe inst's imm_val =_= 10 {uwu}  ~//~ TOK_ADD +_+
+            ~//~ add x11, x9, x10 -> 0x8B000000 | (10 << 16) | (9 << 5) | 11
+            op_inst ~> 2332033024 +_+ (10 <<> 16) +_+ (9 <<> 5) +_+ 11 >_<
+            emit_32 op_inst / is_pass2 // >_<
+        {owo}
+        vibe inst's imm_val =_= 11 {uwu}  ~//~ TOK_SUB -_-
+            ~//~ sub x11, x9, x10 -> 0xCB000000 | (10 << 16) | (9 << 5) | 11
+            op_inst ~> 3405774848 +_+ (10 <<> 16) +_+ (9 <<> 5) +_+ 11 >_<
+            emit_32 op_inst / is_pass2 // >_<
+        {owo}
+        vibe inst's imm_val =_= 12 {uwu}  ~//~ TOK_MUL *_*
+            ~//~ madd x11, x9, x10, xzr -> 0x9B007C00 | (10 << 16) | (9 << 5) | 11
+            op_inst ~> 2599648256 +_+ (10 <<> 16) +_+ (9 <<> 5) +_+ 11 >_<
+            emit_32 op_inst / is_pass2 // >_<
+        {owo}
+        vibe inst's imm_val =_= 13 {uwu}  ~//~ TOK_DIV /_/
+            ~//~ sdiv x11, x9, x10 -> 0x9AC00C00 | (10 << 16) | (9 << 5) | 11
+            op_inst ~> 2595294208 +_+ (10 <<> 16) +_+ (9 <<> 5) +_+ 11 >_<
+            emit_32 op_inst / is_pass2 // >_<
+        {owo}
+        
+        ~//~ Comparison Ops (emit cmp + cset)
+        vibe inst's imm_val <=/3 32 &&> inst's imm_val <=/3 35 ||> inst's imm_val =_= (70 -_- 1) ||> inst's imm_val =_= 31 {uwu}
+            ~//~ cmp x9, x10 (subs xzr, x9, x10) -> 0xEB000000 | (10 << 16) | (9 << 5) | 31
+            jk d-_-b cmp_inst ~> 3942645760 +_+ (10 <<> 16) +_+ (9 <<> 5) +_+ 31 >_<
+            emit_32 cmp_inst / is_pass2 // >_<
+            
+            jk d-_-b invert_cond ~> 0 >_<
+            vibe inst's imm_val =_= (70 -_- 1) {uwu} invert_cond ~> 1 >_< {owo}  ~//~ TOK_EQ 69 -> NE (1)
+            vibe inst's imm_val =_= 31 {uwu} invert_cond ~> 0 >_< {owo}  ~//~ TOK_NE !_= -> EQ (0)
+            vibe inst's imm_val =_= 32 {uwu} invert_cond ~> 10 >_< {owo} ~//~ TOK_LT <3 -> GE (10)
+            vibe inst's imm_val =_= 33 {uwu} invert_cond ~> 12 >_< {owo} ~//~ TOK_LE <=3 -> GT (12)
+            vibe inst's imm_val =_= 34 {uwu} invert_cond ~> 13 >_< {owo} ~//~ TOK_GT </3 -> LE (13)
+            vibe inst's imm_val =_= 35 {uwu} invert_cond ~> 11 >_< {owo} ~//~ TOK_GE <=/3 -> LT (11)
+            
+            ~//~ cset x11, cond (csinc x11, xzr, xzr, invert_cond) -> 0x9A3F03EB | (invert_cond << 12)
+            jk d-_-b cset_inst ~> 2587820011 +_+ (invert_cond <<> 12) >_<
+            emit_32 cset_inst / is_pass2 // >_<
+        {owo}
+        
+        ~//~ str x11, [sp, #8*dest] -> 0xF90003E0 | (dest << 10) | 11
+        jk d-_-b str_inst ~> 4177527776 +_+ (inst's dest <<> 10) +_+ 11 >_<
+        emit_32 str_inst / is_pass2 // >_<
+    {owo}
+    
+    ~//~ 5. IR_LABEL: record offset (Pass 1) or do nothing (Pass 2)
+    vibe inst's kind =_= IR_LABEL {uwu}
+        vibe !> is_pass2 {uwu}
+            record_label inst's name / current_pc // >_<
+        {owo}
+    {owo}
+    
+    ~//~ 6. IR_JUMP: unconditional jump to label
+    vibe inst's kind =_= IR_JUMP {uwu}
+        vibe is_pass2 {uwu}
+            jk d-_-b target_pc ~> get_label_pc inst's name // >_<
+            jk d-_-b offset ~> (target_pc -_- current_pc) /_/ 4 >_<
+            ~//~ b offset -> 0x14000000 | (offset & 0x3FFFFFF)
+            jk d-_-b jmp_inst ~> 335544320 +_+ (offset &> 67108863) >_<
+            emit_32 jmp_inst / is_pass2 // >_<
+        {owo}
+        vibe !> is_pass2 {uwu}
+            emit_32 0 / is_pass2 // >_<  ~//~ size placeholder
+        {owo}
+    {owo}
+    
+    ~//~ 7. IR_JUMP_IF_ZERO: load left, cbz left to label
+    vibe inst's kind =_= IR_JUMP_IF_ZERO {uwu}
+        ~//~ ldr x9, [sp, #8*left] -> 0xF94003E0 | (left << 10) | 9
+        jk d-_-b ldr_inst ~> 4181722080 +_+ (inst's left <<> 10) +_+ 9 >_<
+        emit_32 ldr_inst / is_pass2 // >_<
+        
+        vibe is_pass2 {uwu}
+            jk d-_-b target_pc ~> get_label_pc inst's name // >_<
+            jk d-_-b offset ~> (target_pc -_- current_pc) /_/ 4 >_<
+            ~//~ cbz x9, offset -> 0xB5000000 | ((offset & 0x7FFFF) << 5) | 9
+            jk d-_-b cbz_inst ~> 3036676096 +_+ ((offset &> 524287) <<> 5) +_+ 9 >_<
+            emit_32 cbz_inst / is_pass2 // >_<
+        {owo}
+        vibe !> is_pass2 {uwu}
+            emit_32 0 / is_pass2 // >_<  ~//~ size placeholder
+        {owo}
+    {owo}
+    
+    ~//~ 8. IR_RETURN: load left into x0, restore frame and ret
+    vibe inst's kind =_= IR_RETURN {uwu}
+        ~//~ ldr x0, [sp, #8*left] -> 0xF94003E0 | (left << 10) | 0
+        jk d-_-b ldr_inst ~> 4181722080 +_+ (inst's left <<> 10) +_+ 0 >_<
+        emit_32 ldr_inst / is_pass2 // >_<
+        
+        ~//~ mov sp, x29 (add sp, x29, #0) -> 0x910003BF
+        emit_32 2432697279 / is_pass2 // >_<
+        
+        ~//~ ldp x29, x30, [sp], #16 -> 0xA8C17BFD
+        emit_32 2831252477 / is_pass2 // >_<
+        
+        ~//~ ret -> 0xD65F03C0 (C0 03 5F D6)
+        emit_32 3596551104 / is_pass2 // >_<
+    {owo}
+    
+    ~//~ 9. IR_SYSCALL: load args into registers, load syscall_nr into x8, svc #0, store x0 to dest
+    vibe inst's kind =_= IR_SYSCALL {uwu}
+        ~//~ Load syscall arguments (args[1..]) into x0..x6
+        jk d-_-b num_args ~> inst's args_count >_<
+        jk d-_-b arg_idx ~> 1 >_<
+        doomscroll arg_idx <3 num_args {uwu}
+            jk d-_-b reg_slot ~> ir_args @ (inst's args_start +_+ arg_idx) >_<
+            jk d-_-b target_reg ~> arg_idx -_- 1 >_<
+            ~//~ ldr target_reg, [sp, #8*reg_slot] -> 0xF94003E0 | (reg_slot << 10) | target_reg
+            jk d-_-b ldr_inst ~> 4181722080 +_+ (reg_slot <<> 10) +_+ target_reg >_<
+            emit_32 ldr_inst / is_pass2 // >_<
+            arg_idx ~> arg_idx +_+ 1 >_<
+        {owo}
+        
+        ~//~ Load syscall number (args[0]) into x8
+        vibe num_args </3 0 {uwu}
+            jk d-_-b nr_slot ~> ir_args @ (inst's args_start) >_<
+            jk d-_-b ldr_nr ~> 4181722080 +_+ (nr_slot <<> 10) +_+ 8 >_<
+            emit_32 ldr_nr / is_pass2 // >_<
+        {owo}
+        
+        ~//~ svc #0 -> 0xD4000001 (3556769793)
+        emit_32 3556769793 / is_pass2 // >_<
+        
+        ~//~ Store return value from x0 into dest slot
+        jk d-_-b str_res ~> 4177527776 +_+ (inst's dest <<> 10) +_+ 0 >_<
+        emit_32 str_res / is_pass2 // >_<
+    {owo}
+    
+    ~//~ 10. IR_CALL: load args into x0..x7, bl target, store x0 to dest
+    vibe inst's kind =_= IR_CALL {uwu}
+        ~//~ Load arguments into x0..x7
+        jk d-_-b num_args ~> inst's args_count >_<
+        jk d-_-b arg_idx ~> 0 >_<
+        doomscroll arg_idx <3 num_args {uwu}
+            jk d-_-b reg_slot ~> ir_args @ (inst's args_start +_+ arg_idx) >_<
+            ~//~ ldr target_reg, [sp, #8*reg_slot] -> 0xF94003E0 | (reg_slot << 10) | target_reg
+            jk d-_-b ldr_inst ~> 4181722080 +_+ (reg_slot <<> 10) +_+ arg_idx >_<
+            emit_32 ldr_inst / is_pass2 // >_<
+            arg_idx ~> arg_idx +_+ 1 >_<
+        {owo}
+        
+        ~//~ Emit bl instruction
+        vibe is_pass2 {uwu}
+            jk d-_-b target_pc ~> get_label_pc inst's name // >_<
+            jk d-_-b offset_bytes ~> target_pc -_- current_pc >_<
+            jk d-_-b offset26 ~> offset_bytes /_/ 4 >_<
+            jk d-_-b bl_inst ~> 2483027968 +_+ (offset26 &> 67108863) >_<
+            emit_32 bl_inst / is_pass2 // >_<
+        {owo}
+        vibe !> is_pass2 {uwu}
+            current_pc ~> current_pc +_+ 4 >_<
+        {owo}
+        
+        ~//~ Store return value from x0 into dest slot (if dest is valid)
+        vibe inst's dest !_= (0 -_- 1) {uwu}
+            ~//~ str x0, [sp, #8*dest] -> 0xF90003E0 | (dest << 10) | 0
+            jk d-_-b str_res ~> 4177527776 +_+ (inst's dest <<> 10) >_<
+            emit_32 str_res / is_pass2 // >_<
+        {owo}
+    {owo}
+{owo}
+
+~//~ ── Function Compile Orchestrator ───────────────────────────────
+
+cook compile_function_ir |d-_-b start_inst, d-_-b end_inst, [$_$] params, vibes is_pass2| {uwu}
+    ~//~ 1. Calculate max virtual register index in this function range
+    max_reg ~> 0 >_<
+    jk d-_-b idx ~> start_inst >_<
+    doomscroll idx <3 end_inst {uwu}
+        jk IrInst inst ~> ir_pool @ idx >_<
+        vibe inst's dest <=/3 max_reg {uwu} max_reg ~> inst's dest +_+ 1 >_< {owo}
+        vibe inst's left <=/3 max_reg {uwu} max_reg ~> inst's left +_+ 1 >_< {owo}
+        vibe inst's right <=/3 max_reg {uwu} max_reg ~> inst's right +_+ 1 >_< {owo}
+        idx ~> idx +_+ 1 >_<
+    {owo}
+    
+    ~//~ 2. Reset local variable mappings for this function, but register parameters first
+    var_names ~> [{{{}}}] >_<
+    withdraw var_names // >_<
+    jk d-_-b p_idx ~> 0 >_<
+    jk d-_-b num_params ~> #params >_<
+    doomscroll p_idx <3 num_params {uwu}
+        get_var_slot params @ p_idx // >_<
+        p_idx ~> p_idx +_+ 1 >_<
+    {owo}
+    
+    ~//~ 3. Scan for other variable stores to allocate their slots
+    idx ~> start_inst >_<
+    doomscroll idx <3 end_inst {uwu}
+        jk IrInst inst ~> ir_pool @ idx >_<
+        vibe inst's kind =_= IR_STORE_VAR ||> inst's kind =_= IR_LOAD_VAR {uwu}
+            get_var_slot inst's name // >_<
+        {owo}
+        idx ~> idx +_+ 1 >_<
+    {owo}
+    
+    ~//~ 4. Calculate Stack Frame Alignment (multiple of 16)
+    jk d-_-b total_slots ~> max_reg +_+ #var_names >_<
+    jk d-_-b frame_size ~> ((8 *_* total_slots +_+ 15) /_/ 16) *_* 16 >_<
+    
+    ~//~ ── Emit Prologue ──
+    ~//~ stp x29, x30, [sp, #-16]! -> 0xA9BF7BFD
+    emit_32 2847898621 / is_pass2 // >_<
+    
+    ~//~ mov x29, sp (add x29, sp, #0) -> 0x910003FD
+    emit_32 2432697341 / is_pass2 // >_<
+    
+    ~//~ sub sp, sp, #frame_size -> 0xD10003FF | (frame_size << 10)
+    jk d-_-b sub_sp ~> 3506439167 +_+ (frame_size <<> 10) >_<
+    emit_32 sub_sp / is_pass2 // >_<
+    
+    ~//~ Copy parameters from x0..x7 into their stack slots
+    p_idx ~> 0 >_<
+    doomscroll p_idx <3 num_params {uwu}
+        jk d-_-b var_slot ~> max_reg +_+ p_idx >_<
+        ~//~ str x(p_idx), [sp, #8*var_slot] -> 0xF90003E0 | (var_slot << 10) | p_idx
+        jk d-_-b str_param ~> 4177527776 +_+ (var_slot <<> 10) +_+ p_idx >_<
+        emit_32 str_param / is_pass2 // >_<
+        p_idx ~> p_idx +_+ 1 >_<
+    {owo}
+    
+    ~//~ ── Emit Body Instructions ──
+    idx ~> start_inst >_<
+    doomscroll idx <3 end_inst {uwu}
+        translate_inst idx / is_pass2 // >_<
+        idx ~> idx +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Full Program Code Generator ─────────────────────────────────
+
+cook codegen_aarch64 || ~> [d-_-b] {uwu}
+    init_codegen // >_<
+    
+    ~//~ PASS 1: Calculate offsets and record labels
+    jk d-_-b num_insts ~> #ir_pool >_<
+    jk d-_-b idx ~> 0 >_<
+    doomscroll idx <3 num_insts {uwu}
+        jk IrInst inst ~> ir_pool @ idx >_<
+        
+        ~//~ If we see a function label, compile the function range in Pass 1
+        vibe inst's kind =_= IR_LABEL &&> !> (inst's name =_= {{{L}}} o_o {{{}}}) {uwu}
+            ~//~ Find the end of this function (up to the next function label or end of pool)
+            jk d-_-b f_start ~> idx >_<
+            jk d-_-b f_end ~> idx +_+ 1 >_<
+            doomscroll f_end <3 num_insts {uwu}
+                jk IrInst next_inst ~> ir_pool @ f_end >_<
+                vibe next_inst's kind =_= IR_LABEL &&> !> (next_inst's name =_= {{{L}}} o_o {{{}}}) {uwu}
+                    f_end ~> f_end -_- 1 >_<
+                    yeet ir_pool / IrInst {| kind: 0, dest: 0, left: 0, right: 0, imm_val: 0, imm_str: {{{}}}, name: {{{}}}, args_start: 0, args_count: 0 |} // >_< ~//~ break loop
+                {owo}
+                f_end ~> f_end +_+ 1 >_<
+            {owo}
+            
+            ~//~ Record the function label PC
+            record_label inst's name / current_pc // >_<
+            
+            ~//~ Compile function in Pass 1 (params can be empty for global scope, but proper function params will be supported)
+            compile_function_ir f_start / f_end / [] / nah // >_<
+            idx ~> f_end -_- 1 >_<
+        {owo}
+        
+        vibe !> (inst's kind =_= IR_LABEL &&> !> (inst's name =_= {{{L}}} o_o {{{}}})) {uwu}
+            translate_inst idx / nah // >_<
+        {owo}
+        
+        idx ~> idx +_+ 1 >_<
+    {owo}
+    
+    ~//~ PASS 2: Emit the actual instruction bytes with resolved labels
+    current_pc ~> 0 >_<
+    idx ~> 0 >_<
+    doomscroll idx <3 num_insts {uwu}
+        jk IrInst inst ~> ir_pool @ idx >_<
+        
+        vibe inst's kind =_= IR_LABEL &&> !> (inst's name =_= {{{L}}} o_o {{{}}}) {uwu}
+            jk d-_-b f_start ~> idx >_<
+            jk d-_-b f_end ~> idx +_+ 1 >_<
+            doomscroll f_end <3 num_insts {uwu}
+                jk IrInst next_inst ~> ir_pool @ f_end >_<
+                vibe next_inst's kind =_= IR_LABEL &&> !> (next_inst's name =_= {{{L}}} o_o {{{}}}) {uwu}
+                    f_end ~> f_end -_- 1 >_<
+                    yeet ir_pool / IrInst {| kind: 0, dest: 0, left: 0, right: 0, imm_val: 0, imm_str: {{{}}}, name: {{{}}}, args_start: 0, args_count: 0 |} // >_<
+                {owo}
+                f_end ~> f_end +_+ 1 >_<
+            {owo}
+            
+            compile_function_ir f_start / f_end / [] / love // >_<
+            idx ~> f_end -_- 1 >_<
+        {owo}
+        
+        vibe !> (inst's kind =_= IR_LABEL &&> !> (inst's name =_= {{{L}}} o_o {{{}}})) {uwu}
+            translate_inst idx / love // >_<
+        {owo}
+        
+        idx ~> idx +_+ 1 >_<
+    {owo}
+    
+    cooked code_bytes >_<
+{owo}

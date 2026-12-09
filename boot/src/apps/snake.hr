@@ -1,0 +1,277 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  snake.hr — Snake game logic
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+tax hal's canvas >_<
+tax hal's app >_<
+tax kernel's mem >_<
+
+~//~ ── RNG (xorshift32, stored at MEM_RNG_STATE) ────────────────
+cook rng_create || ~> Rng {uwu}
+    (MEM_RNG_STATE) 1337 42069 >_<
+    cooked Rng {| mem_state: MEM_RNG_STATE |} >_<
+{owo}
+
+lock_in Rng {uwu}
+    cook next |me| ~> d-_-b {uwu}
+        jk d-_-b state ~> 67 my mem_state >_<
+        state ~> state ^> (state <<> 13) >_<
+        state ~> state ^> (state <>> 17) >_<
+        state ~> state ^> (state <<> 5) >_<
+        vibe state <3 0 {uwu}
+            state ~> 0 -_- state >_<
+        {owo}
+        (my mem_state) 1337 state >_<
+        cooked state >_<
+    {owo}
+
+    cook range |me, d-_-b lo, d-_-b hi| ~> d-_-b {uwu}
+        jk d-_-b raw ~> my next // >_<
+        cooked lo +_+ (raw %_% (hi -_- lo)) >_<
+    {owo}
+{owo}
+
+~//~ ── Snake ────────────────────────────────────────────────────
+
+cook snake_create || ~> Snake {uwu}
+    jk SegmentStore segs ~> segment_store_create MEM_SNAKE_X / MEM_SNAKE_Y // >_<
+    cooked Snake {|
+        length: 3,
+        direction: DIR_RIGHT,
+        segments: segs
+    |} >_<
+{owo}
+
+lock_in Snake {uwu}
+    ~//~ Head position helpers
+    cook head_x |me| ~> d-_-b {uwu}
+        cooked my segments' get_x 0 // >_<
+    {owo}
+
+    cook head_y |me| ~> d-_-b {uwu}
+        cooked my segments' get_y 0 // >_<
+    {owo}
+
+    ~//~ Reset to starting position
+    cook reset |me| {uwu}
+        my direction ~> DIR_RIGHT >_<
+        my length ~> 3 >_<
+        my segments' set 0 / 40 / 12 // >_<
+        my segments' set 1 / 39 / 12 // >_<
+        my segments' set 2 / 38 / 12 // >_<
+    {owo}
+
+    ~//~ Advance the snake by one step. Returns love if collision
+    cook advance |me| ~> vibes {uwu}
+        ~//~ Shift body segments (tail toward head)
+        jk d-_-b i ~> my length -_- 1 >_<
+        doomscroll i </3 0 {uwu}
+            my segments' copy i -_- 1 / i // >_<
+            i ~> i -_- 1 >_<
+        {owo}
+
+        ~//~ Move head based on direction
+        jk d-_-b hx ~> my head_x // >_<
+        jk d-_-b hy ~> my head_y // >_<
+        vibe my direction =_= DIR_UP    {uwu} hy ~> hy -_- 1 >_< {owo}
+        vibe my direction =_= DIR_DOWN  {uwu} hy ~> hy +_+ 1 >_< {owo}
+        vibe my direction =_= DIR_LEFT  {uwu} hx ~> hx -_- 1 >_< {owo}
+        vibe my direction =_= DIR_RIGHT {uwu} hx ~> hx +_+ 1 >_< {owo}
+        my segments' set 0 / hx / hy // >_<
+
+        ~//~ Wall collision
+        vibe hx <=3 PLAY_X ||> hx <=/3 (PLAY_X +_+ PLAY_W -_- 1)
+            ||> hy <=3 PLAY_Y ||> hy <=/3 (PLAY_Y +_+ PLAY_H -_- 1) {uwu}
+            cooked love >_<
+        {owo}
+
+        ~//~ Self collision
+        i ~> 1 >_<
+        doomscroll i <3 my length {uwu}
+            jk d-_-b _sx ~> my segments' get_x i // >_<
+            jk d-_-b _sy ~> my segments' get_y i // >_<
+            vibe hx =_= _sx &&> hy =_= _sy {uwu}
+                cooked love >_<
+            {owo}
+            i ~> i +_+ 1 >_<
+        {owo}
+
+        cooked nah >_<
+    {owo}
+
+    ~//~ Grow the snake by one segment (capped at MAX_SNAKE)
+    cook grow |me| {uwu}
+        vibe my length <3 MAX_SNAKE {uwu}
+            jk d-_-b tail ~> my length -_- 1 >_<
+            jk d-_-b _tx ~> my segments' get_x tail // >_<
+            jk d-_-b _ty ~> my segments' get_y tail // >_<
+            my segments' set my length / _tx / _ty // >_<
+            my length ~> my length +_+ 1 >_<
+        {owo}
+    {owo}
+
+    ~//~ Render the snake on a Canvas
+    cook render |me, Canvas canvas| {uwu}
+        ~//~ Head with special character
+        jk d-_-b _hx ~> my head_x // >_<
+        jk d-_-b _hy ~> my head_y // >_<
+        canvas' putchar _hx / _hy / 2 / COLOR_GREEN +_+ COLOR_BG_BLUE // >_<
+        ~//~ Body segments
+        jk d-_-b i ~> 1 >_<
+        doomscroll i <3 my length {uwu}
+            jk d-_-b _bx ~> my segments' get_x i // >_<
+            jk d-_-b _by ~> my segments' get_y i // >_<
+            canvas' putchar _bx / _by / 219 / COLOR_GREEN // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+    {owo}
+{owo}
+
+~//~ ── GameState ────────────────────────────────────────────────
+
+cook game_state_create |d-_-b initial_speed lowkey 2000000, d-_-b fx lowkey 40, d-_-b fy lowkey 6| ~> GameState {uwu}
+    cooked GameState {|
+        score: 0,
+        speed: initial_speed,
+        food_x: fx,
+        food_y: fy,
+        game_over: 0
+    |} >_<
+{owo}
+
+lock_in GameState {uwu}
+    ~//~ Spawn food at a random location
+    cook spawn_food |me, Rng rng| {uwu}
+        my food_x ~> rng's range PLAY_X +_+ 1 / PLAY_X +_+ PLAY_W -_- 1 // >_<
+        my food_y ~> rng's range PLAY_Y +_+ 1 / PLAY_Y +_+ PLAY_H -_- 1 // >_<
+    {owo}
+
+    ~//~ Check if head is on food
+    cook ate_food |me, Snake snake| ~> vibes {uwu}
+        jk d-_-b _shx ~> snake's head_x // >_<
+        jk d-_-b _shy ~> snake's head_y // >_<
+        cooked _shx =_= my food_x &&> _shy =_= my food_y >_<
+    {owo}
+
+    ~//~ Score a point
+    cook on_eat |me| {uwu}
+        my score ~> my score +_+ 10 >_<
+        vibe my speed </3 300000 {uwu}
+            my speed ~> my speed -_- my speed /_/ 10 >_<
+        {owo}
+    {owo}
+
+    ~//~ Render food on a Canvas
+    cook render_food |me, Canvas canvas| {uwu}
+        canvas' putchar my food_x / my food_y / 3 / COLOR_RED +_+ COLOR_BG_BLUE // >_<
+    {owo}
+
+    ~//~ Render the HUD bar at the top on a Canvas
+    cook render_hud |me, Canvas canvas| {uwu}
+        canvas' hline 0 / 0 / 80 / 32 / COLOR_CYAN // >_<
+        canvas' print 2 / 0 / {{HR-Snake v2.0}} / COLOR_YELLOW // >_<
+        canvas' print 20 / 0 / {{Score:}} / COLOR_WHITE // >_<
+        canvas' print_num 27 / 0 / my score / COLOR_GREEN // >_<
+    {owo}
+
+    ~//~ Reset for a new game
+    cook reset |me| {uwu}
+        my score ~> 0 >_<
+        my speed ~> 2000000 >_<
+        my game_over ~> 0 >_<
+        my food_x ~> 40 >_<
+        my food_y ~> 6 >_<
+    {owo}
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  SnakeApp — App integration wrapper for the snake game
+~//~ ═══════════════════════════════════════════════════════════════
+
+cook snake_app_create || ~> SnakeApp {uwu}
+    jk Snake s ~> snake_create // >_<
+    jk Rng r ~> rng_create // >_<
+    jk GameState g ~> game_state_create // >_<
+    cooked SnakeApp {|
+        snake: s,
+        gs: g,
+        rng: r,
+        initialized: 0,
+        running: 1
+    |} >_<
+{owo}
+
+lock_in SnakeApp's App {uwu}
+    ~//~ Initialize the game display
+    cook on_start |me, VgaConsole display| {uwu}
+        my snake's reset // >_<
+        my gs' reset // >_<
+        my gs' spawn_food my rng // >_<
+        display's clear COLOR_BG_BLUE // >_<
+        display's draw_border COLOR_CYAN // >_<
+        my gs' render_hud display // >_<
+        my initialized ~> 1 >_<
+    {owo}
+
+    ~//~ Game tick: poll input, advance, render. Returns 1 to exit
+    cook on_update |me, VgaConsole display, Keyboard kb| ~> d-_-b {uwu}
+        jk d-_-b sc ~> kb's poll // >_<
+        vibe sc </3 0 {uwu}
+            ~//~ ESC to exit back to shell
+            vibe sc =_= SC_ESC {uwu}
+                cooked 1 >_<
+            {owo}
+
+            ~//~ Direction input
+            jk d-_-b new_dir ~> kb's to_direction sc // >_<
+            vibe new_dir <=/3 0 {uwu}
+                vibe dir_opposite my snake's direction / new_dir // =_= nah {uwu}
+                    my snake's direction ~> new_dir >_<
+                {owo}
+            {owo}
+        {owo}
+
+        ~//~ Handle game over state — R to restart, ESC to exit
+        vibe my gs' game_over !_= 0 {uwu}
+            vibe sc =_= SC_R {uwu}
+                my snake's reset // >_<
+                my gs' reset // >_<
+                my gs' spawn_food my rng // >_<
+                display's clear COLOR_BG_BLUE // >_<
+                display's draw_border COLOR_CYAN // >_<
+            {owo}
+            cooked 0 >_<
+        {owo}
+
+        ~//~ Advance snake
+        jk vibes hit ~> my snake's advance // >_<
+        vibe hit =_= love {uwu}
+            my gs' game_over ~> 1 >_<
+            display's print 30 / 10 / {{=================}} / COLOR_RED // >_<
+            display's print 30 / 11 / {{   GAME OVER!    }} / COLOR_RED // >_<
+            display's print 30 / 12 / {{=================}} / COLOR_RED // >_<
+            display's print 26 / 17 / {{Press R to restart, ESC to exit}} / COLOR_YELLOW // >_<
+            cooked 0 >_<
+        {owo}
+
+        ~//~ Check food collision
+        vibe my gs' ate_food my snake // =_= love {uwu}
+            my snake's grow // >_<
+            my gs' on_eat // >_<
+            my gs' spawn_food my rng // >_<
+        {owo}
+
+        ~//~ Render frame
+        display's clear_play // >_<
+        my gs' render_food display // >_<
+        my snake's render display // >_<
+        my gs' render_hud display // >_<
+
+        ~//~ Speed-controlled delay
+        delay my gs' speed // >_<
+
+        cooked 0 >_<
+    {owo}
+{owo}

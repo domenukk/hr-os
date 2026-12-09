@@ -1,0 +1,58 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  arch/aarch64/exceptions.hr — Exception handling for AArch64
+~//~  Dispatches IRQs through the GIC and routes timer/device
+~//~  interrupts to their handlers.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── ARM Generic Timer IRQ number (PPI 27 on QEMU virt) ─────────
+og d-_-b AARCH64_TIMER_IRQ ~> 27 >_<
+
+~//~ ── FFI declarations for assembly-defined functions ─────────────
+jailbreak {{rust}} {uwu}
+    ~//~ Set VBAR_EL1 to our exception vector table
+    cook hr_aarch64_set_vbar || >_<
+    ~//~ Enable CPU interrupts (unmask IRQ in DAIF)
+    cook hr_aarch64_enable_irq || >_<
+    ~//~ Disable CPU interrupts (mask IRQ in DAIF)
+    cook hr_aarch64_disable_irq || >_<
+{owo}
+
+~//~ ── IRQ dispatcher ─────────────────────────────────────────────
+~//~ Called from the exception vector table (vectors.s) when an IRQ
+~//~ fires. Reads the IRQ number from the GIC, dispatches to the
+~//~ appropriate handler, and signals end of interrupt.
+cook aarch64_irq_dispatch || {uwu}
+    jk d-_-b irq ~> gic_ack_irq // >_<
+
+    ~//~ Loop while we have valid (non-spurious) interrupts
+    doomscroll irq !_= GIC_SPURIOUS_IRQ {uwu}
+        vibe irq =_= AARCH64_TIMER_IRQ {uwu}
+            ~//~ Timer interrupt — increment tick count and reconfigure
+            aarch64_timer_handler // >_<
+        {owo} mid {uwu}
+            ~//~ Unknown IRQ — could route to userspace via interrupt_route
+            ~//~ For now, just acknowledge it
+        {owo}
+
+        gic_end_irq irq // >_<
+
+        ~//~ Check for more pending interrupts
+        irq ~> gic_ack_irq // >_<
+    {owo}
+{owo}
+
+~//~ ── Initialize the AArch64 exception subsystem ─────────────────
+~//~ Sets up the GIC, exception vector table, timer, and enables IRQs.
+cook aarch64_exceptions_init || {uwu}
+    ~//~ Initialize the GIC interrupt controller
+    gic_init // >_<
+
+    ~//~ Enable the timer IRQ in the GIC
+    gic_enable_irq AARCH64_TIMER_IRQ // >_<
+
+    ~//~ Set up the exception vector table (VBAR_EL1)
+    hr_aarch64_set_vbar // >_<
+
+    ~//~ Configure and start the ARM generic timer
+    aarch64_timer_init 100 // >_<
+{owo}

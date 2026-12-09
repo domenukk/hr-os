@@ -1,0 +1,247 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  userspace/drivers/serial_drv.hr — Userspace Serial UART Driver Daemon
+~//~  Runs outside ring 0 as an isolated user-space process daemon.
+~//~  Operates in an event-driven interrupt loop (SYS_IRQ_ATTACH, SYS_IRQ_WAIT,
+~//~  SYS_IRQ_ACK) and IPC message loop (SYS_PORT_RECV, SYS_PORT_SEND)
+~//~  with zero busy-polling.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Syscall Numbers ─────────────────────────────────────────────
+og d-_-b SYS_PORT_SEND    ~> 52 >_<
+og d-_-b SYS_PORT_RECV    ~> 53 >_<
+og d-_-b SYS_PORT_CREATE  ~> 57 >_<
+og d-_-b SYS_PORT_GET_CAP ~> 58 >_<
+og d-_-b SYS_IRQ_ATTACH   ~> 75 >_<
+og d-_-b SYS_IRQ_WAIT     ~> 76 >_<
+og d-_-b SYS_IRQ_ACK      ~> 77 >_<
+
+~//~ ── Message types for serial driver protocol ───────────────────
+og d-_-b MSG_TYPE_IRQ            ~> 65 >_<
+og d-_-b SERIAL_MSG_WRITE_CHAR   ~> 1 >_<
+og d-_-b SERIAL_MSG_WRITE_STR    ~> 2 >_<
+og d-_-b SERIAL_MSG_INIT         ~> 3 >_<
+og d-_-b SERIAL_MSG_STATUS       ~> 4 >_<
+og d-_-b SERIAL_MSG_SUBSCRIBE    ~> 5 >_<
+og d-_-b SERIAL_MSG_DATA_RECV    ~> 6 >_<
+og d-_-b SERIAL_MAX_STR_LEN      ~> 4096 >_<
+
+~//~ ── COM1 Port Addresses & IRQ ──────────────────────────────────
+og d-_-b SERIAL_COM1_IRQ  ~> 4 >_<
+og d-_-b SERIAL_COM1_DATA ~> 1016 >_< ~//~ 0x3F8
+og d-_-b SERIAL_COM1_IER  ~> 1017 >_< ~//~ 0x3F9
+og d-_-b SERIAL_COM1_IIR  ~> 1018 >_< ~//~ 0x3FA
+og d-_-b SERIAL_COM1_FCR  ~> 1018 >_< ~//~ 0x3FA
+og d-_-b SERIAL_COM1_LCR  ~> 1019 >_< ~//~ 0x3FB
+og d-_-b SERIAL_COM1_MCR  ~> 1020 >_< ~//~ 0x3FC
+og d-_-b SERIAL_COM1_LSR  ~> 1021 >_< ~//~ 0x3FD
+
+og d-_-b SERIAL_LSR_DR    ~> 1 >_<  ~//~ Data Ready bit
+og d-_-b SERIAL_LSR_THRE  ~> 32 >_< ~//~ Transmitter Holding Register Empty bit
+
+~//~ ── Serial driver state (64 bytes at MEM_SERIAL_DRV_STATE, non-overlapping) ──
+~//~   offset  0: port_id        (4 bytes) — IPC port
+~//~   offset  4: pid            (4 bytes) — process ID of driver
+~//~   offset  8: chars_written  (4 bytes) — total chars transmitted
+~//~   offset 12: chars_read     (4 bytes) — total chars received
+~//~   offset 16: client_port    (4 bytes) — subscriber client port
+~//~   offset 20: client_cap_lo  (4 bytes) — subscriber cap low32 mirror
+~//~   offset 24: initialized    (4 bytes) — 1 if driver ready
+~//~   offset 28: running        (4 bytes) — daemon active flag
+~//~   offset 32: client_cap     (8 bytes) — full 64-bit subscriber cap token
+~//~   offset 40: client_pid     (4 bytes) — subscriber owner PID
+og d-_-b MEM_SERIAL_DRV_STATE ~> 8486848 >_<
+og d-_-b MEM_SERIAL_IPC_BUF   ~> 8486912 >_<
+
+~//~ ── FFI declarations for User-Space Runtime & Syscalls ──────────
+jailbreak {{rust}} {uwu}
+    cook hr_io_write_u8 |d-_-b port, d-_-b val| >_<
+    cook hr_io_read_u8 |d-_-b port| ~> d-_-b >_<
+    cook hr_memory_write_u8 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u8 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u32 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u32 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u64 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u64 |d-_-b addr| ~> d-_-b >_<
+    cook port_create |d-_-b owner_pid| ~> d-_-b >_<
+    cook port_get_cap |d-_-b port_id| ~> d-_-b >_<
+    cook port_lookup_cap_for_pid |d-_-b port_id, d-_-b holder_pid, d-_-b req_rights| ~> d-_-b >_<
+    cook port_recv |d-_-b port_id, d-_-b caller_pid, d-_-b cap, d-_-b out0, d-_-b out1, d-_-b out2, d-_-b out3, d-_-b out4| ~> d-_-b >_<
+    cook port_send |d-_-b port_id, d-_-b sender_pid, d-_-b cap, d-_-b msg_type, d-_-b p0, d-_-b p1, d-_-b p2, d-_-b p3| ~> d-_-b >_<
+    cook irq_attach |d-_-b irq_num, d-_-b port_id| ~> d-_-b >_<
+    cook irq_wait |d-_-b irq_num, d-_-b caller_pid| ~> d-_-b >_<
+    cook irq_ack |d-_-b irq_num| ~> d-_-b >_<
+    cook proc_add_port |d-_-b pid, d-_-b port_id| >_<
+    cook proc_get_port |d-_-b pid| ~> d-_-b >_<
+    cook userslice_check_read |d-_-b pid, d-_-b ptr, d-_-b len| ~> d-_-b >_<
+{owo}
+
+~//~ ── Initialize the serial driver daemon ────────────────────────
+cook serial_drv_init |d-_-b driver_pid| ~> d-_-b {uwu}
+    fr d-_-b port_id ~> port_create driver_pid // >_<
+    vibe port_id <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    irq_attach SERIAL_COM1_IRQ / port_id // >_<
+
+    hr_io_write_u8 SERIAL_COM1_IER / 3 // >_<
+    hr_io_write_u8 SERIAL_COM1_MCR / 11 // >_<
+
+    hr_memory_write_u32 MEM_SERIAL_DRV_STATE / port_id // >_<
+    hr_memory_write_u32 (MEM_SERIAL_DRV_STATE +_+ 4) / driver_pid // >_<
+    hr_memory_write_u32 (MEM_SERIAL_DRV_STATE +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (MEM_SERIAL_DRV_STATE +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (MEM_SERIAL_DRV_STATE +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (MEM_SERIAL_DRV_STATE +_+ 20) / 0 // >_<
+    hr_memory_write_u32 (MEM_SERIAL_DRV_STATE +_+ 24) / 1 // >_<
+    hr_memory_write_u32 (MEM_SERIAL_DRV_STATE +_+ 28) / 1 // >_<
+    hr_memory_write_u64 (MEM_SERIAL_DRV_STATE +_+ 32) / 0 // >_<
+    hr_memory_write_u32 (MEM_SERIAL_DRV_STATE +_+ 40) / 0 // >_<
+
+    proc_add_port driver_pid / port_id // >_<
+    cooked port_id >_<
+{owo}
+
+~//~ ── Event-Driven Character Write (Zero Busy-Polling) ───────────
+cook serial_drv_putchar |d-_-b ch| {uwu}
+    fr d-_-b lsr ~> hr_io_read_u8 SERIAL_COM1_LSR // >_<
+    vibe (lsr &> SERIAL_LSR_THRE) =_= 0 {uwu}
+        fr d-_-b driver_pid ~> hr_memory_read_u32 (MEM_SERIAL_DRV_STATE +_+ 4) // >_<
+        irq_wait SERIAL_COM1_IRQ / driver_pid // >_<
+        irq_ack SERIAL_COM1_IRQ // >_<
+    {owo}
+
+    hr_io_write_u8 SERIAL_COM1_DATA / (ch &> 255) // >_<
+    fr d-_-b count ~> hr_memory_read_u32 (MEM_SERIAL_DRV_STATE +_+ 8) // >_<
+    hr_memory_write_u32 (MEM_SERIAL_DRV_STATE +_+ 8) / count +_+ 1 // >_<
+{owo}
+
+~//~ ── Handle COM1 Hardware IRQ Event ──────────────────────────────
+cook serial_drv_handle_irq || {uwu}
+    fr d-_-b lsr ~> hr_io_read_u8 SERIAL_COM1_LSR // >_<
+    vibe (lsr &> SERIAL_LSR_DR) !_= 0 {uwu}
+        fr d-_-b ch ~> hr_io_read_u8 SERIAL_COM1_DATA // >_<
+        fr d-_-b rd_count ~> hr_memory_read_u32 (MEM_SERIAL_DRV_STATE +_+ 12) // >_<
+        hr_memory_write_u32 (MEM_SERIAL_DRV_STATE +_+ 12) / rd_count +_+ 1 // >_<
+
+        fr d-_-b client_port ~> hr_memory_read_u32 (MEM_SERIAL_DRV_STATE +_+ 16) // >_<
+        vibe client_port </3 0 {uwu}
+            fr d-_-b client_cap ~> hr_memory_read_u64 (MEM_SERIAL_DRV_STATE +_+ 32) // >_<
+            fr d-_-b drv_pid ~> hr_memory_read_u32 (MEM_SERIAL_DRV_STATE +_+ 4) // >_<
+            port_send client_port / drv_pid / client_cap / SERIAL_MSG_DATA_RECV / ch / 0 / 0 / 0 // >_<
+        {owo}
+    {owo}
+    irq_ack SERIAL_COM1_IRQ // >_<
+{owo}
+
+~//~ ── Daemon Step (Zero Polling) ──────────────────────────────────
+cook serial_drv_daemon_step |d-_-b port_id, d-_-b driver_pid| ~> d-_-b {uwu}
+    fr d-_-b cap ~> port_get_cap port_id // >_<
+    fr d-_-b sender ~> port_recv port_id / driver_pid / cap / MEM_SERIAL_IPC_BUF / (MEM_SERIAL_IPC_BUF +_+ 4) / (MEM_SERIAL_IPC_BUF +_+ 8) / (MEM_SERIAL_IPC_BUF +_+ 12) / (MEM_SERIAL_IPC_BUF +_+ 16) // >_<
+
+    vibe sender <3 0 {uwu}
+        fr d-_-b wait_res ~> irq_wait SERIAL_COM1_IRQ / driver_pid // >_<
+        vibe wait_res =_= 0 {uwu}
+            serial_drv_handle_irq // >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b msg_type ~> hr_memory_read_u32 MEM_SERIAL_IPC_BUF // >_<
+    fr d-_-b p0 ~> hr_memory_read_u32 (MEM_SERIAL_IPC_BUF +_+ 4) // >_<
+    fr d-_-b p1 ~> hr_memory_read_u32 (MEM_SERIAL_IPC_BUF +_+ 8) // >_<
+    fr d-_-b p2 ~> hr_memory_read_u32 (MEM_SERIAL_IPC_BUF +_+ 12) // >_<
+
+    vibe msg_type =_= MSG_TYPE_IRQ {uwu}
+        vibe sender =_= 0 {uwu}
+            serial_drv_handle_irq // >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    vibe sender =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    vibe msg_type =_= SERIAL_MSG_WRITE_CHAR {uwu}
+        serial_drv_putchar p0 // >_<
+    {owo}
+
+    vibe msg_type =_= SERIAL_MSG_WRITE_STR {uwu}
+        jk d-_-b max_len ~> p1 >_<
+        vibe (max_len <=3 0) ||> (max_len </3 SERIAL_MAX_STR_LEN) {uwu}
+            max_len ~> SERIAL_MAX_STR_LEN >_<
+        {owo}
+        jk d-_-b idx ~> 0 >_<
+        jk d-_-b valid ~> 1 >_<
+        doomscroll (idx <3 max_len) &&> (valid =_= 1) {uwu}
+            fr d-_-b cur_addr ~> p0 +_+ idx >_<
+            vibe (sender </3 1) &&> (sender !_= driver_pid) {uwu}
+                vibe (idx =_= 0) ||> ((cur_addr &> 4095) =_= 0) {uwu}
+                    vibe (userslice_check_read sender / cur_addr / 1 //) =_= 0 {uwu}
+                        valid ~> 0 >_<
+                    {owo}
+                {owo}
+            {owo}
+            vibe valid =_= 1 {uwu}
+                fr d-_-b byte ~> hr_memory_read_u8 cur_addr // >_<
+                vibe byte =_= 0 {uwu}
+                    valid ~> 0 >_<
+                {owo} mid {uwu}
+                    serial_drv_putchar byte // >_<
+                    idx ~> idx +_+ 1 >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+
+    vibe msg_type =_= SERIAL_MSG_SUBSCRIBE {uwu}
+        fr d-_-b cur_owner ~> hr_memory_read_u32 (MEM_SERIAL_DRV_STATE +_+ 40) // >_<
+        vibe (p0 </3 0) &&> ((cur_owner =_= 0) ||> (cur_owner =_= sender) ||> (sender =_= 1)) {uwu}
+            jk d-_-b cap64 ~> ((p2 &> 4294967295) <<> 32) |> (p1 &> 4294967295) >_<
+            vibe cap64 =_= 0 {uwu}
+                cap64 ~> port_lookup_cap_for_pid p0 / driver_pid / 2 // >_<
+            {owo}
+            hr_memory_write_u32 (MEM_SERIAL_DRV_STATE +_+ 16) / p0 // >_<
+            hr_memory_write_u32 (MEM_SERIAL_DRV_STATE +_+ 20) / (cap64 &> 4294967295) // >_<
+            hr_memory_write_u64 (MEM_SERIAL_DRV_STATE +_+ 32) / cap64 // >_<
+            hr_memory_write_u32 (MEM_SERIAL_DRV_STATE +_+ 40) / sender // >_<
+        {owo}
+    {owo}
+
+    vibe msg_type =_= SERIAL_MSG_STATUS {uwu}
+        fr d-_-b wr ~> hr_memory_read_u32 (MEM_SERIAL_DRV_STATE +_+ 8) // >_<
+        fr d-_-b rd ~> hr_memory_read_u32 (MEM_SERIAL_DRV_STATE +_+ 12) // >_<
+        fr d-_-b reply_port ~> proc_get_port sender // >_<
+        vibe reply_port </3 0 {uwu}
+            fr d-_-b reply_cap ~> port_lookup_cap_for_pid reply_port / driver_pid / 2 // >_<
+            port_send reply_port / driver_pid / reply_cap / SERIAL_MSG_STATUS / wr / rd / 0 / 0 // >_<
+        {owo}
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+~//~ ── Daemon Main Loop ────────────────────────────────────────────
+cook serial_drv_main |d-_-b driver_pid| {uwu}
+    fr d-_-b port_id ~> serial_drv_init driver_pid // >_<
+    vibe port_id <3 0 {uwu}
+        cooked >_<
+    {owo}
+
+    jk d-_-b running ~> hr_memory_read_u32 (MEM_SERIAL_DRV_STATE +_+ 28) // >_<
+    doomscroll running =_= 1 {uwu}
+        serial_drv_daemon_step port_id / driver_pid // >_<
+        running ~> hr_memory_read_u32 (MEM_SERIAL_DRV_STATE +_+ 28) // >_<
+    {owo}
+{owo}
+
+~//~ ── Client helper: send a char to the serial driver ────────────
+cook serial_client_putchar |d-_-b port_id, d-_-b sender_pid, d-_-b cap, d-_-b ch| ~> d-_-b {uwu}
+    cooked port_send port_id / sender_pid / cap / SERIAL_MSG_WRITE_CHAR / ch / 0 / 0 / 0 // >_<
+{owo}
+
+~//~ ── Client helper: send a string addr to the serial driver ─────
+cook serial_client_write |d-_-b port_id, d-_-b sender_pid, d-_-b cap, d-_-b str_addr| ~> d-_-b {uwu}
+    cooked port_send port_id / sender_pid / cap / SERIAL_MSG_WRITE_STR / str_addr / 0 / 0 / 0 // >_<
+{owo}

@@ -1,0 +1,342 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/interrupts.hr — FFI declarations for interrupt/timer/keyboard
+~//~  The booty_calls that keep the hardware vibing.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+
+~//~ ── Microkernel IRQ Syscall Numbers ──────────────────────────────
+og d-_-b SYS_IRQ_ATTACH ~> 75 >_<
+og d-_-b SYS_IRQ_WAIT   ~> 76 >_<
+og d-_-b SYS_IRQ_ACK    ~> 77 >_<
+
+~//~ ── Interrupt and timer FFI ─────────────────────────────────────
+~//~ These functions are provided by runtime_nostd in Rust.
+jailbreak {{rust}} {uwu}
+    ~//~ Enable CPU interrupts (sti)
+    cook hr_enable_interrupts || >_<
+    ~//~ Disable CPU interrupts (cli)
+    cook hr_disable_interrupts || >_<
+    ~//~ Save current flags and disable CPU interrupts (returns saved flags)
+    cook hr_save_cli || ~> d-_-b >_<
+    ~//~ Restore interrupt status from saved flags
+    cook hr_restore_flags |d-_-b flags| >_<
+    ~//~ Initialize PIT timer at the given frequency in Hz
+    cook hr_pit_init |d-_-b freq_hz| >_<
+    ~//~ Get monotonic tick count from the timer ISR
+    cook hr_get_ticks || ~> d-_-b >_<
+{owo}
+
+~//~ ── Interrupt-driven keyboard FFI ──────────────────────────────
+~//~ The keyboard ISR pushes scancodes into a ring buffer.
+~//~ These functions access that buffer.
+jailbreak {{rust}} {uwu}
+    ~//~ Check if a key is available in the buffer (1=yes, 0=no)
+    cook hr_kb_has_key || ~> d-_-b >_<
+    ~//~ Get next scancode from the buffer
+    cook hr_kb_get_key || ~> d-_-b >_<
+    ~//~ Convert scancode to ASCII character (returns -1 if unprintable)
+    cook hr_scancode_to_ascii |d-_-b sc| ~> d-_-b >_<
+{owo}
+
+~//~ ── Allocator info FFI ─────────────────────────────────────────
+jailbreak {{rust}} {uwu}
+    ~//~ Bytes currently allocated
+    cook hr_alloc_used || ~> d-_-b >_<
+    ~//~ Total heap size in bytes
+    cook hr_alloc_total || ~> d-_-b >_<
+{owo}
+
+~//~ ── Interrupt Event Descriptor (IED) Framework ─────────────────
+~//~ Non-blocking, interrupt-driven event descriptor routing infrastructure.
+
+og d-_-b MAX_IED_ENTRIES     ~> 32 >_<
+og d-_-b IED_ENTRY_SIZE      ~> 64 >_<
+og d-_-b MEM_IED_TABLE       ~> 10720000 >_<
+og d-_-b MEM_IED_COUNT       ~> 10722048 >_<
+
+og d-_-b IED_OFF_VECTOR      ~> 0 >_<
+og d-_-b IED_OFF_FLAGS       ~> 8 >_<
+og d-_-b IED_OFF_COUNT       ~> 16 >_<
+og d-_-b IED_OFF_PENDING     ~> 24 >_<
+og d-_-b IED_OFF_RING_ADDR   ~> 32 >_<
+og d-_-b IED_OFF_RING_HEAD   ~> 40 >_<
+og d-_-b IED_OFF_RING_TAIL   ~> 48 >_<
+og d-_-b IED_OFF_RING_CAP    ~> 56 >_<
+
+og d-_-b IED_FLAG_ACTIVE     ~> 1 >_<
+og d-_-b IED_FLAG_EDGE       ~> 2 >_<
+og d-_-b IED_FLAG_RING       ~> 4 >_<
+
+~//~ Initialize the IED manager
+cook ied_init || ~> d-_-b {uwu}
+    hr_memory_write_u32 MEM_IED_COUNT / 0 // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Register a new Interrupt Event Descriptor
+cook ied_register |d-_-b vector, d-_-b flags, d-_-b ring_addr, d-_-b ring_cap| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_IED_COUNT // >_<
+    vibe count <=/3 MAX_IED_ENTRIES {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    ~//~ Check if vector already registered
+    grind i <-- 0..count {uwu}
+        fr d-_-b entry_base ~> MEM_IED_TABLE +_+ i *_* IED_ENTRY_SIZE >_<
+        fr d-_-b vec ~> hr_memory_read_u32 entry_base +_+ IED_OFF_VECTOR // >_<
+        vibe vec =_= vector {uwu}
+            ~//~ Update existing entry
+            hr_memory_write_u32 entry_base +_+ IED_OFF_FLAGS / flags |> IED_FLAG_ACTIVE // >_<
+            hr_memory_write_u32 entry_base +_+ IED_OFF_RING_ADDR / ring_addr // >_<
+            hr_memory_write_u32 entry_base +_+ IED_OFF_RING_CAP / ring_cap // >_<
+            cooked i >_<
+        {owo}
+    {owo}
+
+    ~//~ Create new entry at count
+    fr d-_-b base ~> MEM_IED_TABLE +_+ count *_* IED_ENTRY_SIZE >_<
+    hr_memory_write_u32 base +_+ IED_OFF_VECTOR / vector // >_<
+    hr_memory_write_u32 base +_+ IED_OFF_FLAGS / flags |> IED_FLAG_ACTIVE // >_<
+    hr_memory_write_u32 base +_+ IED_OFF_COUNT / 0 // >_<
+    hr_memory_write_u32 base +_+ IED_OFF_PENDING / 0 // >_<
+    hr_memory_write_u32 base +_+ IED_OFF_RING_ADDR / ring_addr // >_<
+    hr_memory_write_u32 base +_+ IED_OFF_RING_HEAD / 0 // >_<
+    hr_memory_write_u32 base +_+ IED_OFF_RING_TAIL / 0 // >_<
+    hr_memory_write_u32 base +_+ IED_OFF_RING_CAP / ring_cap // >_<
+
+    hr_memory_write_u32 MEM_IED_COUNT / count +_+ 1 // >_<
+    cooked count >_<
+{owo}
+
+~//~ Find IED entry index for a given vector
+cook ied_find |d-_-b vector| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_IED_COUNT // >_<
+    grind i <-- 0..count {uwu}
+        fr d-_-b entry_base ~> MEM_IED_TABLE +_+ i *_* IED_ENTRY_SIZE >_<
+        fr d-_-b vec ~> hr_memory_read_u32 entry_base +_+ IED_OFF_VECTOR // >_<
+        fr d-_-b flags ~> hr_memory_read_u32 entry_base +_+ IED_OFF_FLAGS // >_<
+        vibe vec =_= vector {uwu}
+            vibe flags &> IED_FLAG_ACTIVE !_= 0 {uwu}
+                cooked i >_<
+            {owo}
+        {owo}
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ Trigger an IED event (called by ISR)
+cook ied_trigger |d-_-b vector, d-_-b event_data| ~> d-_-b {uwu}
+    fr d-_-b idx ~> ied_find vector // >_<
+    vibe idx <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b base ~> MEM_IED_TABLE +_+ idx *_* IED_ENTRY_SIZE >_<
+    fr d-_-b trig_count ~> hr_memory_read_u32 base +_+ IED_OFF_COUNT // >_<
+    fr d-_-b pending ~> hr_memory_read_u32 base +_+ IED_OFF_PENDING // >_<
+    fr d-_-b flags ~> hr_memory_read_u32 base +_+ IED_OFF_FLAGS // >_<
+    fr d-_-b ring_addr ~> hr_memory_read_u32 base +_+ IED_OFF_RING_ADDR // >_<
+    fr d-_-b ring_cap ~> hr_memory_read_u32 base +_+ IED_OFF_RING_CAP // >_<
+    fr d-_-b head ~> hr_memory_read_u32 base +_+ IED_OFF_RING_HEAD // >_<
+
+    hr_memory_write_u32 base +_+ IED_OFF_COUNT / trig_count +_+ 1 // >_<
+    hr_memory_write_u32 base +_+ IED_OFF_PENDING / pending +_+ 1 // >_<
+
+    ~//~ Check if ring buffer configured
+    vibe flags &> IED_FLAG_RING !_= 0 {uwu}
+        vibe ring_addr !_= 0 {uwu}
+            vibe ring_cap !_= 0 {uwu}
+                ~//~ Write event_data byte into ring buffer at head
+                hr_memory_write_u8 ring_addr +_+ head / event_data &> 255 // >_<
+                fr d-_-b next_head ~> (head +_+ 1) %_% ring_cap >_<
+                hr_memory_write_u32 base +_+ IED_OFF_RING_HEAD / next_head // >_<
+            {owo}
+        {owo}
+    {owo}
+
+    ~//~ Trigger non-blocking fiber waking for waiting tasks
+    ied_trigger_fiber_wake vector // >_<
+
+    cooked 0 >_<
+{owo}
+
+~//~ Check pending event count for an IED
+cook ied_poll |d-_-b ied_id| ~> d-_-b {uwu}
+    vibe ied_id <3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_IED_COUNT // >_<
+    vibe ied_id <=/3 count {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b base ~> MEM_IED_TABLE +_+ ied_id *_* IED_ENTRY_SIZE >_<
+    cooked hr_memory_read_u32 base +_+ IED_OFF_PENDING // >_<
+{owo}
+
+~//~ Pop one byte/event from the ring buffer of an IED, returns -1 if empty
+cook ied_pop_ring |d-_-b ied_id| ~> d-_-b {uwu}
+    vibe ied_id <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_IED_COUNT // >_<
+    vibe ied_id <=/3 count {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b base ~> MEM_IED_TABLE +_+ ied_id *_* IED_ENTRY_SIZE >_<
+    fr d-_-b ring_addr ~> hr_memory_read_u32 base +_+ IED_OFF_RING_ADDR // >_<
+    fr d-_-b ring_cap ~> hr_memory_read_u32 base +_+ IED_OFF_RING_CAP // >_<
+    fr d-_-b head ~> hr_memory_read_u32 base +_+ IED_OFF_RING_HEAD // >_<
+    fr d-_-b tail ~> hr_memory_read_u32 base +_+ IED_OFF_RING_TAIL // >_<
+
+    vibe head =_= tail {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b val ~> hr_memory_read_u8 ring_addr +_+ tail // >_<
+    fr d-_-b next_tail ~> (tail +_+ 1) %_% ring_cap >_<
+    hr_memory_write_u32 base +_+ IED_OFF_RING_TAIL / next_tail // >_<
+
+    ~//~ Decrement pending count if > 0
+    fr d-_-b pending ~> hr_memory_read_u32 base +_+ IED_OFF_PENDING // >_<
+    vibe pending </3 0 {uwu}
+        hr_memory_write_u32 base +_+ IED_OFF_PENDING / pending -_- 1 // >_<
+    {owo}
+
+    cooked val >_<
+{owo}
+
+~//~ Clear pending count for an IED
+cook ied_clear_pending |d-_-b ied_id| ~> d-_-b {uwu}
+    vibe ied_id <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b base ~> MEM_IED_TABLE +_+ ied_id *_* IED_ENTRY_SIZE >_<
+    hr_memory_write_u32 base +_+ IED_OFF_PENDING / 0 // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Non-Blocking Fiber Waking Triggers on Interrupt Delivery ────────
+og d-_-b MEM_FIBER_WAKE_TABLE ~> 10725000 >_<
+og d-_-b MEM_FIBER_WAKE_COUNT ~> 10726024 >_<
+og d-_-b MAX_FIBER_WAKERS     ~> 64 >_<
+
+og d-_-b FIBER_WAKE_OFF_FIBER_ID   ~> 0 >_<
+og d-_-b FIBER_WAKE_OFF_VECTOR     ~> 4 >_<
+og d-_-b FIBER_WAKE_OFF_STATUS     ~> 8 >_<  ~//~ 0=idle, 1=waiting, 2=woken
+og d-_-b FIBER_WAKE_OFF_WAKE_COUNT ~> 12 >_<
+
+cook ied_register_fiber_waker |d-_-b fiber_id, d-_-b vector| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_FIBER_WAKE_COUNT // >_<
+    vibe count <=/3 MAX_FIBER_WAKERS {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    ~//~ Check if fiber already registered
+    grind i <-- 0..count {uwu}
+        fr d-_-b base ~> MEM_FIBER_WAKE_TABLE +_+ (i *_* 16) >_<
+        fr d-_-b fid ~> hr_memory_read_u32 base +_+ FIBER_WAKE_OFF_FIBER_ID // >_<
+        vibe fid =_= fiber_id {uwu}
+            hr_memory_write_u32 (base +_+ FIBER_WAKE_OFF_VECTOR) / vector // >_<
+            hr_memory_write_u32 (base +_+ FIBER_WAKE_OFF_STATUS) / 1 // >_<
+            cooked i >_<
+        {owo}
+    {owo}
+
+    fr d-_-b new_base ~> MEM_FIBER_WAKE_TABLE +_+ (count *_* 16) >_<
+    hr_memory_write_u32 new_base / fiber_id // >_<
+    hr_memory_write_u32 (new_base +_+ FIBER_WAKE_OFF_VECTOR) / vector // >_<
+    hr_memory_write_u32 (new_base +_+ FIBER_WAKE_OFF_STATUS) / 1 // >_<
+    hr_memory_write_u32 (new_base +_+ FIBER_WAKE_OFF_WAKE_COUNT) / 0 // >_<
+    hr_memory_write_u32 MEM_FIBER_WAKE_COUNT / count +_+ 1 // >_<
+    cooked count >_<
+{owo}
+
+cook ied_trigger_fiber_wake |d-_-b vector| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_FIBER_WAKE_COUNT // >_<
+    jk d-_-b woken_total ~> 0 >_<
+    grind i <-- 0..count {uwu}
+        fr d-_-b base ~> MEM_FIBER_WAKE_TABLE +_+ (i *_* 16) >_<
+        fr d-_-b vec ~> hr_memory_read_u32 (base +_+ FIBER_WAKE_OFF_VECTOR) // >_<
+        vibe vec =_= vector {uwu}
+            hr_memory_write_u32 (base +_+ FIBER_WAKE_OFF_STATUS) / 2 // >_<
+            fr d-_-b wc ~> hr_memory_read_u32 (base +_+ FIBER_WAKE_OFF_WAKE_COUNT) // >_<
+            hr_memory_write_u32 (base +_+ FIBER_WAKE_OFF_WAKE_COUNT) / wc +_+ 1 // >_<
+            woken_total ~> woken_total +_+ 1 >_<
+        {owo}
+    {owo}
+    cooked woken_total >_<
+{owo}
+
+cook ied_poll_fiber_wake |d-_-b fiber_id| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_FIBER_WAKE_COUNT // >_<
+    grind i <-- 0..count {uwu}
+        fr d-_-b base ~> MEM_FIBER_WAKE_TABLE +_+ (i *_* 16) >_<
+        fr d-_-b fid ~> hr_memory_read_u32 base +_+ FIBER_WAKE_OFF_FIBER_ID // >_<
+        vibe fid =_= fiber_id {uwu}
+            fr d-_-b st ~> hr_memory_read_u32 (base +_+ FIBER_WAKE_OFF_STATUS) // >_<
+            vibe st =_= 2 {uwu}
+                hr_memory_write_u32 (base +_+ FIBER_WAKE_OFF_STATUS) / 1 // >_<
+                cooked 1 >_<
+            {owo}
+            cooked 0 >_<
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook ied_clear_fiber_wake |d-_-b fiber_id| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 MEM_FIBER_WAKE_COUNT // >_<
+    grind i <-- 0..count {uwu}
+        fr d-_-b base ~> MEM_FIBER_WAKE_TABLE +_+ (i *_* 16) >_<
+        fr d-_-b fid ~> hr_memory_read_u32 base +_+ FIBER_WAKE_OFF_FIBER_ID // >_<
+        vibe fid =_= fiber_id {uwu}
+            hr_memory_write_u32 (base +_+ FIBER_WAKE_OFF_STATUS) / 0 // >_<
+            cooked 0 >_<
+        {owo}
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Per-Queue MSI-X Vector Routing Table ────────────────────────
+og d-_-b MEM_MSIX_ROUTE_TABLE ~> 10723000 >_<
+og d-_-b MAX_MSIX_VECTORS     ~> 64 >_<
+
+~//~ Route MSI-X vector to Interrupt Event Descriptor and CPU core
+cook ied_route_msix_vector |d-_-b msix_vector, d-_-b vector, d-_-b cpu_core| ~> d-_-b {uwu}
+    vibe msix_vector <=/3 MAX_MSIX_VECTORS {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    jk d-_-b route_addr ~> MEM_MSIX_ROUTE_TABLE +_+ (msix_vector *_* 16) >_<
+    hr_memory_write_u32 route_addr / vector // >_<
+    hr_memory_write_u32 (route_addr +_+ 4) / cpu_core // >_<
+    hr_memory_write_u32 (route_addr +_+ 8) / 1 // >_<
+    fr d-_-b ied_id ~> ied_find vector // >_<
+    cooked ied_id >_<
+{owo}
+
+~//~ Get mapped IRQ vector for an MSI-X vector
+cook ied_get_msix_route |d-_-b msix_vector| ~> d-_-b {uwu}
+    vibe msix_vector <=/3 MAX_MSIX_VECTORS {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    jk d-_-b route_addr ~> MEM_MSIX_ROUTE_TABLE +_+ (msix_vector *_* 16) >_<
+    fr d-_-b active ~> hr_memory_read_u32 (route_addr +_+ 8) // >_<
+    vibe active =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    cooked hr_memory_read_u32 route_addr // >_<
+{owo}
+
+~//~ Trigger an IED event via MSI-X vector routing
+cook ied_trigger_msix |d-_-b msix_vector, d-_-b event_data| ~> d-_-b {uwu}
+    fr d-_-b vector ~> ied_get_msix_route msix_vector // >_<
+    vibe vector <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    cooked ied_trigger vector / event_data // >_<
+{owo}
+
+
+

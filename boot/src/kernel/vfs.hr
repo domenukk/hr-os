@@ -1,0 +1,153 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/vfs.hr — Hardened Microkernel VFS Layer
+~//~  Strict capability enforcement (zero < 256 bypass) and user-slice
+~//~  validation for SYS_OPEN, SYS_READ, SYS_WRITE, SYS_SEEK, SYS_STAT.
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b KERNEL_SEEK_SET ~> 0 >_<
+og d-_-b KERNEL_SEEK_CUR ~> 1 >_<
+og d-_-b KERNEL_SEEK_END ~> 2 >_<
+
+cook kernel_vfs_open |d-_-b filename_addr, d-_-b cap_token, d-_-b caller_pid| ~> d-_-b {uwu}
+    vibe caller_pid <=3 0 {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    fr d-_-b str_len ~> userslice_check_string caller_pid / filename_addr / 256 // >_<
+    vibe str_len <3 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    ~//~ Enforce CAP_RIGHT_VFS_READ on every non-kernel caller (zero < 256 bypass!)
+    vibe caller_pid !_= 1 {uwu}
+        vibe cap_token !_= 0 {uwu}
+            vibe (cap_token_validate_for_pid cap_token / CAP_RIGHT_VFS_READ / caller_pid //) =_= 0 {uwu}
+                cooked ERR_EACCES >_<
+            {owo}
+        {owo} hold (cap_pid_has_rights caller_pid / CAP_RIGHT_VFS_READ //) =_= 0 {uwu}
+            cooked ERR_EACCES >_<
+        {owo}
+    {owo}
+
+    fr d-_-b op_inode ~> ramfs_lookup filename_addr // >_<
+    vibe op_inode <3 0 {uwu}
+        cooked ERR_ENOENT >_<
+    {owo}
+    vibe (ramfs_stat op_inode //) !_= INODE_TYPE_FILE {uwu}
+        cooked ERR_EISDIR >_<
+    {owo}
+
+    fr d-_-b op_fd ~> fd_alloc caller_pid / FD_TYPE_FILE / op_inode // >_<
+    vibe op_fd <3 0 {uwu}
+        cooked ERR_ENOMEM >_<
+    {owo}
+    fd_set_cap_token caller_pid / op_fd / cap_token // >_<
+    jk d-_-b open_mode ~> 1 >_<
+    vibe (caller_pid =_= 1) ||> ((cap_token !_= 0) &&> ((cap_token_validate_for_pid cap_token / CAP_RIGHT_VFS_WRITE / caller_pid //) !_= 0)) {uwu}
+        open_mode ~> 3 >_<
+    {owo}
+    fd_set_flags caller_pid / op_fd / open_mode // >_<
+    cooked op_fd >_<
+{owo}
+
+cook kernel_vfs_read |d-_-b fd, d-_-b buf_addr, d-_-b len, d-_-b caller_pid| ~> d-_-b {uwu}
+    vibe (userslice_check_write caller_pid / buf_addr / len //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    fr d-_-b rd_type ~> fd_get_type caller_pid / fd // >_<
+    vibe rd_type =_= FD_TYPE_SERIAL {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe rd_type =_= FD_TYPE_FILE {uwu}
+        fr d-_-b rd_cap ~> fd_get_cap_token caller_pid / fd // >_<
+        vibe caller_pid !_= 1 {uwu}
+            vibe rd_cap !_= 0 {uwu}
+                vibe (cap_token_validate_for_pid rd_cap / CAP_RIGHT_VFS_READ / caller_pid //) =_= 0 {uwu}
+                    cooked ERR_EACCES >_<
+                {owo}
+            {owo} hold (cap_pid_has_rights caller_pid / CAP_RIGHT_VFS_READ //) =_= 0 {uwu}
+                cooked ERR_EACCES >_<
+            {owo}
+        {owo}
+        vibe ((fd_get_flags caller_pid / fd //) &> 1) =_= 0 {uwu}
+            cooked ERR_EBADF >_<
+        {owo}
+        fr d-_-b rd_inode ~> fd_get_inode caller_pid / fd // >_<
+        fr d-_-b rd_off ~> fd_get_offset caller_pid / fd // >_<
+        fr d-_-b rd_n ~> ramfs_read rd_inode / rd_off / buf_addr / len // >_<
+        vibe rd_n </3 0 {uwu}
+            fd_set_offset caller_pid / fd / (rd_off +_+ rd_n) // >_<
+        {owo}
+        cooked rd_n >_<
+    {owo}
+    cooked ERR_EBADF >_<
+{owo}
+
+cook kernel_vfs_write |d-_-b fd, d-_-b buf_addr, d-_-b len, d-_-b caller_pid| ~> d-_-b {uwu}
+    vibe (userslice_check_read caller_pid / buf_addr / len //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    fr d-_-b wr_type ~> fd_get_type caller_pid / fd // >_<
+    vibe wr_type =_= FD_TYPE_FILE {uwu}
+        fr d-_-b wr_cap ~> fd_get_cap_token caller_pid / fd // >_<
+        vibe caller_pid !_= 1 {uwu}
+            vibe wr_cap !_= 0 {uwu}
+                vibe (cap_token_validate_for_pid wr_cap / CAP_RIGHT_VFS_WRITE / caller_pid //) =_= 0 {uwu}
+                    cooked ERR_EACCES >_<
+                {owo}
+            {owo} hold (cap_pid_has_rights caller_pid / CAP_RIGHT_VFS_WRITE //) =_= 0 {uwu}
+                cooked ERR_EACCES >_<
+            {owo}
+        {owo}
+        vibe ((fd_get_flags caller_pid / fd //) &> 2) =_= 0 {uwu}
+            cooked ERR_EBADF >_<
+        {owo}
+        fr d-_-b wr_inode ~> fd_get_inode caller_pid / fd // >_<
+        fr d-_-b wr_off ~> fd_get_offset caller_pid / fd // >_<
+        fr d-_-b wr_n ~> ramfs_write wr_inode / wr_off / buf_addr / len // >_<
+        vibe wr_n </3 0 {uwu}
+            fd_set_offset caller_pid / fd / (wr_off +_+ wr_n) // >_<
+        {owo}
+        cooked wr_n >_<
+    {owo}
+    cooked ERR_EBADF >_<
+{owo}
+
+cook kernel_vfs_seek |d-_-b fd, d-_-b offset, d-_-b whence, d-_-b caller_pid| ~> d-_-b {uwu}
+    vibe (fd_get_type caller_pid / fd //) !_= FD_TYPE_FILE {uwu}
+        cooked ERR_EBADF >_<
+    {owo}
+    fr d-_-b inode ~> fd_get_inode caller_pid / fd // >_<
+    vibe (ramfs_stat inode //) !_= INODE_TYPE_FILE {uwu}
+        cooked ERR_EISDIR >_<
+    {owo}
+    jk d-_-b base_off ~> 0 >_<
+    vibe whence =_= KERNEL_SEEK_SET {uwu}
+        base_off ~> 0 >_<
+    {owo} hold whence =_= KERNEL_SEEK_CUR {uwu}
+        base_off ~> fd_get_offset caller_pid / fd // >_<
+    {owo} hold whence =_= KERNEL_SEEK_END {uwu}
+        base_off ~> ramfs_size inode // >_<
+    {owo} mid {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe (offset <3 (0 -_- FS_BLOCK_SIZE)) ||> (offset </3 FS_BLOCK_SIZE) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b new_off ~> base_off +_+ offset >_<
+    vibe (new_off <3 0) ||> (new_off </3 FS_BLOCK_SIZE) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fd_set_offset caller_pid / fd / new_off // >_<
+    cooked new_off >_<
+{owo}
+
+cook kernel_vfs_stat |d-_-b fd, d-_-b caller_pid| ~> d-_-b {uwu}
+    vibe (fd_get_type caller_pid / fd //) =_= FD_TYPE_FILE {uwu}
+        fr d-_-b st_inode ~> fd_get_inode caller_pid / fd // >_<
+        cooked ramfs_size st_inode // >_<
+    {owo}
+    cooked ERR_EBADF >_<
+{owo}
+
+cook kernel_vfs_close |d-_-b fd, d-_-b caller_pid| ~> d-_-b {uwu}
+    cooked fd_close caller_pid / fd // >_<
+{owo}

@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <title>HR-OS — Capability Microkernel &amp; Bare-Metal Servo Desktop OS</title>
+  <meta name="description" content="HR-OS is a capability-based x86_64 and AArch64 microkernel and bare-metal Servo desktop operating system written in HR-Lang and no_std Rust. Boot the 21-app Cobalt desktop and 80-module microkernel live in your browser.">
+  <meta property="og:title" content="HR-OS — Capability Microkernel &amp; Bare-Metal Servo Desktop OS">
+  <meta property="og:description" content="Boot the live 21-app Cobalt desktop and compiled 80-module HR-OS microkernel in your browser, or run x86_64, OVMF UEFI, AArch64, and Android AVF/pKVM on bare metal.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://domenukk.github.io/hr-os/">
+  <meta property="og:image" content="https://domenukk.github.io/hr-os/assets/01_qemu_desktop_boot.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='2' width='9' height='9' rx='2' fill='%231d4ed8'/%3E%3Crect x='13' y='2' width='9' height='9' rx='2' fill='%232e7d32'/%3E%3Crect x='2' y='13' width='9' height='9' rx='2' fill='%23b45309'/%3E%3Crect x='13' y='13' width='9' height='9' rx='2' fill='%23374151'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#top" id="nav-brand">
+        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="2" width="9" height="9" rx="2" fill="#1d4ed8"/>
+          <rect x="13" y="2" width="9" height="9" rx="2" fill="#2e7d32"/>
+          <rect x="2" y="13" width="9" height="9" rx="2" fill="#b45309"/>
+          <rect x="13" y="13" width="9" height="9" rx="2" fill="#374151"/>
+        </svg>
+        <span>HR-OS</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#live-desktop" id="nav-live">Live Desktop</a>
+        <a href="#gallery" id="nav-gallery">Gallery</a>
+        <a href="#architecture" id="nav-arch">Architecture</a>
+        <a href="#boot" id="nav-boot">Boot &amp; Build</a>
+        <a href="https://domenukk.github.io/hr-lang/" id="nav-hrlang">HR-Lang</a>
+        <a href="https://github.com/domenukk/hr-os" id="nav-github">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="wrap">
+        <h1>A capability microkernel and bare-metal Servo desktop OS.</h1>
+        <p class="hero-lead">
+          Written in <a href="https://github.com/domenukk/hr-lang">HR-Lang</a> and <code class="nowrap">#![no_std]</code>
+          Rust for <code>x86_64</code>, <code>AArch64</code>, OVMF UEFI, Android AVF/pKVM, and WebAssembly — pairing
+          Ring-3 / <code>EL0t</code> isolation and 4-core SMP with bare-metal Servo, SpiderMonkey JIT, TLS 1.3, and the
+          21-app Cobalt desktop.
+        </p>
+
+        <div class="hero-actions">
+          <a class="btn-primary" href="#live-desktop" id="hero-live-btn">Boot Live Desktop</a>
+          <a class="btn-secondary" href="desktop_shell.html" target="_blank" rel="noopener" id="hero-fullscreen-btn">Open Fullscreen ↗</a>
+          <a class="btn-secondary" href="https://github.com/domenukk/hr-os/releases/latest" id="hero-releases-btn">Download v0.1.0</a>
+          <a class="btn-secondary" href="https://domenukk.github.io/hr-lang/" id="hero-hrlang-btn">Try HR-Lang Compiler</a>
+        </div>
+
+        <div class="install-strip">
+          <code>git clone https://github.com/domenukk/hr-lang.git &amp;&amp; git clone https://github.com/domenukk/hr-os.git</code>
+          <button class="copy-btn" type="button" id="hero-copy-btn">Copy</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="live-desktop">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Interactive HR-OS in Your Browser</h2>
+          <p>
+            Runs the 21-app Cobalt desktop, the unmodified HR-OS microkernel (<code>hros_kernel.wasm</code>), and the
+            in-browser HR-Lang compiler (<code>hr_frontend.wasm</code>) locally in WebAssembly — zero server calls.
+          </p>
+        </div>
+
+        <div class="os-live-box" id="os-live-box">
+          <div class="os-live-bar">
+            <div class="os-live-copy">
+              <strong>HR-OS Cobalt Desktop — Live WebAssembly Session</strong>
+              <span>21 built-in apps · <code>hros_kernel.wasm</code> (80 modules) · <code>hr_frontend.wasm</code> · WASI Preview 1</span>
+            </div>
+            <div class="os-live-actions">
+              <button class="btn-primary" type="button" id="os-live-toggle-btn">Hide Live Desktop</button>
+              <button class="btn-secondary" type="button" id="os-live-reboot-btn">Reboot</button>
+              <a class="btn-secondary" href="desktop_shell.html" target="_blank" rel="noopener">Open Fullscreen ↗</a>
+            </div>
+          </div>
+          <p class="os-live-tips">
+            In <strong>Command Prompt</strong> try:
+            <code>kernel sysinfo</code> · <code>kernel ps</code> · <code>kernel ipc_demo</code> ·
+            <code>kernel cap 7 3 15</code> · <code>wasi run /mnt/exfat/hello.wasm</code> · <code>doom</code>.
+            In <strong>HR-Code 6.0</strong> edit and compile <code>.hr</code> apps live via <code>hr_frontend.wasm</code>.
+            In <strong>CosmoBrowse</strong> open <strong>W3C Acid2</strong>, <strong>Tools Hub</strong>, or <strong>WASM Suite</strong>
+            (bundled offline in <code>./test_pages/</code>).
+          </p>
+          <div class="os-live-frame-wrap" id="os-live-frame-wrap">
+            <iframe id="os-live-iframe" src="desktop_shell.html" title="HR-OS Cobalt Desktop Live Web Shell"></iframe>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="gallery">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Bare-Metal QEMU &amp; Android AVF Showcase</h2>
+          <p>
+            All 13 captures below were recorded directly from bare-metal <code>qemu-system-x86_64</code> booting
+            <code>boot/kernel32.elf</code> and <code>boot/disk.img</code> (Intel E1000 TCP + TLS 1.3 WebPKI)
+            and from <code>AArch64</code> <code>EL0t</code> HR-OS running inside Android AVF/pKVM.
+          </p>
+        </div>
+
+        <div class="tab-bar" role="tablist" aria-label="HR-OS bare-metal screenshots" id="os-tabs"></div>
+
+        <div class="os-stage" id="os-panel" role="tabpanel">
+          <figure class="os-frame">
+            <img id="os-slide-img" src="assets/03_qemu_cosmobrowse_web_and_tabs.png" alt="HR-OS bare-metal desktop" loading="lazy">
+            <figcaption class="os-caption" id="os-slide-caption"></figcaption>
+          </figure>
+
+          <div class="os-specs">
+            <div class="os-spec-item">
+              <h3>Hardware Memory Isolation, KPTI &amp; 4-Core SMP</h3>
+              <p>
+                Cross-PML4 atomic <code>W^X</code> (<code>0</code> RWX pages), KPTI user/kernel PML4 split,
+                <code>CR0.WP</code>, <code>SMEP</code>, <code>SMAP</code>, <code>UMIP</code>, locked
+                <code>TSS.iomap_base</code>, <code>IST1..IST5</code> guarded stacks, 17-bit <code>PML4[1]</code> ASLR,
+                4-CPU AP SIPI / PSCI <code>CPU_ON</code> SMP, and AArch64 <code>TTBR1_EL1</code> + <code>SCTLR_EL1.WXN</code> + <code>FEAT_PAN</code>.
+              </p>
+            </div>
+            <div class="os-spec-item">
+              <h3>Badged Capability IPC &amp; VirtIO-GPU Virgl3D</h3>
+              <p>
+                64-bit capability tokens (Feistel PRF) with monotonic rights delegation, 128-bit per-process syscall
+                sandboxes, zero-copy VMO loaning, lockless <code>io_uring</code>, supervisor crash recovery, and
+                Ring-3 isolated OASIS VirtIO 1.2 GPU (2D, Gallium/Virgl3D, Venus capsets).
+              </p>
+            </div>
+            <div class="os-spec-item">
+              <h3>Native Servo 0.9.0, SpiderMonkey 153 JIT &amp; TLS 1.3</h3>
+              <p>
+                Per-tab native Servo <code>WebView</code>s, partitioned cookie jars, Stylo CSS, WebRender SWGL,
+                <code>harfrust 0.15</code> + FreeType 2, SpiderMonkey <code>x86_64</code>/<code>ARM64</code> Baseline/Warp JS &amp; Wasm JIT
+                (<code>IST3</code>/<code>SA_SIGINFO</code> trap recovery), native zoom, PS/2 4-byte wheel, and bare-metal TLS 1.3 WebPKI.
+              </p>
+            </div>
+            <div class="os-spec-item">
+              <h3>21 Desktop Apps, UEFI GPT &amp; Android AVF</h3>
+              <p>
+                Includes <code>CosmoBrowse</code>, <code>HR-Code 6.0</code>, <code>File Explorer</code> (ExFAT + CRC32 WAL),
+                <code>Command Prompt</code>, <code>WASM Studio</code>, <code>HR-DOOM</code>, <code>Task Manager</code>,
+                OVMF-bootable GPT + FAT32 ESP + ExFAT images, and Android AVF/pKVM foldable device support.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="architecture">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Kernel Profiles &amp; Boot Targets</h2>
+          <p>
+            HR-OS builds both standalone hardware-isolated microkernels and bare-metal Servo desktop images from one
+            shared HR-Lang and <code class="nowrap">#![no_std]</code> Rust codebase.
+          </p>
+        </div>
+
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Image / Artifact</th>
+                <th>Architecture &amp; Boot</th>
+                <th>Privilege &amp; Hardware Protections</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>boot/kernel_full_mb.elf</code></td>
+                <td><code>x86_64</code> Multiboot (QEMU / KVM / HVF)</td>
+                <td class="wrap-cell">Ring 0 / Ring 3 (<code>CPL=3</code>), 4-CPU SMP, KPTI, <code>W^X</code>, <code>SMEP</code>/<code>SMAP</code>/<code>UMIP</code>, VirtIO-GPU Virgl3D, interactive <code>HR&gt;</code> shell</td>
+              </tr>
+              <tr>
+                <td><code>boot/hros_uefi.img</code></td>
+                <td><code>x86_64</code> OVMF UEFI GPT + GRUB EFI</td>
+                <td class="wrap-cell">Protective MBR + CRC32 GPT + FAT32 ESP (<code>BOOTX64.EFI</code>) + <code>fsck.exfat -n</code>-clean ExFAT partition</td>
+              </tr>
+              <tr>
+                <td><code>boot/kernel_aarch64.elf</code></td>
+                <td><code>AArch64</code> QEMU <code>virt</code></td>
+                <td class="wrap-cell"><code>EL1</code>/<code>EL0t</code>, split <code>TTBR0_EL1</code>/<code>TTBR1_EL1</code>, <code>SCTLR_EL1.WXN</code>, <code>FEAT_PAN</code>, PSCI SMP, GICv2, PL011 UART, PL031 RTC</td>
+              </tr>
+              <tr>
+                <td><code>boot/kernel_avf_aarch64.bin</code></td>
+                <td>Android AVF / pKVM (ARM64 <code>Image</code>)</td>
+                <td class="wrap-cell">FDT PCI discovery, <code>virtio-vsock</code> port 5000 Wi-Fi/HID/RLE32 bridge, pinch-to-zoom foldable UI APK</td>
+              </tr>
+              <tr>
+                <td><code>boot/kernel32.elf</code> &amp; <code>boot/servo_user*.elf</code></td>
+                <td><code>x86_64</code> &amp; <code>AArch64</code> Servo Desktop</td>
+                <td class="wrap-cell">Servo <code>0.9.0</code> + SpiderMonkey <code>153</code> JIT (<code>IST3</code>/<code>SA_SIGINFO</code>), zero-copy <code>hros:</code> protocol, Full-RELRO Ring-3/<code>EL0t</code> ELFs</td>
+              </tr>
+              <tr>
+                <td><code>desktop_shell.html</code> + <code>hros_kernel.wasm</code></td>
+                <td>Static Web / Browser OS</td>
+                <td class="wrap-cell">All 21 Cobalt apps + unmodified 80-module microkernel compiled via <code>hr-lang --emit-wasm64</code> + <code>hr_frontend.wasm</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="boot">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Boot &amp; Build</h2>
+          <p>
+            Run prebuilt <code>x86_64</code>, OVMF UEFI, or <code>AArch64</code> microkernel archives in QEMU, or build
+            from source alongside the sibling <a href="https://github.com/domenukk/hr-lang">HR-Lang</a> compiler.
+          </p>
+        </div>
+
+        <div class="tab-bar" role="tablist" aria-label="HR-OS boot and build modes" id="boot-tabs"></div>
+
+        <div class="code-panel" id="boot-panel" role="tabpanel">
+          <button class="copy-code-btn" type="button" id="boot-copy-btn">Copy</button>
+          <pre><code id="boot-code"></code></pre>
+        </div>
+
+        <div class="release-links">
+          <div class="release-head">
+            <h3>v0.1.0 HR-OS Release Artifacts</h3>
+            <a href="https://github.com/domenukk/hr-os/releases/latest">All downloads &amp; SHA256SUMS-hros.txt on GitHub Releases &rarr;</a>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Artifact</th>
+                  <th>Contents</th>
+                  <th>Platform</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><a href="https://github.com/domenukk/hr-os/releases/latest"><code>hr-os-v0.1.0-x86_64-microkernel.tar.gz</code></a></td>
+                  <td class="wrap-cell">Multiboot kernels (<code>kernel_full_mb.elf</code>, <code>kernel_codegen_mb.elf</code>), OVMF UEFI GPT disk (<code>hros_uefi.img.zst</code>), QEMU launchers</td>
+                  <td>QEMU / UEFI x86_64</td>
+                </tr>
+                <tr>
+                  <td><a href="https://github.com/domenukk/hr-os/releases/latest"><code>hr-os-v0.1.0-aarch64-microkernel.tar.gz</code></a></td>
+                  <td class="wrap-cell">ARMv8-A <code>EL1</code>/<code>EL0t</code> microkernel ELF (<code>kernel_aarch64.elf</code>) and QEMU <code>virt</code> launcher</td>
+                  <td>QEMU arm64</td>
+                </tr>
+                <tr>
+                  <td><a href="https://github.com/domenukk/hr-os/releases/latest"><code>hr-os-v0.1.0-cobalt-webshell.tar.gz</code></a></td>
+                  <td class="wrap-cell">Self-contained 21-app Cobalt desktop (<code>desktop_shell.html</code>), <code>hr_frontend.wasm</code>, <code>hros_kernel.wasm</code>, and offline <code>test_pages/</code></td>
+                  <td>Static Web / Browser</td>
+                </tr>
+                <tr>
+                  <td><a href="https://github.com/domenukk/hr-os/releases/latest"><code>SHA256SUMS-hros.txt</code></a></td>
+                  <td class="wrap-cell">SHA-256 verification manifest for all HR-OS release bundles</td>
+                  <td>Checksums</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <span>HR-OS is dual-licensed under MIT or Apache-2.0. Built with <a href="https://github.com/domenukk/hr-lang">HR-Lang</a>.</span>
+      <div class="footer-links">
+        <a href="https://domenukk.github.io/hr-lang/">HR-Lang Playground</a>
+        <a href="https://github.com/domenukk/hr-lang">HR-Lang Repo</a>
+        <a href="https://github.com/domenukk/hr-os/blob/main/boot/README.md">Boot Guide</a>
+        <a href="https://github.com/domenukk/hr-os/blob/main/SECURITY.md">Security</a>
+        <a href="https://github.com/domenukk/hr-os/blob/main/THIRD_PARTY_NOTICES.md">Notices</a>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="site.js"></script>
+</body>
+</html>

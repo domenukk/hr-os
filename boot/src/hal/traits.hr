@@ -1,0 +1,43 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  hal.hr — Hardware Abstraction Layer kink traits
+~//~  Because hardware differences shouldn't ruin the vibes.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Input kink — keyboard/input device abstraction ────────────
+~//~ Any input device that can deliver scancodes and ASCII gets
+~//~ to satisfy this kink.
+aura Input {uwu}
+    ~//~ Non-blocking poll: returns scancode or -1 if no key
+    cook poll_scancode |me| ~> d-_-b {uwu} {owo}
+    ~//~ Convert scancode to ASCII character, or -1 if not printable
+    cook scancode_to_char |me, d-_-b sc| ~> d-_-b {uwu} {owo}
+{owo}
+
+~//~ ── Timer kink — system timer abstraction ─────────────────────
+~//~ Provides access to a monotonic tick counter.
+aura HalTimer {uwu}
+    ~//~ Get current tick count
+    cook get_ticks |me| ~> d-_-b {uwu} {owo}
+{owo}
+
+~//~ ── Platform kink — groups all HAL capabilities ───────────────
+~//~ A platform bundles display + input for the current hardware.
+aura Platform {uwu}
+    cook get_display |me| ~> d-_-b {uwu} {owo}
+    cook get_input |me| ~> d-_-b {uwu} {owo}
+{owo}
+
+~//~ ── Console kink — text output abstraction ─────────────────────
+aura HalConsole {uwu}
+    cook write_byte |me, d-_-b byte| {uwu} {owo}
+    cook write_str |me, $_$ msg| {uwu} {owo}
+    cook write_num |me, d-_-b num| {uwu} {owo}
+    cook write_newline |me| {uwu} {owo}
+{owo}
+
+aura Console {uwu}
+    cook write_byte |me, d-_-b byte| {uwu} {owo}
+    cook write_str |me, $_$ msg| {uwu} {owo}
+    cook write_num |me, d-_-b num| {uwu} {owo}
+    cook write_newline |me| {uwu} {owo}
+{owo}

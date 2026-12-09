@@ -1,0 +1,149 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/host_gfx.hr — Host OS Graphics & Input Driver (HOST-03)
+~//~  Provides Host Window Framebuffer Presentation, Dirty Blitting,
+~//~  VBLANK sync, and Keyboard/Mouse Event Injection.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Host Graphics FFI declarations ─────────────────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_host_gfx_init |d-_-b width, d-_-b height| ~> d-_-b >_<
+    cook hr_host_gfx_addr || ~> d-_-b >_<
+    cook hr_host_gfx_width || ~> d-_-b >_<
+    cook hr_host_gfx_height || ~> d-_-b >_<
+    cook hr_host_gfx_pitch || ~> d-_-b >_<
+    cook hr_host_gfx_present |d-_-b src_addr, d-_-b x, d-_-b y, d-_-b w, d-_-b h| ~> d-_-b >_<
+    cook hr_host_gfx_clear |d-_-b color| >_<
+    cook hr_host_gfx_flip || ~> d-_-b >_<
+    cook hr_host_gfx_read_pixel |d-_-b x, d-_-b y| ~> d-_-b >_<
+    cook hr_host_gfx_write_pixel |d-_-b x, d-_-b y, d-_-b color| >_<
+    cook hr_host_input_poll |d-_-b out_addr| ~> d-_-b >_<
+    cook hr_host_input_has_event || ~> d-_-b >_<
+    cook hr_host_inject_key |d-_-b scancode, d-_-b pressed| ~> d-_-b >_<
+    cook hr_host_inject_mouse |d-_-b x, d-_-b y, d-_-b buttons| ~> d-_-b >_<
+    cook hr_host_inject_scroll |d-_-b dx, d-_-b dy| ~> d-_-b >_<
+    cook hr_host_vblank_wait || ~> d-_-b >_<
+    cook hr_host_vblank_count || ~> d-_-b >_<
+    cook hr_host_gfx_reset || ~> d-_-b >_<
+    cook hr_memory_write_u32 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u32 |d-_-b addr| ~> d-_-b >_<
+{owo}
+
+~//~ ── Constants ──────────────────────────────────────────────────
+og d-_-b HOST_GFX_DEFAULT_W ~> 800 >_<
+og d-_-b HOST_GFX_DEFAULT_H ~> 600 >_<
+og d-_-b HOST_GFX_EVENT_NONE        ~> 0 >_<
+og d-_-b HOST_GFX_EVENT_KEY_DOWN    ~> 1 >_<
+og d-_-b HOST_GFX_EVENT_KEY_UP      ~> 2 >_<
+og d-_-b HOST_GFX_EVENT_MOUSE_MOVE  ~> 3 >_<
+og d-_-b HOST_GFX_EVENT_MOUSE_DOWN  ~> 4 >_<
+og d-_-b HOST_GFX_EVENT_MOUSE_UP    ~> 5 >_<
+og d-_-b HOST_GFX_EVENT_SCROLL      ~> 6 >_<
+og d-_-b HOST_GFX_EVENT_CLOSE       ~> 7 >_<
+
+~//~ ── HostGfxDriver Struct ───────────────────────────────────────
+drip HostGfxDriver {uwu}
+    d-_-b width >_<
+    d-_-b height >_<
+    d-_-b pitch >_<
+    d-_-b fb_addr >_<
+    d-_-b vblank_counter >_<
+    d-_-b dirty_count >_<
+    d-_-b is_active >_<
+{owo}
+
+~//~ Factory — initializes host graphics driver
+cook host_gfx_create || ~> HostGfxDriver {uwu}
+    fr d-_-b addr ~> hr_host_gfx_init HOST_GFX_DEFAULT_W / HOST_GFX_DEFAULT_H // >_<
+    cooked HostGfxDriver {|
+        width: HOST_GFX_DEFAULT_W,
+        height: HOST_GFX_DEFAULT_H,
+        pitch: 3200,
+        fb_addr: addr,
+        vblank_counter: 0,
+        dirty_count: 0,
+        is_active: 1
+    |} >_<
+{owo}
+
+~//~ ── HostGfxDriver Methods ──────────────────────────────────────
+lock_in HostGfxDriver {uwu}
+    ~//~ Initialize with custom dimensions
+    cook init |me, d-_-b w, d-_-b h| ~> d-_-b {uwu}
+        fr d-_-b addr ~> hr_host_gfx_init w / h // >_<
+        cooked addr >_<
+    {owo}
+
+    ~//~ Present a dirty rectangle from source address to host window
+    cook present_rect |me, d-_-b src_addr, d-_-b x, d-_-b y, d-_-b w, d-_-b h| ~> d-_-b {uwu}
+        cooked hr_host_gfx_present src_addr / x / y / w / h // >_<
+    {owo}
+
+    ~//~ Present entire framebuffer
+    cook present_full |me, d-_-b src_addr| ~> d-_-b {uwu}
+        jk d-_-b w ~> hr_host_gfx_width // >_<
+        jk d-_-b h ~> hr_host_gfx_height // >_<
+        cooked hr_host_gfx_present src_addr / 0 / 0 / w / h // >_<
+    {owo}
+
+    ~//~ Atomic Page Flip / VBLANK synchronize
+    cook flip_page |me| ~> d-_-b {uwu}
+        fr d-_-b v ~> hr_host_gfx_flip // >_<
+        cooked v >_<
+    {owo}
+
+    ~//~ Put pixel directly on host framebuffer
+    cook put_pixel |me, d-_-b x, d-_-b y, d-_-b color| {uwu}
+        hr_host_gfx_write_pixel x / y / color // >_<
+    {owo}
+
+    ~//~ Read pixel color
+    cook read_pixel |me, d-_-b x, d-_-b y| ~> d-_-b {uwu}
+        cooked hr_host_gfx_read_pixel x / y // >_<
+    {owo}
+
+    ~//~ Clear backbuffer
+    cook clear |me, d-_-b color| {uwu}
+        hr_host_gfx_clear color // >_<
+    {owo}
+
+    ~//~ Fill rectangle
+    cook fill_rect |me, d-_-b x, d-_-b y, d-_-b w, d-_-b h, d-_-b color| {uwu}
+        hr_host_gfx_write_pixel x / y / color // >_<
+    {owo}
+
+    ~//~ Poll next pending input event (writes type, p1, p2, p3 to out_addr)
+    cook poll_input |me, d-_-b out_addr| ~> d-_-b {uwu}
+        cooked hr_host_input_poll out_addr // >_<
+    {owo}
+
+    ~//~ Check if events exist in queue
+    cook has_event |me| ~> d-_-b {uwu}
+        cooked hr_host_input_has_event // >_<
+    {owo}
+
+    ~//~ Inject keyboard event (scancode, pressed: 1/0)
+    cook inject_key |me, d-_-b scancode, d-_-b pressed| ~> d-_-b {uwu}
+        cooked hr_host_inject_key scancode / pressed // >_<
+    {owo}
+
+    ~//~ Inject mouse event (x, y, buttons bitmask)
+    cook inject_mouse |me, d-_-b x, d-_-b y, d-_-b buttons| ~> d-_-b {uwu}
+        cooked hr_host_inject_mouse x / y / buttons // >_<
+    {owo}
+
+    ~//~ Inject mouse scroll event (dx, dy)
+    cook inject_scroll |me, d-_-b dx, d-_-b dy| ~> d-_-b {uwu}
+        cooked hr_host_inject_scroll dx / dy // >_<
+    {owo}
+
+    ~//~ Wait for VBLANK sync tick
+    cook wait_vblank |me| ~> d-_-b {uwu}
+        fr d-_-b v ~> hr_host_vblank_wait // >_<
+        cooked v >_<
+    {owo}
+
+    ~//~ Get current VBLANK count
+    cook get_vblank_count |me| ~> d-_-b {uwu}
+        cooked hr_host_vblank_count // >_<
+    {owo}
+{owo}

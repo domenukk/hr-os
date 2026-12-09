@@ -1,0 +1,892 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  net/tls_crypto.hr — TLS 1.3 Cryptographic Primitives
+~//~  RFC 6234 SHA-256, RFC 2104 HMAC, RFC 5869/8446 HKDF,
+~//~  RFC 7748 X25519 (constant-time + low-order rejection),
+~//~  FIPS-197 AES-128 & NIST SP 800-38D AES-128-GCM.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Memory Copy / Zero Helpers ───────────────────────────────────
+cook tls_memcpy |d-_-b dst, d-_-b src, d-_-b len| {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 len {uwu}
+        fr d-_-b b ~> hr_memory_read_u8 src +_+ i // >_<
+        hr_memory_write_u8 dst +_+ i / b // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+cook tls_memset |d-_-b dst, d-_-b val, d-_-b len| {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 len {uwu}
+        hr_memory_write_u8 dst +_+ i / val // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Cryptographic Engine: SHA-256 ───────────────────────────────
+~//~ Standard SHA-256 implementation working on memory buffers.
+~//~ State layout in memory (32 bytes = 8 u32 words: H0..H7)
+
+cook sha256_rotr |d-_-b val, d-_-b shift| ~> d-_-b {uwu}
+    fr d-_-b v ~> val &> 0xFFFFFFFF >_<
+    fr d-_-b r ~> ((v <>> shift) |> (v <<> (32 -_- shift))) &> 0xFFFFFFFF >_<
+    cooked r >_<
+{owo}
+
+~//~ RFC 6234 SHA-256 Round Constants Table (K[0..63])
+cook sha256_k |d-_-b idx| ~> d-_-b {uwu}
+    vibe idx <3 32 {uwu}
+        vibe idx =_= 0 {uwu} cooked 1116352408 >_< {owo} hold idx =_= 1 {uwu} cooked 1899447441 >_< {owo}
+        vibe idx =_= 2 {uwu} cooked 3049323471 >_< {owo} hold idx =_= 3 {uwu} cooked 3921009573 >_< {owo}
+        vibe idx =_= 4 {uwu} cooked 961987163 >_< {owo} hold idx =_= 5 {uwu} cooked 1508970993 >_< {owo}
+        vibe idx =_= 6 {uwu} cooked 2453635748 >_< {owo} hold idx =_= 7 {uwu} cooked 2870763221 >_< {owo}
+        vibe idx =_= 8 {uwu} cooked 3624381080 >_< {owo} hold idx =_= 9 {uwu} cooked 310598401 >_< {owo}
+        vibe idx =_= 10 {uwu} cooked 607225278 >_< {owo} hold idx =_= 11 {uwu} cooked 1426881987 >_< {owo}
+        vibe idx =_= 12 {uwu} cooked 1925078388 >_< {owo} hold idx =_= 13 {uwu} cooked 2162078206 >_< {owo}
+        vibe idx =_= 14 {uwu} cooked 2614888103 >_< {owo} hold idx =_= 15 {uwu} cooked 3248222580 >_< {owo}
+        vibe idx =_= 16 {uwu} cooked 3835390401 >_< {owo} hold idx =_= 17 {uwu} cooked 4022224774 >_< {owo}
+        vibe idx =_= 18 {uwu} cooked 264347078 >_< {owo} hold idx =_= 19 {uwu} cooked 604807628 >_< {owo}
+        vibe idx =_= 20 {uwu} cooked 770255983 >_< {owo} hold idx =_= 21 {uwu} cooked 1249150122 >_< {owo}
+        vibe idx =_= 22 {uwu} cooked 1555081692 >_< {owo} hold idx =_= 23 {uwu} cooked 1996064986 >_< {owo}
+        vibe idx =_= 24 {uwu} cooked 2554220882 >_< {owo} hold idx =_= 25 {uwu} cooked 2821834349 >_< {owo}
+        vibe idx =_= 26 {uwu} cooked 2952996808 >_< {owo} hold idx =_= 27 {uwu} cooked 3210313671 >_< {owo}
+        vibe idx =_= 28 {uwu} cooked 3336571891 >_< {owo} hold idx =_= 29 {uwu} cooked 3584528711 >_< {owo}
+        vibe idx =_= 30 {uwu} cooked 113926993 >_< {owo}
+        cooked 338241895 >_<
+    {owo}
+    vibe idx =_= 32 {uwu} cooked 666307205 >_< {owo} hold idx =_= 33 {uwu} cooked 773529912 >_< {owo}
+    vibe idx =_= 34 {uwu} cooked 1294757372 >_< {owo} hold idx =_= 35 {uwu} cooked 1396182291 >_< {owo}
+    vibe idx =_= 36 {uwu} cooked 1695183700 >_< {owo} hold idx =_= 37 {uwu} cooked 1986661051 >_< {owo}
+    vibe idx =_= 38 {uwu} cooked 2177026350 >_< {owo} hold idx =_= 39 {uwu} cooked 2456956037 >_< {owo}
+    vibe idx =_= 40 {uwu} cooked 2730485921 >_< {owo} hold idx =_= 41 {uwu} cooked 2820302411 >_< {owo}
+    vibe idx =_= 42 {uwu} cooked 3259730800 >_< {owo} hold idx =_= 43 {uwu} cooked 3345764771 >_< {owo}
+    vibe idx =_= 44 {uwu} cooked 3516065817 >_< {owo} hold idx =_= 45 {uwu} cooked 3600352804 >_< {owo}
+    vibe idx =_= 46 {uwu} cooked 4094571909 >_< {owo} hold idx =_= 47 {uwu} cooked 275423344 >_< {owo}
+    vibe idx =_= 48 {uwu} cooked 430227734 >_< {owo} hold idx =_= 49 {uwu} cooked 506948616 >_< {owo}
+    vibe idx =_= 50 {uwu} cooked 659060556 >_< {owo} hold idx =_= 51 {uwu} cooked 883997877 >_< {owo}
+    vibe idx =_= 52 {uwu} cooked 958139571 >_< {owo} hold idx =_= 53 {uwu} cooked 1322822218 >_< {owo}
+    vibe idx =_= 54 {uwu} cooked 1537002063 >_< {owo} hold idx =_= 55 {uwu} cooked 1747873779 >_< {owo}
+    vibe idx =_= 56 {uwu} cooked 1955562222 >_< {owo} hold idx =_= 57 {uwu} cooked 2024104815 >_< {owo}
+    vibe idx =_= 58 {uwu} cooked 2227730452 >_< {owo} hold idx =_= 59 {uwu} cooked 2361852424 >_< {owo}
+    vibe idx =_= 60 {uwu} cooked 2428436474 >_< {owo} hold idx =_= 61 {uwu} cooked 2756734187 >_< {owo}
+    vibe idx =_= 62 {uwu} cooked 3204031479 >_< {owo}
+    cooked 3329325298 >_<
+{owo}
+
+cook tls_write_be64 |d-_-b dst, d-_-b val| {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 8 {uwu}
+        hr_memory_write_u8 dst +_+ i / (val <>> (56 -_- (i *_* 8))) &> 255 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+cook sha256_compress |d-_-b state_addr, d-_-b block_addr| {uwu}
+    ~//~ Load state H0..H7
+    jk d-_-b a ~> hr_memory_read_u32 state_addr // >_<
+    jk d-_-b b ~> hr_memory_read_u32 state_addr +_+ 4 // >_<
+    jk d-_-b c ~> hr_memory_read_u32 state_addr +_+ 8 // >_<
+    jk d-_-b d ~> hr_memory_read_u32 state_addr +_+ 12 // >_<
+    jk d-_-b e ~> hr_memory_read_u32 state_addr +_+ 16 // >_<
+    jk d-_-b f ~> hr_memory_read_u32 state_addr +_+ 20 // >_<
+    jk d-_-b g ~> hr_memory_read_u32 state_addr +_+ 24 // >_<
+    jk d-_-b h ~> hr_memory_read_u32 state_addr +_+ 28 // >_<
+
+    ~//~ Prepare 64-word message schedule W in scratch memory at NET_PKT_SCRATCH + 1024
+    fr d-_-b w_addr ~> NET_PKT_SCRATCH +_+ 1024 >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 16 {uwu}
+        fr d-_-b b0 ~> hr_memory_read_u8 block_addr +_+ (i *_* 4) // >_<
+        fr d-_-b b1 ~> hr_memory_read_u8 block_addr +_+ (i *_* 4) +_+ 1 // >_<
+        fr d-_-b b2 ~> hr_memory_read_u8 block_addr +_+ (i *_* 4) +_+ 2 // >_<
+        fr d-_-b b3 ~> hr_memory_read_u8 block_addr +_+ (i *_* 4) +_+ 3 // >_<
+        fr d-_-b w_val ~> (b0 <<> 24) |> (b1 <<> 16) |> (b2 <<> 8) |> b3 >_<
+        hr_memory_write_u32 w_addr +_+ (i *_* 4) / w_val // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    doomscroll i <3 64 {uwu}
+        fr d-_-b w15 ~> hr_memory_read_u32 w_addr +_+ ((i -_- 15) *_* 4) // >_<
+        fr d-_-b s0 ~> (sha256_rotr w15 / 7 //) ^> (sha256_rotr w15 / 18 //) ^> (w15 <>> 3) >_<
+        fr d-_-b w2 ~> hr_memory_read_u32 w_addr +_+ ((i -_- 2) *_* 4) // >_<
+        fr d-_-b s1 ~> (sha256_rotr w2 / 17 //) ^> (sha256_rotr w2 / 19 //) ^> (w2 <>> 10) >_<
+        fr d-_-b w16 ~> hr_memory_read_u32 w_addr +_+ ((i -_- 16) *_* 4) // >_<
+        fr d-_-b w7 ~> hr_memory_read_u32 w_addr +_+ ((i -_- 7) *_* 4) // >_<
+        fr d-_-b new_w ~> (w16 +_+ s0 +_+ w7 +_+ s1) &> 0xFFFFFFFF >_<
+        hr_memory_write_u32 w_addr +_+ (i *_* 4) / new_w // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    ~//~ 64 Round constants table per RFC 6234
+    i ~> 0 >_<
+    doomscroll i <3 64 {uwu}
+        fr d-_-b w_cur ~> hr_memory_read_u32 w_addr +_+ (i *_* 4) // >_<
+        fr d-_-b S1 ~> (sha256_rotr e / 6 //) ^> (sha256_rotr e / 11 //) ^> (sha256_rotr e / 25 //) >_<
+        fr d-_-b ch ~> (e &> f) ^> ((~>~ e) &> g) >_<
+        fr d-_-b k_i ~> sha256_k i // >_<
+        fr d-_-b temp1 ~> (h +_+ S1 +_+ ch +_+ k_i +_+ w_cur) &> 0xFFFFFFFF >_<
+        fr d-_-b S0 ~> (sha256_rotr a / 2 //) ^> (sha256_rotr a / 13 //) ^> (sha256_rotr a / 22 //) >_<
+        fr d-_-b maj ~> (a &> b) ^> (a &> c) ^> (b &> c) >_<
+        fr d-_-b temp2 ~> (S0 +_+ maj) &> 0xFFFFFFFF >_<
+
+        h ~> g >_<
+        g ~> f >_<
+        f ~> e >_<
+        e ~> (d +_+ temp1) &> 0xFFFFFFFF >_<
+        d ~> c >_<
+        c ~> b >_<
+        b ~> a >_<
+        a ~> (temp1 +_+ temp2) &> 0xFFFFFFFF >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    ~//~ Add compressed chunk to current hash value
+    fr d-_-b h0 ~> hr_memory_read_u32 state_addr // >_<
+    fr d-_-b h1 ~> hr_memory_read_u32 state_addr +_+ 4 // >_<
+    fr d-_-b h2 ~> hr_memory_read_u32 state_addr +_+ 8 // >_<
+    fr d-_-b h3 ~> hr_memory_read_u32 state_addr +_+ 12 // >_<
+    fr d-_-b h4 ~> hr_memory_read_u32 state_addr +_+ 16 // >_<
+    fr d-_-b h5 ~> hr_memory_read_u32 state_addr +_+ 20 // >_<
+    fr d-_-b h6 ~> hr_memory_read_u32 state_addr +_+ 24 // >_<
+    fr d-_-b h7 ~> hr_memory_read_u32 state_addr +_+ 28 // >_<
+    hr_memory_write_u32 state_addr / (h0 +_+ a) &> 0xFFFFFFFF // >_<
+    hr_memory_write_u32 state_addr +_+ 4 / (h1 +_+ b) &> 0xFFFFFFFF // >_<
+    hr_memory_write_u32 state_addr +_+ 8 / (h2 +_+ c) &> 0xFFFFFFFF // >_<
+    hr_memory_write_u32 state_addr +_+ 12 / (h3 +_+ d) &> 0xFFFFFFFF // >_<
+    hr_memory_write_u32 state_addr +_+ 16 / (h4 +_+ e) &> 0xFFFFFFFF // >_<
+    hr_memory_write_u32 state_addr +_+ 20 / (h5 +_+ f) &> 0xFFFFFFFF // >_<
+    hr_memory_write_u32 state_addr +_+ 24 / (h6 +_+ g) &> 0xFFFFFFFF // >_<
+    hr_memory_write_u32 state_addr +_+ 28 / (h7 +_+ h) &> 0xFFFFFFFF // >_<
+{owo}
+
+cook sha256_init |d-_-b state_addr| {uwu}
+    hr_memory_write_u32 state_addr / 1779033703 // >_<
+    hr_memory_write_u32 state_addr +_+ 4 / 3144134277 // >_<
+    hr_memory_write_u32 state_addr +_+ 8 / 1013904242 // >_<
+    hr_memory_write_u32 state_addr +_+ 12 / 2773480762 // >_<
+    hr_memory_write_u32 state_addr +_+ 16 / 1359893119 // >_<
+    hr_memory_write_u32 state_addr +_+ 20 / 2600822924 // >_<
+    hr_memory_write_u32 state_addr +_+ 24 / 528734635 // >_<
+    hr_memory_write_u32 state_addr +_+ 28 / 1541459225 // >_<
+{owo}
+
+cook sha256_finalize_tail |d-_-b state_addr, d-_-b tail_addr, d-_-b rem, d-_-b total_bytes, d-_-b out_addr| {uwu}
+    fr d-_-b pad_addr ~> NET_PKT_SCRATCH +_+ 3072 >_<
+    tls_memset pad_addr / 0 / 64 // >_<
+    vibe rem </3 0 {uwu}
+        tls_memcpy pad_addr / tail_addr / rem // >_<
+    {owo}
+    hr_memory_write_u8 pad_addr +_+ rem / 128 // >_<
+
+    vibe rem <=/3 56 {uwu}
+        sha256_compress state_addr / pad_addr // >_<
+        tls_memset pad_addr / 0 / 64 // >_<
+    {owo}
+
+    ~//~ Append full 64-bit length in bits (big-endian per FIPS 180-4)
+    tls_write_be64 pad_addr +_+ 56 / total_bytes *_* 8 // >_<
+    sha256_compress state_addr / pad_addr // >_<
+
+    ~//~ Serialize H0..H7 as big-endian octets per FIPS 180-4
+    jk d-_-b wi ~> 0 >_<
+    doomscroll wi <3 8 {uwu}
+        fr d-_-b hw ~> hr_memory_read_u32 state_addr +_+ (wi *_* 4) // >_<
+        fr d-_-b dst ~> out_addr +_+ (wi *_* 4) >_<
+        hr_memory_write_u8 dst / (hw <>> 24) &> 255 // >_<
+        hr_memory_write_u8 dst +_+ 1 / (hw <>> 16) &> 255 // >_<
+        hr_memory_write_u8 dst +_+ 2 / (hw <>> 8) &> 255 // >_<
+        hr_memory_write_u8 dst +_+ 3 / hw &> 255 // >_<
+        wi ~> wi +_+ 1 >_<
+    {owo}
+{owo}
+
+cook sha256_hash |d-_-b msg_addr, d-_-b msg_len, d-_-b out_addr| {uwu}
+    vibe msg_len <3 0 {uwu}
+        tls_memset out_addr / 0 / 32 // >_<
+        cooked >_<
+    {owo}
+    fr d-_-b st_addr ~> NET_PKT_SCRATCH +_+ 3040 >_<
+    sha256_init st_addr // >_<
+
+    jk d-_-b offset ~> 0 >_<
+    doomscroll (offset +_+ 64) <=3 msg_len {uwu}
+        sha256_compress st_addr / msg_addr +_+ offset // >_<
+        offset ~> offset +_+ 64 >_<
+    {owo}
+
+    fr d-_-b rem ~> msg_len -_- offset >_<
+    sha256_finalize_tail st_addr / msg_addr +_+ offset / rem / msg_len / out_addr // >_<
+{owo}
+
+~//~ ── Cryptographic Engine: Streaming HMAC-SHA256 (RFC 2104) ──────
+~//~ Zero-copy block streaming: supports arbitrary msg_len with zero scratch overflow.
+cook hmac_sha256 |d-_-b key_addr, d-_-b key_len, d-_-b msg_addr, d-_-b msg_len, d-_-b out_addr| {uwu}
+    vibe (key_len <3 0) ||> (msg_len <3 0) {uwu}
+        tls_memset out_addr / 0 / 32 // >_<
+        cooked >_<
+    {owo}
+    fr d-_-b k_pad ~> NET_PKT_SCRATCH +_+ 4096 >_<
+    tls_memset k_pad / 0 / 64 // >_<
+    vibe key_len </3 64 {uwu}
+        sha256_hash key_addr / key_len / k_pad // >_<
+    {owo}
+    hold key_len </3 0 {uwu}
+        tls_memcpy k_pad / key_addr / key_len // >_<
+    {owo}
+
+    fr d-_-b ipad_buf ~> NET_PKT_SCRATCH +_+ 4160 >_<
+    fr d-_-b opad_buf ~> NET_PKT_SCRATCH +_+ 4224 >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 64 {uwu}
+        fr d-_-b kb ~> hr_memory_read_u8 k_pad +_+ i // >_<
+        hr_memory_write_u8 ipad_buf +_+ i / (kb ^> 0x36) // >_<
+        hr_memory_write_u8 opad_buf +_+ i / (kb ^> 0x5C) // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    tls_memset k_pad / 0 / 64 // >_<
+
+    ~//~ Inner hash = SHA256(ipad_buf || msg) streamed directly from msg_addr
+    fr d-_-b inner_state ~> NET_PKT_SCRATCH +_+ 4288 >_<
+    fr d-_-b inner_hash ~> NET_PKT_SCRATCH +_+ 4320 >_<
+    sha256_init inner_state // >_<
+    sha256_compress inner_state / ipad_buf // >_<
+    jk d-_-b off ~> 0 >_<
+    doomscroll (off +_+ 64) <=3 msg_len {uwu}
+        sha256_compress inner_state / msg_addr +_+ off // >_<
+        off ~> off +_+ 64 >_<
+    {owo}
+    fr d-_-b rem ~> msg_len -_- off >_<
+    sha256_finalize_tail inner_state / msg_addr +_+ off / rem / 64 +_+ msg_len / inner_hash // >_<
+
+    ~//~ Outer hash = SHA256(opad_buf || inner_hash)
+    fr d-_-b outer_state ~> NET_PKT_SCRATCH +_+ 4352 >_<
+    sha256_init outer_state // >_<
+    sha256_compress outer_state / opad_buf // >_<
+    sha256_finalize_tail outer_state / inner_hash / 32 / 96 / out_addr // >_<
+    tls_memset ipad_buf / 0 / 128 // >_<
+    tls_memset inner_hash / 0 / 32 // >_<
+{owo}
+
+~//~ ── Cryptographic Engine: HKDF-SHA256 ───────────────────────────
+cook hkdf_extract |d-_-b salt_addr, d-_-b salt_len, d-_-b ikm_addr, d-_-b ikm_len, d-_-b prk_out| {uwu}
+    fr d-_-b zero_salt ~> NET_PKT_SCRATCH +_+ 8512 >_<
+    jk d-_-b s_ptr ~> salt_addr >_<
+    jk d-_-b s_len ~> salt_len >_<
+    vibe salt_len =_= 0 {uwu}
+        tls_memset zero_salt / 0 / 32 // >_<
+        s_ptr ~> zero_salt >_<
+        s_len ~> 32 >_<
+    {owo}
+    hmac_sha256 s_ptr / s_len / ikm_addr / ikm_len / prk_out // >_<
+{owo}
+
+cook hkdf_expand |d-_-b prk_addr, d-_-b info_addr, d-_-b info_len, d-_-b out_addr, d-_-b out_len| {uwu}
+    fr d-_-b t_buf ~> NET_PKT_SCRATCH +_+ 8544 >_<
+    fr d-_-b info_counter ~> NET_PKT_SCRATCH +_+ 8608 >_<
+    jk d-_-b generated ~> 0 >_<
+    jk d-_-b counter ~> 1 >_<
+    jk d-_-b t_len ~> 0 >_<
+
+    doomscroll generated <3 out_len {uwu}
+        tls_memcpy info_counter / t_buf / t_len // >_<
+        vibe info_len </3 0 {uwu}
+            tls_memcpy info_counter +_+ t_len / info_addr / info_len // >_<
+        {owo}
+        hr_memory_write_u8 info_counter +_+ t_len +_+ info_len / counter // >_<
+
+        fr d-_-b block_out ~> NET_PKT_SCRATCH +_+ 8736 >_<
+        hmac_sha256 prk_addr / 32 / info_counter / t_len +_+ info_len +_+ 1 / block_out // >_<
+
+        jk d-_-b copy_len ~> 32 >_<
+        vibe (generated +_+ copy_len) </3 out_len {uwu}
+            copy_len ~> out_len -_- generated >_<
+        {owo}
+        tls_memcpy out_addr +_+ generated / block_out / copy_len // >_<
+        tls_memcpy t_buf / block_out / 32 // >_<
+        t_len ~> 32 >_<
+        generated ~> generated +_+ copy_len >_<
+        counter ~> counter +_+ 1 >_<
+    {owo}
+{owo}
+
+cook hkdf_expand_label |d-_-b secret_addr, d-_-b label_addr, d-_-b label_len, d-_-b context_addr, d-_-b context_len, d-_-b out_addr, d-_-b out_len| {uwu}
+    fr d-_-b label_struct ~> NET_PKT_SCRATCH +_+ 8800 >_<
+    ~//~ Length (2 bytes BE)
+    hr_memory_write_u8 label_struct / (out_len <>> 8) &> 255 // >_<
+    hr_memory_write_u8 label_struct +_+ 1 / out_len &> 255 // >_<
+    ~//~ Label len = 6 ("tls13 ") + label_len
+    hr_memory_write_u8 label_struct +_+ 2 / 6 +_+ label_len // >_<
+    ~//~ "tls13 " prefix
+    hr_memory_write_u8 label_struct +_+ 3 / 116 // >_< ~//~ 't'
+    hr_memory_write_u8 label_struct +_+ 4 / 108 // >_< ~//~ 'l'
+    hr_memory_write_u8 label_struct +_+ 5 / 115 // >_< ~//~ 's'
+    hr_memory_write_u8 label_struct +_+ 6 / 49  // >_< ~//~ '1'
+    hr_memory_write_u8 label_struct +_+ 7 / 51  // >_< ~//~ '3'
+    hr_memory_write_u8 label_struct +_+ 8 / 32  // >_< ~//~ ' '
+    tls_memcpy label_struct +_+ 9 / label_addr / label_len // >_<
+
+    fr d-_-b ctx_pos ~> 9 +_+ label_len >_<
+    hr_memory_write_u8 label_struct +_+ ctx_pos / context_len // >_<
+    vibe context_len </3 0 {uwu}
+        tls_memcpy label_struct +_+ ctx_pos +_+ 1 / context_addr / context_len // >_<
+    {owo}
+
+    fr d-_-b struct_len ~> ctx_pos +_+ 1 +_+ context_len >_<
+    hkdf_expand secret_addr / label_struct / struct_len / out_addr / out_len // >_<
+{owo}
+
+~//~ ── Cryptographic Engine: X25519 Curve25519 (RFC 7748) ──────────
+~//~ Constant-time Montgomery ladder over GF(2^255 - 19) using 16 signed 64-bit limbs.
+
+cook fe_get |d-_-b base, d-_-b idx| ~> d-_-b {uwu}
+    fr d-_-b off ~> base +_+ (idx *_* 8) >_<
+    fr d-_-b lo ~> (hr_memory_read_u32 off //) &> 0xFFFFFFFF >_<
+    fr d-_-b hi ~> (hr_memory_read_u32 off +_+ 4 //) &> 0xFFFFFFFF >_<
+    cooked lo |> (hi <<> 32) >_<
+{owo}
+
+cook fe_set |d-_-b base, d-_-b idx, d-_-b val| {uwu}
+    fr d-_-b off ~> base +_+ (idx *_* 8) >_<
+    hr_memory_write_u32 off / val &> 0xFFFFFFFF // >_<
+    hr_memory_write_u32 off +_+ 4 / (val <>> 32) &> 0xFFFFFFFF // >_<
+{owo}
+
+cook fe_zero |d-_-b o| {uwu}
+    tls_memset o / 0 / 128 // >_<
+{owo}
+
+cook fe_copy |d-_-b dst, d-_-b src| {uwu}
+    tls_memcpy dst / src / 128 // >_<
+{owo}
+
+cook x25519_cswap |d-_-b p, d-_-b q, d-_-b b| {uwu}
+    fr d-_-b mask ~> 0 -_- (b &> 1) >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 16 {uwu}
+        fr d-_-b pi ~> fe_get p / i // >_<
+        fr d-_-b qi ~> fe_get q / i // >_<
+        fr d-_-b t ~> mask &> (pi ^> qi) >_<
+        fe_set p / i / pi ^> t // >_<
+        fe_set q / i / qi ^> t // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+cook fe_carry |d-_-b o| {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 16 {uwu}
+        fr d-_-b cur ~> (fe_get o / i //) +_+ 65536 >_<
+        fr d-_-b c ~> cur <>> 16 >_<
+        vibe i <3 15 {uwu}
+            fe_set o / i +_+ 1 / (fe_get o / i +_+ 1 //) +_+ c -_- 1 // >_<
+        {owo}
+        mid {uwu}
+            fe_set o / 0 / (fe_get o / 0 //) +_+ (38 *_* (c -_- 1)) // >_<
+        {owo}
+        fe_set o / i / cur -_- (c <<> 16) // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+cook fe_add |d-_-b o, d-_-b a, d-_-b b| {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 16 {uwu}
+        fe_set o / i / (fe_get a / i //) +_+ (fe_get b / i //) // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+cook fe_sub |d-_-b o, d-_-b a, d-_-b b| {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 16 {uwu}
+        fe_set o / i / (fe_get a / i //) -_- (fe_get b / i //) // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+cook fe_mul |d-_-b o, d-_-b a, d-_-b b| {uwu}
+    fr d-_-b prod ~> NET_PKT_SCRATCH +_+ 5120 >_<
+    tls_memset prod / 0 / 248 // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 16 {uwu}
+        fr d-_-b ai ~> fe_get a / i // >_<
+        jk d-_-b j ~> 0 >_<
+        doomscroll j <3 16 {uwu}
+            fr d-_-b k ~> i +_+ j >_<
+            fe_set prod / k / (fe_get prod / k //) +_+ (ai *_* (fe_get b / j //)) // >_<
+            j ~> j +_+ 1 >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    i ~> 0 >_<
+    doomscroll i <3 15 {uwu}
+        fe_set prod / i / (fe_get prod / i //) +_+ (38 *_* (fe_get prod / i +_+ 16 //)) // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    fe_copy o / prod // >_<
+    fe_carry o // >_<
+    fe_carry o // >_<
+{owo}
+
+cook fe_inv |d-_-b o, d-_-b inp| {uwu}
+    fr d-_-b c ~> NET_PKT_SCRATCH +_+ 5376 >_<
+    fe_copy c / inp // >_<
+    jk d-_-b a ~> 253 >_<
+    doomscroll a <=/3 0 {uwu}
+        fe_mul c / c / c // >_<
+        vibe (a !_= 2) &&> (a !_= 4) {uwu}
+            fe_mul c / c / inp // >_<
+        {owo}
+        a ~> a -_- 1 >_<
+    {owo}
+    fe_copy o / c // >_<
+{owo}
+
+cook fe_pack |d-_-b out_bytes, d-_-b inp| {uwu}
+    fr d-_-b t ~> NET_PKT_SCRATCH +_+ 5504 >_<
+    fr d-_-b m ~> NET_PKT_SCRATCH +_+ 5632 >_<
+    fe_copy t / inp // >_<
+    fe_carry t // >_<
+    fe_carry t // >_<
+    fe_carry t // >_<
+    jk d-_-b pass ~> 0 >_<
+    doomscroll pass <3 2 {uwu}
+        fe_set m / 0 / (fe_get t / 0 //) -_- 0xFFED // >_<
+        jk d-_-b i ~> 1 >_<
+        doomscroll i <3 15 {uwu}
+            fr d-_-b prev ~> fe_get m / i -_- 1 // >_<
+            fe_set m / i / (fe_get t / i //) -_- 0xFFFF -_- ((prev <>> 16) &> 1) // >_<
+            fe_set m / i -_- 1 / prev &> 0xFFFF // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+        fr d-_-b prev14 ~> fe_get m / 14 // >_<
+        fr d-_-b m15 ~> (fe_get t / 15 //) -_- 0x7FFF -_- ((prev14 <>> 16) &> 1) >_<
+        fe_set m / 15 / m15 // >_<
+        fr d-_-b borrow ~> (m15 <>> 16) &> 1 >_<
+        fe_set m / 14 / prev14 &> 0xFFFF // >_<
+        x25519_cswap t / m / 1 -_- borrow // >_<
+        pass ~> pass +_+ 1 >_<
+    {owo}
+    jk d-_-b k ~> 0 >_<
+    doomscroll k <3 16 {uwu}
+        fr d-_-b limb ~> fe_get t / k // >_<
+        hr_memory_write_u8 out_bytes +_+ (k *_* 2) / limb &> 255 // >_<
+        hr_memory_write_u8 out_bytes +_+ (k *_* 2) +_+ 1 / (limb <>> 8) &> 255 // >_<
+        k ~> k +_+ 1 >_<
+    {owo}
+{owo}
+
+cook x25519_clamp |d-_-b key_addr| {uwu}
+    fr d-_-b b0 ~> hr_memory_read_u8 key_addr // >_<
+    hr_memory_write_u8 key_addr / (b0 &> 248) // >_<
+    fr d-_-b b31 ~> hr_memory_read_u8 key_addr +_+ 31 // >_<
+    hr_memory_write_u8 key_addr +_+ 31 / ((b31 &> 127) |> 64) // >_<
+{owo}
+
+~//~ RFC 7748 X25519 Montgomery ladder scalar multiplication; returns 1 on valid non-zero secret, 0 on low-order point.
+cook x25519_scalarmult |d-_-b out_shared, d-_-b in_private, d-_-b in_public| ~> d-_-b {uwu}
+    fr d-_-b k_buf ~> NET_PKT_SCRATCH +_+ 5760 >_<
+    tls_memcpy k_buf / in_private / 32 // >_<
+    x25519_clamp k_buf // >_<
+
+    fr d-_-b x1 ~> NET_PKT_SCRATCH +_+ 5792 >_<
+    fr d-_-b x2 ~> NET_PKT_SCRATCH +_+ 5920 >_<
+    fr d-_-b z2 ~> NET_PKT_SCRATCH +_+ 6048 >_<
+    fr d-_-b x3 ~> NET_PKT_SCRATCH +_+ 6176 >_<
+    fr d-_-b z3 ~> NET_PKT_SCRATCH +_+ 6304 >_<
+    fr d-_-b fa ~> NET_PKT_SCRATCH +_+ 6432 >_<
+    fr d-_-b fb ~> NET_PKT_SCRATCH +_+ 6560 >_<
+    fr d-_-b fc ~> NET_PKT_SCRATCH +_+ 6688 >_<
+    fr d-_-b fd ~> NET_PKT_SCRATCH +_+ 6816 >_<
+    fr d-_-b faa ~> NET_PKT_SCRATCH +_+ 6944 >_<
+    fr d-_-b fbb ~> NET_PKT_SCRATCH +_+ 7072 >_<
+    fr d-_-b fe ~> NET_PKT_SCRATCH +_+ 7200 >_<
+
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 16 {uwu}
+        fr d-_-b lo ~> hr_memory_read_u8 in_public +_+ (i *_* 2) // >_<
+        fr d-_-b hi ~> hr_memory_read_u8 in_public +_+ (i *_* 2) +_+ 1 // >_<
+        fe_set x1 / i / lo |> (hi <<> 8) // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    fe_set x1 / 15 / (fe_get x1 / 15 //) &> 0x7FFF // >_<
+
+    fe_zero x2 // >_<
+    fe_set x2 / 0 / 1 // >_<
+    fe_zero z2 // >_<
+    fe_copy x3 / x1 // >_<
+    fe_zero z3 // >_<
+    fe_set z3 / 0 / 1 // >_<
+
+    jk d-_-b swap ~> 0 >_<
+    jk d-_-b bit_pos ~> 254 >_<
+    doomscroll bit_pos <=/3 0 {uwu}
+        fr d-_-b kb ~> hr_memory_read_u8 k_buf +_+ (bit_pos <>> 3) // >_<
+        fr d-_-b kt ~> (kb <>> (bit_pos &> 7)) &> 1 >_<
+        swap ~> swap ^> kt >_<
+        x25519_cswap x2 / x3 / swap // >_<
+        x25519_cswap z2 / z3 / swap // >_<
+        swap ~> kt >_<
+
+        fe_add fa / x2 / z2 // >_<
+        fe_mul faa / fa / fa // >_<
+        fe_sub fb / x2 / z2 // >_<
+        fe_mul fbb / fb / fb // >_<
+        fe_sub fe / faa / fbb // >_<
+        fe_add fc / x3 / z3 // >_<
+        fe_sub fd / x3 / z3 // >_<
+        fe_mul fd / fd / fa // >_<
+        fe_mul fc / fc / fb // >_<
+        fe_add fa / fd / fc // >_<
+        fe_sub fb / fd / fc // >_<
+        fe_mul x3 / fa / fa // >_<
+        fe_mul fb / fb / fb // >_<
+        fe_mul z3 / x1 / fb // >_<
+        fe_mul x2 / faa / fbb // >_<
+
+        jk d-_-b m ~> 0 >_<
+        doomscroll m <3 16 {uwu}
+            fe_set fa / m / (fe_get faa / m //) +_+ (121665 *_* (fe_get fe / m //)) // >_<
+            m ~> m +_+ 1 >_<
+        {owo}
+        fe_carry fa // >_<
+        fe_mul z2 / fe / fa // >_<
+        bit_pos ~> bit_pos -_- 1 >_<
+    {owo}
+    x25519_cswap x2 / x3 / swap // >_<
+    x25519_cswap z2 / z3 / swap // >_<
+    tls_memset k_buf / 0 / 32 // >_<
+
+    fe_inv z2 / z2 // >_<
+    fe_mul x2 / x2 / z2 // >_<
+    fe_pack out_shared / x2 // >_<
+
+    ~//~ RFC 7748 Section 6.1: reject all-zero shared secret from small-order public keys
+    jk d-_-b nz ~> 0 >_<
+    i ~> 0 >_<
+    doomscroll i <3 32 {uwu}
+        nz ~> nz |> (hr_memory_read_u8 out_shared +_+ i //) >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    vibe nz =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+cook x25519_pubkey_rfc7748 |d-_-b out_public, d-_-b in_private| {uwu}
+    fr d-_-b base_pt ~> NET_PKT_SCRATCH +_+ 7328 >_<
+    tls_memset base_pt / 0 / 32 // >_<
+    hr_memory_write_u8 base_pt / 9 // >_<
+    x25519_scalarmult out_public / in_private / base_pt // >_<
+{owo}
+
+cook x25519_scalarmult_base |d-_-b out_public, d-_-b in_private| {uwu}
+    x25519_pubkey_rfc7748 out_public / in_private // >_<
+{owo}
+
+~//~ ── Cryptographic Engine: FIPS-197 AES-128 & GF(2^128) GHASH ────
+
+~//~ Branchless GF(2^8) xtime modulo x^8 + x^4 + x^3 + x + 1 (0x11B)
+cook aes_gf_xtime |d-_-b x| ~> d-_-b {uwu}
+    fr d-_-b b ~> x &> 255 >_<
+    fr d-_-b hi ~> (b <>> 7) &> 1 >_<
+    cooked ((b <<> 1) ^> (hi *_* 0x1B)) &> 255 >_<
+{owo}
+
+~//~ Branchless GF(2^8) multiplication modulo 0x11B
+cook aes_gf_mul |d-_-b a_in, d-_-b b_in| ~> d-_-b {uwu}
+    jk d-_-b a ~> a_in &> 255 >_<
+    jk d-_-b b ~> b_in &> 255 >_<
+    jk d-_-b p ~> 0 >_<
+    jk d-_-b bit ~> 0 >_<
+    doomscroll bit <3 8 {uwu}
+        p ~> p ^> (a *_* (b &> 1)) >_<
+        a ~> aes_gf_xtime a // >_<
+        b ~> b <>> 1 >_<
+        bit ~> bit +_+ 1 >_<
+    {owo}
+    cooked p &> 255 >_<
+{owo}
+
+~//~ Exact FIPS-197 AES S-Box via GF(2^8) multiplicative inverse x^254 mod 0x11B + affine transform 0x63
+cook aes128_sbox |d-_-b val| ~> d-_-b {uwu}
+    fr d-_-b x ~> val &> 255 >_<
+    fr d-_-b x2 ~> aes_gf_mul x / x // >_<
+    fr d-_-b x3 ~> aes_gf_mul x2 / x // >_<
+    fr d-_-b x6 ~> aes_gf_mul x3 / x3 // >_<
+    fr d-_-b x12 ~> aes_gf_mul x6 / x6 // >_<
+    fr d-_-b x14 ~> aes_gf_mul x12 / x2 // >_<
+    fr d-_-b x15 ~> aes_gf_mul x14 / x // >_<
+    fr d-_-b x30 ~> aes_gf_mul x15 / x15 // >_<
+    fr d-_-b x60 ~> aes_gf_mul x30 / x30 // >_<
+    fr d-_-b x120 ~> aes_gf_mul x60 / x60 // >_<
+    fr d-_-b x240 ~> aes_gf_mul x120 / x120 // >_<
+    fr d-_-b inv ~> aes_gf_mul x240 / x14 // >_<
+    fr d-_-b r1 ~> ((inv <<> 1) |> (inv <>> 7)) &> 255 >_<
+    fr d-_-b r2 ~> ((inv <<> 2) |> (inv <>> 6)) &> 255 >_<
+    fr d-_-b r3 ~> ((inv <<> 3) |> (inv <>> 5)) &> 255 >_<
+    fr d-_-b r4 ~> ((inv <<> 4) |> (inv <>> 4)) &> 255 >_<
+    cooked (inv ^> r1 ^> r2 ^> r3 ^> r4 ^> 0x63) &> 255 >_<
+{owo}
+
+~//~ Exact FIPS-197 10-round key schedule constants Rcon[1..10] in GF(2^8)
+cook aes128_rcon |d-_-b round| ~> d-_-b {uwu}
+    vibe round =_= 9 {uwu} cooked 0x1B >_< {owo}
+    vibe round =_= 10 {uwu} cooked 0x36 >_< {owo}
+    cooked (1 <<> (round -_- 1)) &> 255 >_<
+{owo}
+
+cook aes128_key_expansion |d-_-b key_addr, d-_-b exp_keys_addr| {uwu}
+    tls_memcpy exp_keys_addr / key_addr / 16 // >_<
+    jk d-_-b i ~> 4 >_<
+    doomscroll i <3 44 {uwu}
+        jk d-_-b temp0 ~> hr_memory_read_u8 exp_keys_addr +_+ ((i -_- 1) *_* 4) // >_<
+        jk d-_-b temp1 ~> hr_memory_read_u8 exp_keys_addr +_+ ((i -_- 1) *_* 4) +_+ 1 // >_<
+        jk d-_-b temp2 ~> hr_memory_read_u8 exp_keys_addr +_+ ((i -_- 1) *_* 4) +_+ 2 // >_<
+        jk d-_-b temp3 ~> hr_memory_read_u8 exp_keys_addr +_+ ((i -_- 1) *_* 4) +_+ 3 // >_<
+
+        vibe (i %_% 4) =_= 0 {uwu}
+            fr d-_-b t ~> temp0 >_<
+            temp0 ~> (aes128_sbox temp1 //) ^> (aes128_rcon (i /_/ 4) //) >_<
+            temp1 ~> aes128_sbox temp2 // >_<
+            temp2 ~> aes128_sbox temp3 // >_<
+            temp3 ~> aes128_sbox t // >_<
+        {owo}
+
+        fr d-_-b prev ~> exp_keys_addr +_+ ((i -_- 4) *_* 4) >_<
+        fr d-_-b cur ~> exp_keys_addr +_+ (i *_* 4) >_<
+        hr_memory_write_u8 cur / ((hr_memory_read_u8 prev //) ^> temp0) // >_<
+        hr_memory_write_u8 cur +_+ 1 / ((hr_memory_read_u8 prev +_+ 1 //) ^> temp1) // >_<
+        hr_memory_write_u8 cur +_+ 2 / ((hr_memory_read_u8 prev +_+ 2 //) ^> temp2) // >_<
+        hr_memory_write_u8 cur +_+ 3 / ((hr_memory_read_u8 prev +_+ 3 //) ^> temp3) // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+cook aes128_encrypt_block |d-_-b exp_keys_addr, d-_-b in_block, d-_-b out_block| {uwu}
+    fr d-_-b st ~> NET_PKT_SCRATCH +_+ 8900 >_<
+    fr d-_-b sr ~> NET_PKT_SCRATCH +_+ 8916 >_<
+
+    ~//~ Round 0: AddRoundKey
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 16 {uwu}
+        fr d-_-b v ~> (hr_memory_read_u8 in_block +_+ i //) ^> (hr_memory_read_u8 exp_keys_addr +_+ i //) >_<
+        hr_memory_write_u8 st +_+ i / v // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    ~//~ Rounds 1..10: SubBytes + ShiftRows + (MixColumns for r < 10) + AddRoundKey
+    jk d-_-b r ~> 1 >_<
+    doomscroll r <=3 10 {uwu}
+        jk d-_-b col ~> 0 >_<
+        doomscroll col <3 4 {uwu}
+            jk d-_-b row ~> 0 >_<
+            doomscroll row <3 4 {uwu}
+                fr d-_-b src_idx ~> row +_+ (4 *_* ((col +_+ row) &> 3)) >_<
+                fr d-_-b sb ~> aes128_sbox (hr_memory_read_u8 st +_+ src_idx //) // >_<
+                hr_memory_write_u8 sr +_+ (col *_* 4) +_+ row / sb // >_<
+                row ~> row +_+ 1 >_<
+            {owo}
+            col ~> col +_+ 1 >_<
+        {owo}
+
+        fr d-_-b rk_base ~> exp_keys_addr +_+ (r *_* 16) >_<
+        vibe r <3 10 {uwu}
+            col ~> 0 >_<
+            doomscroll col <3 4 {uwu}
+                fr d-_-b c_off ~> col *_* 4 >_<
+                fr d-_-b a0 ~> hr_memory_read_u8 sr +_+ c_off // >_<
+                fr d-_-b a1 ~> hr_memory_read_u8 sr +_+ c_off +_+ 1 // >_<
+                fr d-_-b a2 ~> hr_memory_read_u8 sr +_+ c_off +_+ 2 // >_<
+                fr d-_-b a3 ~> hr_memory_read_u8 sr +_+ c_off +_+ 3 // >_<
+                fr d-_-b t ~> a0 ^> a1 ^> a2 ^> a3 >_<
+                fr d-_-b m0 ~> a0 ^> t ^> (aes_gf_xtime (a0 ^> a1) //) ^> (hr_memory_read_u8 rk_base +_+ c_off //) >_<
+                fr d-_-b m1 ~> a1 ^> t ^> (aes_gf_xtime (a1 ^> a2) //) ^> (hr_memory_read_u8 rk_base +_+ c_off +_+ 1 //) >_<
+                fr d-_-b m2 ~> a2 ^> t ^> (aes_gf_xtime (a2 ^> a3) //) ^> (hr_memory_read_u8 rk_base +_+ c_off +_+ 2 //) >_<
+                fr d-_-b m3 ~> a3 ^> t ^> (aes_gf_xtime (a3 ^> a0) //) ^> (hr_memory_read_u8 rk_base +_+ c_off +_+ 3 //) >_<
+                hr_memory_write_u8 st +_+ c_off / m0 // >_<
+                hr_memory_write_u8 st +_+ c_off +_+ 1 / m1 // >_<
+                hr_memory_write_u8 st +_+ c_off +_+ 2 / m2 // >_<
+                hr_memory_write_u8 st +_+ c_off +_+ 3 / m3 // >_<
+                col ~> col +_+ 1 >_<
+            {owo}
+        {owo}
+        mid {uwu}
+            i ~> 0 >_<
+            doomscroll i <3 16 {uwu}
+                fr d-_-b fb_out ~> (hr_memory_read_u8 sr +_+ i //) ^> (hr_memory_read_u8 rk_base +_+ i //) >_<
+                hr_memory_write_u8 out_block +_+ i / fb_out // >_<
+                i ~> i +_+ 1 >_<
+            {owo}
+        {owo}
+        r ~> r +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Constant-Time 16-Byte Tag Comparison & GF(2^128) GHASH ──────
+cook tls_constant_time_memcmp |d-_-b a_addr, d-_-b b_addr, d-_-b len| ~> d-_-b {uwu}
+    jk d-_-b diff ~> 0 >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 len {uwu}
+        fr d-_-b ba ~> hr_memory_read_u8 a_addr +_+ i // >_<
+        fr d-_-b bb ~> hr_memory_read_u8 b_addr +_+ i // >_<
+        diff ~> diff |> (ba ^> bb) >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked ((diff -_- 1) <>> 8) &> 1 >_<
+{owo}
+
+cook ghash_mul |d-_-b x_addr, d-_-b y_addr, d-_-b out_addr| {uwu}
+    ~//~ Branchless multiplication in GF(2^128) mod x^128 + x^7 + x^2 + x + 1 (0xE1)
+    fr d-_-b z ~> NET_PKT_SCRATCH +_+ 9000 >_<
+    fr d-_-b v ~> NET_PKT_SCRATCH +_+ 9016 >_<
+    tls_memset z / 0 / 16 // >_<
+    tls_memcpy v / y_addr / 16 // >_<
+
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 128 {uwu}
+        fr d-_-b x_byte ~> hr_memory_read_u8 x_addr +_+ (i <>> 3) // >_<
+        fr d-_-b bit_mask ~> (0 -_- ((x_byte <>> (7 -_- (i &> 7))) &> 1)) &> 255 >_<
+
+        jk d-_-b j ~> 0 >_<
+        doomscroll j <3 16 {uwu}
+            fr d-_-b zb ~> hr_memory_read_u8 z +_+ j // >_<
+            fr d-_-b vb ~> hr_memory_read_u8 v +_+ j // >_<
+            hr_memory_write_u8 z +_+ j / (zb ^> (vb &> bit_mask)) // >_<
+            j ~> j +_+ 1 >_<
+        {owo}
+
+        fr d-_-b lsb_mask ~> (0 -_- ((hr_memory_read_u8 v +_+ 15 //) &> 1)) &> 255 >_<
+        jk d-_-b carry ~> 0 >_<
+        jk d-_-b j2 ~> 0 >_<
+        doomscroll j2 <3 16 {uwu}
+            fr d-_-b cur ~> hr_memory_read_u8 v +_+ j2 // >_<
+            fr d-_-b next_c ~> cur &> 1 >_<
+            hr_memory_write_u8 v +_+ j2 / ((cur <>> 1) |> (carry <<> 7)) // >_<
+            carry ~> next_c >_<
+            j2 ~> j2 +_+ 1 >_<
+        {owo}
+
+        fr d-_-b v0 ~> hr_memory_read_u8 v // >_<
+        hr_memory_write_u8 v / (v0 ^> (0xE1 &> lsb_mask)) // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    tls_memcpy out_addr / z / 16 // >_<
+{owo}
+
+cook aes128_gcm_ctr_xor |d-_-b exp_keys, d-_-b iv_addr, d-_-b in_addr, d-_-b data_len, d-_-b out_addr| {uwu}
+    fr d-_-b counter_blk ~> NET_PKT_SCRATCH +_+ 9332 >_<
+    fr d-_-b stream_blk ~> NET_PKT_SCRATCH +_+ 9364 >_<
+    tls_memcpy counter_blk / iv_addr / 12 // >_<
+    jk d-_-b offset ~> 0 >_<
+    jk d-_-b ctr ~> 2 >_<
+    doomscroll offset <3 data_len {uwu}
+        hr_memory_write_u8 counter_blk +_+ 12 / (ctr <>> 24) &> 255 // >_<
+        hr_memory_write_u8 counter_blk +_+ 13 / (ctr <>> 16) &> 255 // >_<
+        hr_memory_write_u8 counter_blk +_+ 14 / (ctr <>> 8) &> 255 // >_<
+        hr_memory_write_u8 counter_blk +_+ 15 / ctr &> 255 // >_<
+        aes128_encrypt_block exp_keys / counter_blk / stream_blk // >_<
+
+        jk d-_-b block_len ~> 16 >_<
+        vibe (offset +_+ block_len) </3 data_len {uwu}
+            block_len ~> data_len -_- offset >_<
+        {owo}
+        jk d-_-b i ~> 0 >_<
+        doomscroll i <3 block_len {uwu}
+            fr d-_-b ib ~> hr_memory_read_u8 in_addr +_+ offset +_+ i // >_<
+            fr d-_-b sb ~> hr_memory_read_u8 stream_blk +_+ i // >_<
+            hr_memory_write_u8 out_addr +_+ offset +_+ i / (ib ^> sb) // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+        offset ~> offset +_+ 16 >_<
+        ctr ~> (ctr +_+ 1) &> 0xFFFFFFFF >_<
+    {owo}
+{owo}
+
+cook ghash_absorb_bytes |d-_-b ghash_state, d-_-b h_key, d-_-b data_addr, d-_-b data_len| {uwu}
+    fr d-_-b block_scratch ~> NET_PKT_SCRATCH +_+ 9396 >_<
+    jk d-_-b offset ~> 0 >_<
+    doomscroll offset <3 data_len {uwu}
+        tls_memset block_scratch / 0 / 16 // >_<
+        jk d-_-b chunk ~> 16 >_<
+        vibe (offset +_+ chunk) </3 data_len {uwu} chunk ~> data_len -_- offset >_< {owo}
+        tls_memcpy block_scratch / data_addr +_+ offset / chunk // >_<
+        jk d-_-b i ~> 0 >_<
+        doomscroll i <3 16 {uwu}
+            hr_memory_write_u8 ghash_state +_+ i / ((hr_memory_read_u8 ghash_state +_+ i //) ^> (hr_memory_read_u8 block_scratch +_+ i //)) // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+        ghash_mul ghash_state / h_key / ghash_state // >_<
+        offset ~> offset +_+ 16 >_<
+    {owo}
+{owo}
+
+cook aes128_gcm_compute_tag |d-_-b exp_keys, d-_-b iv_addr, d-_-b cipher_addr, d-_-b cipher_len, d-_-b aad_addr, d-_-b aad_len, d-_-b tag_out| {uwu}
+    fr d-_-b zero_block ~> NET_PKT_SCRATCH +_+ 9300 >_<
+    fr d-_-b h_key ~> NET_PKT_SCRATCH +_+ 9316 >_<
+    tls_memset zero_block / 0 / 16 // >_<
+    aes128_encrypt_block exp_keys / zero_block / h_key // >_<
+
+    fr d-_-b j0_blk ~> NET_PKT_SCRATCH +_+ 9332 >_<
+    tls_memcpy j0_blk / iv_addr / 12 // >_<
+    hr_memory_write_u32 j0_blk +_+ 12 / 0x01000000 // >_<
+    fr d-_-b tag_mask ~> NET_PKT_SCRATCH +_+ 9348 >_<
+    aes128_encrypt_block exp_keys / j0_blk / tag_mask // >_<
+
+    fr d-_-b ghash_state ~> NET_PKT_SCRATCH +_+ 9380 >_<
+    fr d-_-b len_block ~> NET_PKT_SCRATCH +_+ 9412 >_<
+    tls_memset ghash_state / 0 / 16 // >_<
+    ghash_absorb_bytes ghash_state / h_key / aad_addr / aad_len // >_<
+    ghash_absorb_bytes ghash_state / h_key / cipher_addr / cipher_len // >_<
+
+    tls_write_be64 len_block / aad_len *_* 8 // >_<
+    tls_write_be64 len_block +_+ 8 / cipher_len *_* 8 // >_<
+    ghash_absorb_bytes ghash_state / h_key / len_block / 16 // >_<
+
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 16 {uwu}
+        hr_memory_write_u8 tag_out +_+ i / ((hr_memory_read_u8 ghash_state +_+ i //) ^> (hr_memory_read_u8 tag_mask +_+ i //)) // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+cook aes128_gcm_encrypt |d-_-b key_addr, d-_-b iv_addr, d-_-b plain_addr, d-_-b plain_len, d-_-b aad_addr, d-_-b aad_len, d-_-b cipher_out, d-_-b tag_out| {uwu}
+    vibe (plain_len <3 0) ||> (aad_len <3 0) {uwu}
+        tls_memset tag_out / 0 / 16 // >_<
+        cooked >_<
+    {owo}
+    fr d-_-b exp_keys ~> NET_PKT_SCRATCH +_+ 9100 >_<
+    aes128_key_expansion key_addr / exp_keys // >_<
+    aes128_gcm_ctr_xor exp_keys / iv_addr / plain_addr / plain_len / cipher_out // >_<
+    aes128_gcm_compute_tag exp_keys / iv_addr / cipher_out / plain_len / aad_addr / aad_len / tag_out // >_<
+    tls_memset exp_keys / 0 / 176 // >_<
+{owo}
+
+~//~ NIST SP 800-38D authenticated decryption: verifies GHASH tag in constant time BEFORE emitting any plaintext.
+cook aes128_gcm_decrypt |d-_-b key_addr, d-_-b iv_addr, d-_-b cipher_addr, d-_-b cipher_len, d-_-b aad_addr, d-_-b aad_len, d-_-b tag_addr, d-_-b plain_out| ~> d-_-b {uwu}
+    vibe (cipher_len <3 0) ||> (aad_len <3 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b exp_keys ~> NET_PKT_SCRATCH +_+ 9100 >_<
+    aes128_key_expansion key_addr / exp_keys // >_<
+
+    fr d-_-b calc_tag ~> NET_PKT_SCRATCH +_+ 9500 >_<
+    aes128_gcm_compute_tag exp_keys / iv_addr / cipher_addr / cipher_len / aad_addr / aad_len / calc_tag // >_<
+    fr d-_-b match ~> tls_constant_time_memcmp tag_addr / calc_tag / 16 // >_<
+    tls_memset calc_tag / 0 / 16 // >_<
+
+    vibe match =_= 0 {uwu}
+        tls_memset exp_keys / 0 / 176 // >_<
+        vibe (cipher_len </3 0) &&> (plain_out !_= cipher_addr) {uwu}
+            tls_memset plain_out / 0 / cipher_len // >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    aes128_gcm_ctr_xor exp_keys / iv_addr / cipher_addr / cipher_len / plain_out // >_<
+    tls_memset exp_keys / 0 / 176 // >_<
+    cooked 1 >_<
+{owo}
+

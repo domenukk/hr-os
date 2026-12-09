@@ -1,0 +1,326 @@
+~//~ ═══════════════════════════════════════════════════════════════════════════
+~//~  boot/src/drivers/nvme.hr — NVMe 1.4 PCIe Storage Controller Driver
+~//~
+~//~  Implements NVMe 1.4 MMIO register programming (CAP, VS, CC, CSTS, AQA,
+~//~  ASQ, ACQ, SQ/CQ Doorbells), 32-entry Admin & I/O Submission/Completion
+~//~  Queues, 64-byte Submission Queue Entries (SQE), hardware CQE Phase Tag
+~//~  polling, and 512-byte LBA sector read/write operations (`nvme_init`,
+~//~  `nvme_submit_io_sqe`, `nvme_read_sector`, `nvme_write_sector`).
+~//~ ═══════════════════════════════════════════════════════════════════════════
+
+~//~ ── NVMe 1.4 MMIO Register Offsets from BAR0 ────────────────────────────────
+og d-_-b NVME_REG_CAP           ~> 0 >_<
+og d-_-b NVME_REG_VS            ~> 8 >_<
+og d-_-b NVME_REG_CC            ~> 20 >_<
+og d-_-b NVME_REG_CSTS          ~> 28 >_<
+og d-_-b NVME_REG_AQA           ~> 36 >_<
+og d-_-b NVME_REG_ASQ           ~> 40 >_<
+og d-_-b NVME_REG_ACQ           ~> 48 >_<
+og d-_-b NVME_REG_SQ0TDBL       ~> 4096 >_<
+og d-_-b NVME_REG_CQ0HDBL       ~> 4100 >_<
+og d-_-b NVME_REG_SQ1TDBL       ~> 4104 >_<
+og d-_-b NVME_REG_CQ1HDBL       ~> 4108 >_<
+
+~//~ ── NVMe Control & Queue Configuration Constants ────────────────────────────
+~//~ AQA = 0x001F001F (32-entry Admin SQ [31] & 32-entry Admin CQ [31])
+og d-_-b NVME_AQA_32_ENTRIES    ~> 2031647 >_<
+~//~ CC = 0x00460001 (EN=1, IOSQES=6 [64B], IOCQES=4 [16B])
+og d-_-b NVME_CC_ENABLE_DEFAULT ~> 4587521 >_<
+og d-_-b NVME_CSTS_RDY          ~> 1 >_<
+og d-_-b NVME_POLL_LIMIT        ~> 64 >_<
+
+~//~ ── NVMe Admin & NVM I/O Opcodes ────────────────────────────────────────────
+og d-_-b NVME_ADMIN_CREATE_IO_SQ ~> 1 >_<
+og d-_-b NVME_ADMIN_CREATE_IO_CQ ~> 5 >_<
+og d-_-b NVME_ADMIN_IDENTIFY     ~> 6 >_<
+og d-_-b NVME_OPCODE_WRITE       ~> 1 >_<
+og d-_-b NVME_OPCODE_READ        ~> 2 >_<
+
+~//~ ── NVMe Driver State Layout (`state_addr`) ─────────────────────────────────
+og d-_-b NVME_OFF_BAR0            ~> 0 >_<
+og d-_-b NVME_OFF_ADMIN_SQ_TAIL   ~> 4 >_<
+og d-_-b NVME_OFF_IO_SQ_TAIL      ~> 8 >_<
+og d-_-b NVME_OFF_IO_CQ_HEAD      ~> 12 >_<
+og d-_-b NVME_OFF_IOSQ_ADDR       ~> 16 >_<
+og d-_-b NVME_OFF_IOCQ_ADDR       ~> 20 >_<
+og d-_-b NVME_OFF_SECTORS_READ    ~> 24 >_<
+og d-_-b NVME_OFF_SECTORS_WRITTEN ~> 28 >_<
+og d-_-b NVME_OFF_ACTIVE          ~> 32 >_<
+og d-_-b NVME_OFF_CQ_PHASE        ~> 36 >_<
+og d-_-b NVME_OFF_ASQ_ADDR        ~> 40 >_<
+og d-_-b NVME_OFF_ACQ_ADDR        ~> 44 >_<
+og d-_-b NVME_OFF_DB_STRIDE       ~> 48 >_<
+og d-_-b NVME_OFF_ADMIN_CQ_HEAD   ~> 52 >_<
+og d-_-b NVME_OFF_ADMIN_CQ_PHASE  ~> 56 >_<
+og d-_-b NVME_OFF_BAR0_HI         ~> 60 >_<
+og d-_-b NVME_OFF_IOSQ_HI         ~> 64 >_<
+og d-_-b NVME_OFF_IOCQ_HI         ~> 68 >_<
+
+~//~ Compute NVMe 1.4 doorbell register offset: 0x1000 + (2*qid + is_cq) * (4 << CAP.DSTRD)
+cook nvme_doorbell_off |d-_-b state_addr, d-_-b qid, d-_-b is_cq| ~> d-_-b {uwu}
+    jk d-_-b stride ~> hr_memory_read_u32 (state_addr +_+ NVME_OFF_DB_STRIDE) // >_<
+    vibe (stride <3 4) ||> (stride </3 131072) {uwu}
+        stride ~> 4 >_<
+    {owo}
+    cooked 4096 +_+ (((qid *_* 2) +_+ is_cq) *_* stride) >_<
+{owo}
+
+cook nvme_read_addr64 |d-_-b state_addr, d-_-b lo_off, d-_-b hi_off| ~> d-_-b {uwu}
+    fr d-_-b lo ~> (hr_memory_read_u32 (state_addr +_+ lo_off) //) &> 4294967295 >_<
+    fr d-_-b hi ~> (hr_memory_read_u32 (state_addr +_+ hi_off) //) &> 2147483647 >_<
+    cooked lo |> (hi <<> 32) >_<
+{owo}
+
+~//~ Poll one Admin Completion Queue entry (returns 0 on completion/unemulated, -2 on controller error)
+cook nvme_poll_admin_cqe |d-_-b bar0, d-_-b acq_addr, d-_-b state_addr, d-_-b expected_cid| ~> d-_-b {uwu}
+    fr d-_-b acq_head ~> (hr_memory_read_u32 (state_addr +_+ NVME_OFF_ADMIN_CQ_HEAD) //) &> 31 >_<
+    fr d-_-b acq_phase ~> (hr_memory_read_u32 (state_addr +_+ NVME_OFF_ADMIN_CQ_PHASE) //) &> 1 >_<
+    fr d-_-b cqe_addr ~> acq_addr +_+ (acq_head *_* 16) >_<
+    jk d-_-b poll_i ~> 0 >_<
+    jk d-_-b dw3 ~> 0 >_<
+    doomscroll poll_i <3 NVME_POLL_LIMIT {uwu}
+        hr_cpu_pause // >_<
+        dw3 ~> hr_memory_read_u32 (cqe_addr +_+ 12) // >_<
+        vibe ((dw3 <>> 16) &> 1) =_= acq_phase {uwu}
+            dip >_<
+        {owo}
+        poll_i ~> poll_i +_+ 1 >_<
+    {owo}
+    vibe ((dw3 <>> 16) &> 1) !_= acq_phase {uwu}
+        ~//~ Admin CQE timeout: fail closed with negative timeout error (-3)!
+        cooked (0 -_- 3) >_<
+    {owo}
+    fr d-_-b next_head ~> (acq_head +_+ 1) &> 31 >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_ADMIN_CQ_HEAD) / next_head // >_<
+    vibe next_head =_= 0 {uwu}
+        hr_memory_write_u32 (state_addr +_+ NVME_OFF_ADMIN_CQ_PHASE) / (1 -_- acq_phase) // >_<
+    {owo}
+    fr d-_-b cq0_off ~> nvme_doorbell_off state_addr / 0 / 1 // >_<
+    hr_memory_write_u32 (bar0 +_+ cq0_off) / next_head // >_<
+    fr d-_-b status ~> (dw3 <>> 17) &> 32767 >_<
+    fr d-_-b cid ~> dw3 &> 65535 >_<
+    vibe (status !_= 0) ||> (cid !_= expected_cid) {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── nvme_init ───────────────────────────────────────────────────────────────
+~//~ Disables controller (`CC = 0`), polls `CSTS.RDY == 0`, configures 32-entry
+~//~ Admin SQ/CQ (`AQA`, `ASQ`, `ACQ`), enables controller (`CC = 0x00460001`),
+~//~ polls hardware `CSTS.RDY == 1`, submits Admin `CREATE_IO_CQ` and
+~//~ `CREATE_IO_SQ` commands, and marks the driver state active.
+cook nvme_init |d-_-b bar0, d-_-b asq_addr, d-_-b acq_addr, d-_-b iosq_addr, d-_-b iocq_addr, d-_-b state_addr| ~> d-_-b {uwu}
+    ~//~ Enforce NVMe 1.4 4 KiB page alignment on ASQ, ACQ, IOSQ, and IOCQ DMA rings!
+    vibe (bar0 <=3 0) ||> (asq_addr <=3 0) ||> (acq_addr <=3 0) ||> (iosq_addr <=3 0) ||> (iocq_addr <=3 0) ||> (state_addr <=3 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe (((asq_addr |> acq_addr |> iosq_addr |> iocq_addr) &> 4095) !_= 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    ~//~ 1. Disable controller and wait for hardware CSTS.RDY == 0
+    hr_memory_write_u32 (bar0 +_+ NVME_REG_CC) / 0 // >_<
+    jk d-_-b poll_off ~> 0 >_<
+    doomscroll poll_off <3 NVME_POLL_LIMIT {uwu}
+        hr_cpu_pause // >_<
+        vibe ((hr_memory_read_u32 (bar0 +_+ NVME_REG_CSTS) //) &> 1) =_= 0 {uwu}
+            dip >_<
+        {owo}
+        poll_off ~> poll_off +_+ 1 >_<
+    {owo}
+    vibe ((hr_memory_read_u32 (bar0 +_+ NVME_REG_CSTS) //) &> 1) !_= 0 {uwu}
+        cooked (0 -_- 3) >_<
+    {owo}
+
+    ~//~ 2. Program Admin Queue Attributes (32 entries each) and base addresses
+    hr_memory_write_u32 (bar0 +_+ NVME_REG_AQA) / NVME_AQA_32_ENTRIES // >_<
+    hr_memory_write_u64 (bar0 +_+ NVME_REG_ASQ) / asq_addr // >_<
+    hr_memory_write_u64 (bar0 +_+ NVME_REG_ACQ) / acq_addr // >_<
+
+    ~//~ 3. Decode CAP.DSTRD (bits 35:32 => bar0+4 bits 3:0, doorbell stride = 4 << DSTRD)
+    fr d-_-b cap_hi ~> hr_memory_read_u32 (bar0 +_+ 4) // >_<
+    fr d-_-b dstrd ~> cap_hi &> 15 >_<
+    fr d-_-b db_stride ~> 4 <<> dstrd >_<
+
+    ~//~ Initialize driver state block prior to enabling controller (preserving 64-bit bases)
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_BAR0) / (bar0 &> 4294967295) // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_BAR0_HI) / ((bar0 <>> 32) &> 2147483647) // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_ADMIN_SQ_TAIL) / 0 // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_IO_SQ_TAIL) / 0 // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_IO_CQ_HEAD) / 0 // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_IOSQ_ADDR) / (iosq_addr &> 4294967295) // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_IOSQ_HI) / ((iosq_addr <>> 32) &> 2147483647) // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_IOCQ_ADDR) / (iocq_addr &> 4294967295) // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_IOCQ_HI) / ((iocq_addr <>> 32) &> 2147483647) // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_SECTORS_READ) / 0 // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_SECTORS_WRITTEN) / 0 // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_ACTIVE) / 0 // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_CQ_PHASE) / 1 // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_ASQ_ADDR) / (asq_addr &> 4294967295) // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_ACQ_ADDR) / (acq_addr &> 4294967295) // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_DB_STRIDE) / db_stride // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_ADMIN_CQ_HEAD) / 0 // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_ADMIN_CQ_PHASE) / 1 // >_<
+
+    ~//~ 4. Enable controller (EN=1, IOSQES=6, IOCQES=4) and poll CSTS.RDY == 1
+    hr_memory_write_u32 (bar0 +_+ NVME_REG_CC) / NVME_CC_ENABLE_DEFAULT // >_<
+    jk d-_-b poll_rdy ~> 0 >_<
+    doomscroll poll_rdy <3 NVME_POLL_LIMIT {uwu}
+        hr_cpu_pause // >_<
+        vibe ((hr_memory_read_u32 (bar0 +_+ NVME_REG_CSTS) //) &> 1) =_= 1 {uwu}
+            dip >_<
+        {owo}
+        poll_rdy ~> poll_rdy +_+ 1 >_<
+    {owo}
+    vibe ((hr_memory_read_u32 (bar0 +_+ NVME_REG_CSTS) //) &> 1) !_= 1 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    ~//~ 5. Submit Admin CREATE_IO_CQ (opcode 0x05, CID 1, QID 1, QSIZE 31, PC=1)
+    hr_memory_write_u32 (asq_addr +_+ 0) / (NVME_ADMIN_CREATE_IO_CQ |> (1 <<> 16)) // >_<
+    hr_memory_write_u64 (asq_addr +_+ 24) / iocq_addr // >_<
+    hr_memory_write_u32 (asq_addr +_+ 40) / ((31 <<> 16) |> 1) // >_<
+    hr_memory_write_u32 (asq_addr +_+ 44) / 1 // >_<
+
+    ~//~ 6. Submit Admin CREATE_IO_SQ (opcode 0x01, CID 2, QID 1, QSIZE 31, CQID=1, PC=1)
+    fr d-_-b asq_sqe1 ~> asq_addr +_+ 64 >_<
+    hr_memory_write_u32 (asq_sqe1 +_+ 0) / (NVME_ADMIN_CREATE_IO_SQ |> (2 <<> 16)) // >_<
+    hr_memory_write_u64 (asq_sqe1 +_+ 24) / iosq_addr // >_<
+    hr_memory_write_u32 (asq_sqe1 +_+ 40) / ((31 <<> 16) |> 1) // >_<
+    hr_memory_write_u32 (asq_sqe1 +_+ 44) / ((1 <<> 16) |> 1) // >_<
+
+    fr d-_-b sq0_off ~> nvme_doorbell_off state_addr / 0 / 0 // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_ADMIN_SQ_TAIL) / 1 // >_<
+    hr_memory_write_u32 (bar0 +_+ sq0_off) / 1 // >_<
+    vibe (nvme_poll_admin_cqe bar0 / acq_addr / state_addr / 1 //) <3 0 {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_ADMIN_SQ_TAIL) / 2 // >_<
+    hr_memory_write_u32 (bar0 +_+ sq0_off) / 2 // >_<
+    vibe (nvme_poll_admin_cqe bar0 / acq_addr / state_addr / 2 //) <3 0 {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_ACTIVE) / 1 // >_<
+
+    cooked 0 >_<
+{owo}
+
+~//~ ── nvme_submit_io_sqe ──────────────────────────────────────────────────────
+~//~ Formats a 64-byte NVMe I/O SQE at `iosq_addr + tail * 64`, rings `SQ1TDBL`
+~//~ honoring `CAP.DSTRD`, polls the 16-byte CQE phase & status, rings `CQ1HDBL`,
+~//~ and returns `next_tail` (>= 0) on success or negative errno on failure.
+cook nvme_submit_io_sqe |d-_-b state_addr, d-_-b opcode, d-_-b lba, d-_-b prp1_addr, d-_-b num_blocks| ~> d-_-b {uwu}
+    fr d-_-b active ~> hr_memory_read_u32 (state_addr +_+ NVME_OFF_ACTIVE) // >_<
+    vibe active !_= 1 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (lba <3 0) ||> (num_blocks <=3 0) ||> (num_blocks </3 16) ||> (prp1_addr <=3 0) ||> ((prp1_addr &> 3) !_= 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    ~//~ Enforce NVMe PRP transfer bounds: PRP1 covers [prp1 .. next 4K), PRP2 covers at most 1 second 4K page!
+    fr d-_-b xfer_bytes ~> num_blocks *_* 512 >_<
+    fr d-_-b first_page_rem ~> 4096 -_- (prp1_addr &> 4095) >_<
+    vibe xfer_bytes </3 (first_page_rem +_+ 4096) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    jk d-_-b prp2_addr ~> 0 >_<
+    vibe xfer_bytes </3 first_page_rem {uwu}
+        prp2_addr ~> (prp1_addr &> PAGE_MASK_4K) +_+ 4096 >_<
+    {owo}
+
+    fr d-_-b bar0 ~> nvme_read_addr64 state_addr / NVME_OFF_BAR0 / NVME_OFF_BAR0_HI // >_<
+    vibe ((hr_memory_read_u32 (bar0 +_+ NVME_REG_CC) //) &> 1) =_= 0 {uwu}
+        cooked (0 -_- 3) >_<
+    {owo}
+    fr d-_-b tail ~> (hr_memory_read_u32 (state_addr +_+ NVME_OFF_IO_SQ_TAIL) //) &> 31 >_<
+    fr d-_-b iosq_addr ~> nvme_read_addr64 state_addr / NVME_OFF_IOSQ_ADDR / NVME_OFF_IOSQ_HI // >_<
+
+    fr d-_-b sqe_addr ~> iosq_addr +_+ (tail *_* 64) >_<
+    fr d-_-b cid ~> tail +_+ 1 >_<
+    hr_memory_write_u32 (sqe_addr +_+ 0) / (opcode |> (cid <<> 16)) // >_<
+    hr_memory_write_u32 (sqe_addr +_+ 4) / 1 // >_<
+    hr_memory_write_u64 (sqe_addr +_+ 8) / 0 // >_<
+    hr_memory_write_u64 (sqe_addr +_+ 16) / 0 // >_<
+    hr_memory_write_u64 (sqe_addr +_+ 24) / prp1_addr // >_<
+    hr_memory_write_u64 (sqe_addr +_+ 32) / prp2_addr // >_<
+    hr_memory_write_u32 (sqe_addr +_+ 40) / (lba &> 4294967295) // >_<
+    hr_memory_write_u32 (sqe_addr +_+ 44) / ((lba <>> 32) &> 4294967295) // >_<
+    hr_memory_write_u32 (sqe_addr +_+ 48) / ((num_blocks -_- 1) &> 65535) // >_<
+    hr_memory_write_u32 (sqe_addr +_+ 52) / 0 // >_<
+    hr_memory_write_u32 (sqe_addr +_+ 56) / 0 // >_<
+    hr_memory_write_u32 (sqe_addr +_+ 60) / 0 // >_<
+    hr_hw_fence // >_<
+
+    fr d-_-b next_tail ~> (tail +_+ 1) &> 31 >_<
+    fr d-_-b sq1_off ~> nvme_doorbell_off state_addr / 1 / 0 // >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_IO_SQ_TAIL) / next_tail // >_<
+    hr_memory_write_u32 (bar0 +_+ sq1_off) / next_tail // >_<
+
+    ~//~ Poll hardware 16-byte NVMe Completion Queue Entry (CQE) at iocq_addr + cq_head * 16
+    fr d-_-b cq_head ~> (hr_memory_read_u32 (state_addr +_+ NVME_OFF_IO_CQ_HEAD) //) &> 31 >_<
+    fr d-_-b iocq_addr ~> nvme_read_addr64 state_addr / NVME_OFF_IOCQ_ADDR / NVME_OFF_IOCQ_HI // >_<
+    fr d-_-b cq_phase ~> (hr_memory_read_u32 (state_addr +_+ NVME_OFF_CQ_PHASE) //) &> 1 >_<
+    fr d-_-b cqe_addr ~> iocq_addr +_+ (cq_head *_* 16) >_<
+
+    jk d-_-b poll_i ~> 0 >_<
+    jk d-_-b dw3 ~> 0 >_<
+    doomscroll poll_i <3 NVME_POLL_LIMIT {uwu}
+        hr_cpu_pause // >_<
+        dw3 ~> hr_memory_read_u32 (cqe_addr +_+ 12) // >_<
+        vibe ((dw3 <>> 16) &> 1) =_= cq_phase {uwu}
+            dip >_<
+        {owo}
+        poll_i ~> poll_i +_+ 1 >_<
+    {owo}
+    vibe ((dw3 <>> 16) &> 1) !_= cq_phase {uwu}
+        cooked (0 -_- 3) >_<
+    {owo}
+
+    fr d-_-b next_cq_head ~> (cq_head +_+ 1) &> 31 >_<
+    hr_memory_write_u32 (state_addr +_+ NVME_OFF_IO_CQ_HEAD) / next_cq_head // >_<
+    vibe next_cq_head =_= 0 {uwu}
+        hr_memory_write_u32 (state_addr +_+ NVME_OFF_CQ_PHASE) / (1 -_- cq_phase) // >_<
+    {owo}
+    fr d-_-b cq1_off ~> nvme_doorbell_off state_addr / 1 / 1 // >_<
+    hr_memory_write_u32 (bar0 +_+ cq1_off) / next_cq_head // >_<
+
+    fr d-_-b cqe_status ~> (dw3 <>> 17) &> 32767 >_<
+    fr d-_-b cqe_cid ~> dw3 &> 65535 >_<
+    vibe (cqe_status !_= 0) ||> (cqe_cid !_= cid) {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+
+    vibe opcode =_= NVME_OPCODE_READ {uwu}
+        fr d-_-b prev_r ~> hr_memory_read_u32 (state_addr +_+ NVME_OFF_SECTORS_READ) // >_<
+        hr_memory_write_u32 (state_addr +_+ NVME_OFF_SECTORS_READ) / (prev_r +_+ num_blocks) // >_<
+    {owo}
+    vibe opcode =_= NVME_OPCODE_WRITE {uwu}
+        fr d-_-b prev_w ~> hr_memory_read_u32 (state_addr +_+ NVME_OFF_SECTORS_WRITTEN) // >_<
+        hr_memory_write_u32 (state_addr +_+ NVME_OFF_SECTORS_WRITTEN) / (prev_w +_+ num_blocks) // >_<
+    {owo}
+
+    cooked next_tail >_<
+{owo}
+
+~//~ ── nvme_read_sector / nvme_write_sector ────────────────────────────────────
+cook nvme_read_sector |d-_-b state_addr, d-_-b lba, d-_-b buf_addr| ~> d-_-b {uwu}
+    cooked (nvme_submit_io_sqe state_addr / NVME_OPCODE_READ / lba / buf_addr / 1 //) >_<
+{owo}
+
+cook nvme_write_sector |d-_-b state_addr, d-_-b lba, d-_-b buf_addr| ~> d-_-b {uwu}
+    cooked (nvme_submit_io_sqe state_addr / NVME_OPCODE_WRITE / lba / buf_addr / 1 //) >_<
+{owo}
+
+~//~ POSIX/block-layer wrappers normalizing any non-negative SQ tail (including wrap 0) to 0
+cook nvme_read_sector_ok |d-_-b state_addr, d-_-b lba, d-_-b buf_addr| ~> d-_-b {uwu}
+    fr d-_-b rc ~> nvme_read_sector state_addr / lba / buf_addr // >_<
+    vibe rc <3 0 {uwu} cooked rc >_< {owo}
+    cooked 0 >_<
+{owo}
+
+cook nvme_write_sector_ok |d-_-b state_addr, d-_-b lba, d-_-b buf_addr| ~> d-_-b {uwu}
+    fr d-_-b rc ~> nvme_write_sector state_addr / lba / buf_addr // >_<
+    vibe rc <3 0 {uwu} cooked rc >_< {owo}
+    cooked 0 >_<
+{owo}
+

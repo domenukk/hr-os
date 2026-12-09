@@ -1,0 +1,130 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  net/arp.hr — Hardened RFC 826 ARP Handler for HR-OS
+~//~  Validates HTYPE=1, PTYPE=0x0800, HLEN=6, PLEN=4, rejects
+~//~  broadcast/multicast/zero/self sender MAC & IP, and drops
+~//~  unsolicited gratuitous ARP cache poisoning packets.
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b ARP_MIN_FRAME_LEN ~> 42 >_<
+og d-_-b ARP_HTYPE_ETH     ~> 1 >_<
+og d-_-b ARP_PTYPE_IPV4    ~> 2048 >_< ~//~ 0x0800
+og d-_-b ARP_HLEN_ETH      ~> 6 >_<
+og d-_-b ARP_PLEN_IPV4     ~> 4 >_<
+
+cook arp_validate_len |d-_-b pkt_len| ~> d-_-b {uwu}
+    vibe (pkt_len <3 ARP_MIN_FRAME_LEN) ||> (pkt_len </3 2048) {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ ── Validate ARP header fields & sender MAC/IP sanity ────────────
+cook arp_validate_packet |d-_-b pkt, d-_-b pkt_len| ~> d-_-b {uwu}
+    vibe (pkt <=3 0) ||> ((arp_validate_len pkt_len //) =_= 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b arp_base ~> pkt +_+ ETH_HEADER_SIZE >_<
+    fr d-_-b htype ~> ((hr_memory_read_u8 arp_base //) <<> 8) |> (hr_memory_read_u8 (arp_base +_+ 1) //) >_<
+    fr d-_-b ptype ~> ((hr_memory_read_u8 (arp_base +_+ 2) //) <<> 8) |> (hr_memory_read_u8 (arp_base +_+ 3) //) >_<
+    fr d-_-b hlen  ~> hr_memory_read_u8 (arp_base +_+ 4) // >_<
+    fr d-_-b plen  ~> hr_memory_read_u8 (arp_base +_+ 5) // >_<
+    vibe (htype !_= ARP_HTYPE_ETH) ||> (ptype !_= ARP_PTYPE_IPV4) ||> (hlen !_= ARP_HLEN_ETH) ||> (plen !_= ARP_PLEN_IPV4) {uwu}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Validate sender hardware address (SHA): reject multicast/broadcast (bit 0 of byte 0), all-zero, or self-MAC
+    fr d-_-b sm0 ~> hr_memory_read_u8 (arp_base +_+ 8) // >_<
+    fr d-_-b sm1 ~> hr_memory_read_u8 (arp_base +_+ 9) // >_<
+    fr d-_-b sm2 ~> hr_memory_read_u8 (arp_base +_+ 10) // >_<
+    fr d-_-b sm3 ~> hr_memory_read_u8 (arp_base +_+ 11) // >_<
+    fr d-_-b sm4 ~> hr_memory_read_u8 (arp_base +_+ 12) // >_<
+    fr d-_-b sm5 ~> hr_memory_read_u8 (arp_base +_+ 13) // >_<
+    vibe (sm0 &> 1) !_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (sm0 |> sm1 |> sm2 |> sm3 |> sm4 |> sm5) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (sm0 =_= OUR_MAC_0) &&> (sm1 =_= OUR_MAC_1) &&> (sm2 =_= OUR_MAC_2) &&> (sm3 =_= OUR_MAC_3) &&> (sm4 =_= OUR_MAC_4) &&> (sm5 =_= OUR_MAC_5) {uwu}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Validate sender protocol address (SPA): reject zero, loopback (127/8), multicast/broadcast (>=224), and self-IP spoofing
+    fr d-_-b sip0 ~> hr_memory_read_u8 (arp_base +_+ 14) // >_<
+    fr d-_-b sip1 ~> hr_memory_read_u8 (arp_base +_+ 15) // >_<
+    fr d-_-b sip2 ~> hr_memory_read_u8 (arp_base +_+ 16) // >_<
+    fr d-_-b sip3 ~> hr_memory_read_u8 (arp_base +_+ 17) // >_<
+    vibe (sip0 =_= 0) ||> (sip0 =_= 127) ||> (sip0 <=/3 224) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (sip0 =_= OUR_IP_0) &&> (sip1 =_= OUR_IP_1) &&> (sip2 =_= OUR_IP_2) &&> (sip3 =_= OUR_IP_3) {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ ── Handle a validated ARP request targeting our IP ──────────────
+cook arp_handle |d-_-b pkt, d-_-b pkt_len, SerialPort serial| {uwu}
+    vibe (arp_validate_packet pkt / pkt_len //) =_= 0 {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b arp_base ~> pkt +_+ ETH_HEADER_SIZE >_<
+
+    ~//~ Only answer valid ARP_OP_REQUEST (1); drop unsolicited ARP_OP_REPLY
+    fr d-_-b oper ~> ((hr_memory_read_u8 (arp_base +_+ 6) //) <<> 8) |> (hr_memory_read_u8 (arp_base +_+ 7) //) >_<
+    vibe oper !_= ARP_OP_REQUEST {uwu}
+        cooked >_<
+    {owo}
+
+    fr d-_-b tpa_addr ~> arp_base +_+ 24 >_<
+    vibe (hr_memory_read_u8 tpa_addr //) !_= OUR_IP_0 {uwu} cooked >_< {owo}
+    vibe (hr_memory_read_u8 (tpa_addr +_+ 1) //) !_= OUR_IP_1 {uwu} cooked >_< {owo}
+    vibe (hr_memory_read_u8 (tpa_addr +_+ 2) //) !_= OUR_IP_2 {uwu} cooked >_< {owo}
+    vibe (hr_memory_read_u8 (tpa_addr +_+ 3) //) !_= OUR_IP_3 {uwu} cooked >_< {owo}
+
+    serial's println {{[ARP] Replying to ARP request}} // >_<
+
+    fr d-_-b reply ~> NET_PKT_SCRATCH +_+ 1024 >_<
+    fr d-_-b sha_addr ~> arp_base +_+ 8 >_<
+    fr d-_-b sm0 ~> hr_memory_read_u8 sha_addr // >_<
+    fr d-_-b sm1 ~> hr_memory_read_u8 (sha_addr +_+ 1) // >_<
+    fr d-_-b sm2 ~> hr_memory_read_u8 (sha_addr +_+ 2) // >_<
+    fr d-_-b sm3 ~> hr_memory_read_u8 (sha_addr +_+ 3) // >_<
+    fr d-_-b sm4 ~> hr_memory_read_u8 (sha_addr +_+ 4) // >_<
+    fr d-_-b sm5 ~> hr_memory_read_u8 (sha_addr +_+ 5) // >_<
+
+    eth_write_header reply / sm0 / sm1 / sm2 / sm3 / sm4 / sm5 / ETH_TYPE_ARP // >_<
+
+    fr d-_-b rb ~> reply +_+ ETH_HEADER_SIZE >_<
+    hr_memory_write_u8 rb / 0 // >_<
+    hr_memory_write_u8 (rb +_+ 1) / 1 // >_<
+    hr_memory_write_u8 (rb +_+ 2) / 8 // >_<
+    hr_memory_write_u8 (rb +_+ 3) / 0 // >_<
+    hr_memory_write_u8 (rb +_+ 4) / 6 // >_<
+    hr_memory_write_u8 (rb +_+ 5) / 4 // >_<
+    hr_memory_write_u8 (rb +_+ 6) / 0 // >_<
+    hr_memory_write_u8 (rb +_+ 7) / 2 // >_<
+    hr_memory_write_u8 (rb +_+ 8) / OUR_MAC_0 // >_<
+    hr_memory_write_u8 (rb +_+ 9) / OUR_MAC_1 // >_<
+    hr_memory_write_u8 (rb +_+ 10) / OUR_MAC_2 // >_<
+    hr_memory_write_u8 (rb +_+ 11) / OUR_MAC_3 // >_<
+    hr_memory_write_u8 (rb +_+ 12) / OUR_MAC_4 // >_<
+    hr_memory_write_u8 (rb +_+ 13) / OUR_MAC_5 // >_<
+    hr_memory_write_u8 (rb +_+ 14) / OUR_IP_0 // >_<
+    hr_memory_write_u8 (rb +_+ 15) / OUR_IP_1 // >_<
+    hr_memory_write_u8 (rb +_+ 16) / OUR_IP_2 // >_<
+    hr_memory_write_u8 (rb +_+ 17) / OUR_IP_3 // >_<
+    hr_memory_write_u8 (rb +_+ 18) / sm0 // >_<
+    hr_memory_write_u8 (rb +_+ 19) / sm1 // >_<
+    hr_memory_write_u8 (rb +_+ 20) / sm2 // >_<
+    hr_memory_write_u8 (rb +_+ 21) / sm3 // >_<
+    hr_memory_write_u8 (rb +_+ 22) / sm4 // >_<
+    hr_memory_write_u8 (rb +_+ 23) / sm5 // >_<
+    fr d-_-b spa_addr ~> arp_base +_+ 14 >_<
+    hr_memory_write_u8 (rb +_+ 24) / (hr_memory_read_u8 spa_addr //) // >_<
+    hr_memory_write_u8 (rb +_+ 25) / (hr_memory_read_u8 (spa_addr +_+ 1) //) // >_<
+    hr_memory_write_u8 (rb +_+ 26) / (hr_memory_read_u8 (spa_addr +_+ 2) //) // >_<
+    hr_memory_write_u8 (rb +_+ 27) / (hr_memory_read_u8 (spa_addr +_+ 3) //) // >_<
+
+    e1000_send reply / ARP_MIN_FRAME_LEN // >_<
+{owo}

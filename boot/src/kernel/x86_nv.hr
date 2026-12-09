@@ -1,0 +1,240 @@
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  boot/src/kernel/x86_nv.hr — Secure x86-64 Nested Virtualization & Shadow EPT
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  Implements hardware EPT memory virtualization, shadow page tables,
+~//~  write-protection synchronization, and privilege containment on x86-64.
+~//~ ═══════════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+
+~//~ ── EPT Paging-Structure Descriptor Bitmasks ────────────────────────
+og d-_-b EPT_READ            ~> 1 >_<
+og d-_-b EPT_WRITE           ~> 2 >_<
+og d-_-b EPT_EXEC            ~> 4 >_<
+og d-_-b EPT_MEM_WB          ~> 48 >_<   ~//~ (0b110 << 3)
+og d-_-b EPT_LARGE_PAGE      ~> 128 >_<  ~//~ (1 << 7)
+og d-_-b EPT_ACCESSED        ~> 256 >_<  ~//~ (1 << 8)
+og d-_-b EPT_DIRTY           ~> 512 >_<  ~//~ (1 << 9)
+og d-_-b PAGE_SIZE_4K        ~> 4096 >_<
+og d-_-b PAGE_MASK_4K        ~> (0 -_- 4096) >_<
+
+~//~ ── Telemetry & State Offsets in MEM_X86_NV_STATE ───────────────────
+og d-_-b NV_OFF_INIT          ~> 0 >_<
+og d-_-b NV_OFF_RESOLVED      ~> 8 >_<
+og d-_-b NV_OFF_FAST_HITS     ~> 16 >_<
+og d-_-b NV_OFF_FAULTS        ~> 24 >_<
+og d-_-b NV_OFF_WP_TRAPS      ~> 32 >_<
+og d-_-b NV_OFF_TLB_INVALS    ~> 40 >_<
+og d-_-b NV_OFF_SHADOW_PAGES  ~> 48 >_<
+og d-_-b NV_OFF_WP_COUNT      ~> 56 >_<
+og d-_-b NV_OFF_WP_FRAMES     ~> 64 >_<
+
+~//~ ── Errors ─────────────────────────────────────────────────────────
+og d-_-b NV_SUCCESS           ~> 0 >_<
+og d-_-b ERR_NV_ISOLATION     ~> (0 -_- 1) >_<
+og d-_-b ERR_NV_ESCALATION    ~> (0 -_- 2) >_<
+og d-_-b ERR_NV_TRANS_FAULT   ~> (0 -_- 3) >_<
+og d-_-b ERR_NV_WP_TRAP       ~> (0 -_- 4) >_<
+og d-_-b ERR_NV_QUOTA         ~> (0 -_- 5) >_<
+
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  Initialization
+~//~ ═══════════════════════════════════════════════════════════════════
+
+cook x86_nv_init || ~> d-_-b {uwu}
+    ~//~ Guard by hr_arch_id(): skip x86 EPT initialization on AArch64 (arch_id == 2)!
+    vibe (hr_arch_id //) =_= 2 {uwu}
+        cooked NV_SUCCESS >_<
+    {owo}
+    fr d-_-b base ~> MEM_X86_NV_STATE >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 128 {uwu}
+        hr_memory_write_u64 (base +_+ (i *_* 8)) / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    hr_memory_write_u64 (base +_+ NV_OFF_INIT) / 1 // >_<
+    hr_memory_write_u64 (base +_+ NV_OFF_SHADOW_PAGES) / 1 // >_<
+    cooked NV_SUCCESS >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  Write-Protection Synchronization (Theorem 6)
+~//~ ═══════════════════════════════════════════════════════════════════
+
+cook x86_nv_register_l1_table |d-_-b frame_pa| ~> d-_-b {uwu}
+    fr d-_-b base ~> MEM_X86_NV_STATE >_<
+    fr d-_-b count ~> hr_memory_read_u64 (base +_+ NV_OFF_WP_COUNT) // >_<
+    vibe count <=/3 64 {uwu}
+        cooked ERR_NV_QUOTA >_<
+    {owo}
+
+    fr d-_-b aligned_pa ~> frame_pa &> PAGE_MASK_4K >_<
+    jk d-_-b idx ~> 0 >_<
+    doomscroll idx <3 count {uwu}
+        fr d-_-b existing ~> hr_memory_read_u64 (base +_+ NV_OFF_WP_FRAMES +_+ (idx *_* 8)) // >_<
+        vibe existing =_= aligned_pa {uwu}
+            cooked NV_SUCCESS >_<
+        {owo}
+        idx ~> idx +_+ 1 >_<
+    {owo}
+
+    hr_memory_write_u64 (base +_+ NV_OFF_WP_FRAMES +_+ (count *_* 8)) / aligned_pa // >_<
+    hr_memory_write_u64 (base +_+ NV_OFF_WP_COUNT) / (count +_+ 1) // >_<
+    cooked NV_SUCCESS >_<
+{owo}
+
+cook x86_nv_is_l1_table_protected |d-_-b frame_pa| ~> d-_-b {uwu}
+    vibe frame_pa <3 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b base ~> MEM_X86_NV_STATE >_<
+    jk d-_-b count ~> hr_memory_read_u64 (base +_+ NV_OFF_WP_COUNT) // >_<
+    vibe count <3 0 {uwu} cooked 0 >_< {owo}
+    vibe count </3 64 {uwu} count ~> 64 >_< {owo}
+    fr d-_-b aligned_pa ~> frame_pa &> PAGE_MASK_4K >_<
+    jk d-_-b idx ~> 0 >_<
+    doomscroll idx <3 count {uwu}
+        fr d-_-b existing ~> hr_memory_read_u64 (base +_+ NV_OFF_WP_FRAMES +_+ (idx *_* 8)) // >_<
+        vibe existing =_= aligned_pa {uwu}
+            cooked 1 >_<
+        {owo}
+        idx ~> idx +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  EPT Table Descriptors and Radix Walkers (unsigned bounds-safe)
+~//~ ═══════════════════════════════════════════════════════════════════
+
+cook x86_nv_get_table_slot |d-_-b root_base, d-_-b gpa| ~> d-_-b {uwu}
+    fr d-_-b l1_idx ~> (gpa <>> 12) &> 511 >_<
+    cooked root_base +_+ (l1_idx *_* 8) >_<
+{owo}
+
+cook x86_nv_map_l0_ept |d-_-b gpa, d-_-b hpa, d-_-b perms| ~> d-_-b {uwu}
+    vibe (gpa <3 0) ||> (hpa <3 0) {uwu} cooked ERR_NV_ISOLATION >_< {owo}
+    fr d-_-b slot ~> x86_nv_get_table_slot MEM_X86_NV_L0_EPT_ROOT / gpa // >_<
+    fr d-_-b desc ~> (hpa &> PAGE_MASK_4K) |> perms |> EPT_MEM_WB |> EPT_ACCESSED |> EPT_DIRTY >_<
+    hr_memory_write_u64 slot / desc // >_<
+    cooked NV_SUCCESS >_<
+{owo}
+
+cook x86_nv_map_l1_ept |d-_-b l2_gpa, d-_-b l1_gpa, d-_-b perms| ~> d-_-b {uwu}
+    vibe (l2_gpa <3 0) ||> (l1_gpa <3 0) {uwu} cooked ERR_NV_ISOLATION >_< {owo}
+    fr d-_-b slot ~> x86_nv_get_table_slot MEM_X86_NV_L1_EPT_ROOT / l2_gpa // >_<
+    fr d-_-b desc ~> (l1_gpa &> PAGE_MASK_4K) |> perms |> EPT_MEM_WB |> EPT_ACCESSED |> EPT_DIRTY >_<
+    hr_memory_write_u64 slot / desc // >_<
+    cooked NV_SUCCESS >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  Secure Shadow EPT Resolution Engine (Theorems 1, 2, 3)
+~//~ ═══════════════════════════════════════════════════════════════════
+
+cook x86_nv_shadow_resolve |d-_-b gpa| ~> d-_-b {uwu}
+    fr d-_-b base ~> MEM_X86_NV_STATE >_<
+    fr d-_-b aligned_gpa ~> gpa &> PAGE_MASK_4K >_<
+
+    ~//~ 1. Fast-path check in Shadow EPT Table
+    fr d-_-b shadow_slot ~> x86_nv_get_table_slot MEM_X86_NV_SHADOW_ROOT / aligned_gpa // >_<
+    fr d-_-b shadow_desc ~> hr_memory_read_u64 shadow_slot // >_<
+    vibe (shadow_desc &> (EPT_READ |> EPT_WRITE |> EPT_EXEC)) !_= 0 {uwu}
+        fr d-_-b hits ~> hr_memory_read_u64 (base +_+ NV_OFF_FAST_HITS) // >_<
+        hr_memory_write_u64 (base +_+ NV_OFF_FAST_HITS) / (hits +_+ 1) // >_<
+        cooked (shadow_desc &> PAGE_MASK_4K) >_<
+    {owo}
+
+    ~//~ 2. Walk L1 Virtual EPT: L2 GPA -> L1 GPA
+    fr d-_-b l1_slot ~> x86_nv_get_table_slot MEM_X86_NV_L1_EPT_ROOT / aligned_gpa // >_<
+    fr d-_-b l1_desc ~> hr_memory_read_u64 l1_slot // >_<
+    vibe (l1_desc &> (EPT_READ |> EPT_WRITE |> EPT_EXEC)) =_= 0 {uwu}
+        cooked ERR_NV_TRANS_FAULT >_<
+    {owo}
+    fr d-_-b l1_gpa ~> l1_desc &> PAGE_MASK_4K >_<
+    fr d-_-b l1_perms ~> l1_desc &> (EPT_READ |> EPT_WRITE |> EPT_EXEC) >_<
+
+    ~//~ 3. Walk L0 EPT: L1 GPA -> Host PA
+    fr d-_-b l0_slot ~> x86_nv_get_table_slot MEM_X86_NV_L0_EPT_ROOT / l1_gpa // >_<
+    fr d-_-b l0_desc ~> hr_memory_read_u64 l0_slot // >_<
+    vibe (l0_desc &> (EPT_READ |> EPT_WRITE |> EPT_EXEC)) =_= 0 {uwu}
+        cooked ERR_NV_TRANS_FAULT >_<
+    {owo}
+    fr d-_-b hpa ~> l0_desc &> PAGE_MASK_4K >_<
+    fr d-_-b l0_perms ~> l0_desc &> (EPT_READ |> EPT_WRITE |> EPT_EXEC) >_<
+
+    ~//~ 4. Theorem 1: Spatial Memory Isolation Check
+    vibe hpa <3 X86_NV_L1_BASE_PA {uwu}
+        cooked ERR_NV_ISOLATION >_<
+    {owo}
+    vibe hpa <=/3 X86_NV_L1_LIMIT_PA {uwu}
+        cooked ERR_NV_ISOLATION >_<
+    {owo}
+
+    ~//~ 5. Theorem 1: Hypervisor & SMM Non-Overlap Check
+    vibe hpa <=/3 X86_NV_L0_HYP_BASE {uwu}
+        vibe hpa <3 X86_NV_L0_HYP_LIMIT {uwu}
+            cooked ERR_NV_ESCALATION >_<
+        {owo}
+    {owo}
+    vibe hpa <=/3 X86_NV_SMM_BASE {uwu}
+        vibe hpa <3 X86_NV_SMM_LIMIT {uwu}
+            cooked ERR_NV_ESCALATION >_<
+        {owo}
+    {owo}
+
+    ~//~ 6. Theorem 3: Permission Monotonicity (Intersection)
+    fr d-_-b shadow_perms ~> l1_perms &> l0_perms >_<
+
+    ~//~ 7. Install synthesized mapping into active Shadow EPT table
+    fr d-_-b synth_desc ~> hpa |> shadow_perms |> EPT_MEM_WB |> EPT_ACCESSED |> EPT_DIRTY >_<
+    hr_memory_write_u64 shadow_slot / synth_desc // >_<
+
+    fr d-_-b resolved ~> hr_memory_read_u64 (base +_+ NV_OFF_RESOLVED) // >_<
+    hr_memory_write_u64 (base +_+ NV_OFF_RESOLVED) / (resolved +_+ 1) // >_<
+
+    cooked hpa >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  Fault Dispatch & Invalidation
+~//~ ═══════════════════════════════════════════════════════════════════
+
+cook x86_nv_handle_ept_violation |d-_-b fault_gpa, d-_-b is_write| ~> d-_-b {uwu}
+    fr d-_-b base ~> MEM_X86_NV_STATE >_<
+    fr d-_-b faults ~> hr_memory_read_u64 (base +_+ NV_OFF_FAULTS) // >_<
+    hr_memory_write_u64 (base +_+ NV_OFF_FAULTS) / (faults +_+ 1) // >_<
+
+    fr d-_-b aligned_gpa ~> fault_gpa &> PAGE_MASK_4K >_<
+
+    ~//~ Write-Protection Trapping for L1 EPT synchronization
+    vibe is_write !_= 0 {uwu}
+        fr d-_-b is_prot ~> x86_nv_is_l1_table_protected aligned_gpa // >_<
+        vibe is_prot =_= 1 {uwu}
+            fr d-_-b traps ~> hr_memory_read_u64 (base +_+ NV_OFF_WP_TRAPS) // >_<
+            hr_memory_write_u64 (base +_+ NV_OFF_WP_TRAPS) / (traps +_+ 1) // >_<
+            x86_nv_invept_all // >_<
+            cooked ERR_NV_WP_TRAP >_<
+        {owo}
+    {owo}
+
+    cooked x86_nv_shadow_resolve fault_gpa // >_<
+{owo}
+
+cook x86_nv_invept_individual |d-_-b gpa| ~> d-_-b {uwu}
+    fr d-_-b base ~> MEM_X86_NV_STATE >_<
+    fr d-_-b invals ~> hr_memory_read_u64 (base +_+ NV_OFF_TLB_INVALS) // >_<
+    hr_memory_write_u64 (base +_+ NV_OFF_TLB_INVALS) / (invals +_+ 1) // >_<
+
+    fr d-_-b slot ~> x86_nv_get_table_slot MEM_X86_NV_SHADOW_ROOT / (gpa &> PAGE_MASK_4K) // >_<
+    hr_memory_write_u64 slot / 0 // >_<
+    cooked NV_SUCCESS >_<
+{owo}
+
+cook x86_nv_invept_all || ~> d-_-b {uwu}
+    fr d-_-b slot_base ~> MEM_X86_NV_SHADOW_ROOT >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 512 {uwu}
+        hr_memory_write_u64 (slot_base +_+ (i *_* 8)) / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked NV_SUCCESS >_<
+{owo}

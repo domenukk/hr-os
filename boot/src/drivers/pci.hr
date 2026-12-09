@@ -1,0 +1,596 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/pci.hr — PCI bus scanner & Dynamic ECAM/BAR manager
+~//~  Peeping at the hardware catalog with ACPI MCFG & BAR probing.
+~//~ ═══════════════════════════════════════════════════════════════
+
+
+~//~ ── ECAM base for aarch64 QEMU virt (highmem-ecam=off) ─────────
+~//~ With highmem-ecam=off, ECAM is at 0x3F000000 (16MB, bus 0-15)
+~//~ Required because we run without MMU; high ECAM at 0x4010000000
+~//~ would cause data aborts on bare-metal.
+og d-_-b PCI_ECAM_BASE ~> 1056964608 >_<
+
+~//~ Dynamic ECAM Configuration Memory Locations
+og d-_-b MEM_PCI_ECAM_BASE    ~> 10724096 >_<
+og d-_-b MEM_PCI_START_BUS    ~> 10724104 >_<
+og d-_-b MEM_PCI_END_BUS      ~> 10724112 >_<
+og d-_-b MEM_PCI_ECAM_COUNT   ~> 10724120 >_<
+
+~//~ ACPI MCFG Table Header Signature: "MCFG" (0x4746434D)
+og d-_-b ACPI_MCFG_SIG        ~> 1195786573 >_<
+
+~//~ ── ACPI MCFG Multi-Bus ECAM Discovery ─────────────────────────────
+cook pci_mcfg_init |d-_-b mcfg_ptr| ~> d-_-b {uwu}
+    vibe mcfg_ptr !_= 0 {uwu}
+        fr d-_-b sig ~> hr_memory_read_u32 mcfg_ptr // >_<
+        vibe sig =_= ACPI_MCFG_SIG {uwu}
+            fr d-_-b tbl_len ~> hr_memory_read_u32 mcfg_ptr +_+ 4 // >_<
+            fr d-_-b entries_len ~> tbl_len -_- 36 >_<
+            vibe entries_len <=/3 16 {uwu}
+                fr d-_-b entry_ptr ~> mcfg_ptr +_+ 36 >_<
+                fr d-_-b base_addr ~> hr_memory_read_u32 entry_ptr // >_<
+                fr d-_-b start_b ~> hr_memory_read_u8 entry_ptr +_+ 10 // >_<
+                fr d-_-b end_b ~> hr_memory_read_u8 entry_ptr +_+ 11 // >_<
+
+                hr_memory_write_u32 MEM_PCI_ECAM_BASE / base_addr // >_<
+                hr_memory_write_u32 MEM_PCI_START_BUS / start_b // >_<
+                hr_memory_write_u32 MEM_PCI_END_BUS / end_b // >_<
+                hr_memory_write_u32 MEM_PCI_ECAM_COUNT / 1 // >_<
+                cooked 1 >_<
+            {owo}
+        {owo}
+    {owo}
+
+    ~//~ Fallback default ECAM setup
+    hr_memory_write_u32 MEM_PCI_ECAM_BASE / PCI_ECAM_BASE // >_<
+    hr_memory_write_u32 MEM_PCI_START_BUS / 0 // >_<
+    vibe hr_arch_id // =_= 2 {uwu}
+        hr_memory_write_u32 MEM_PCI_END_BUS / 15 // >_<
+    {owo}
+    vibe (hr_arch_id //) !_= 2 {uwu}
+        hr_memory_write_u32 MEM_PCI_END_BUS / 255 // >_<
+    {owo}
+    hr_memory_write_u32 MEM_PCI_ECAM_COUNT / 1 // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Calculate ECAM address for a given bus, dev, func, offset
+cook pci_get_ecam_addr |d-_-b bus, d-_-b dev, d-_-b func, d-_-b offset| ~> d-_-b {uwu}
+    fr d-_-b ecam_count ~> hr_memory_read_u32 MEM_PCI_ECAM_COUNT // >_<
+    jk d-_-b base_ecam ~> PCI_ECAM_BASE >_<
+    jk d-_-b start_b ~> 0 >_<
+
+    vibe ecam_count !_= 0 {uwu}
+        base_ecam ~> hr_memory_read_u32 MEM_PCI_ECAM_BASE // >_<
+        start_b ~> hr_memory_read_u32 MEM_PCI_START_BUS // >_<
+    {owo}
+
+    fr d-_-b bus_offset ~> bus -_- start_b >_<
+    fr d-_-b ecam_addr ~> base_ecam +_+ (bus_offset <<> 20) +_+ (dev <<> 15) +_+ (func <<> 12) +_+ (offset &> 252) >_<
+    cooked ecam_addr >_<
+{owo}
+
+~//~ ── PCI Configuration Space read ──────────────────────────────
+~//~ Reads a 32-bit value from PCI config space at (bus, dev, func, offset)
+cook pci_config_read |d-_-b bus, d-_-b dev, d-_-b func, d-_-b offset| ~> d-_-b {uwu}
+    ~//~ aarch64 or active ECAM: use ECAM MMIO
+    vibe ((hr_arch_id //) =_= 2) ||> ((hr_memory_read_u32 MEM_PCI_ECAM_COUNT //) !_= 0) {uwu}
+        jk d-_-b ecam_addr ~> pci_get_ecam_addr bus / dev / func / offset // >_<
+        cooked hr_memory_read_u32 ecam_addr // >_<
+    {owo}
+    ~//~ x86_64: use I/O port config mechanism
+    jk d-_-b addr ~> 2147483648 >_<
+    addr ~> addr |> (bus <<> 16) >_<
+    addr ~> addr |> (dev <<> 11) >_<
+    addr ~> addr |> (func <<> 8) >_<
+    addr ~> addr |> (offset &> 252) >_<
+    hr_io_write_u32 PCI_CONFIG_ADDR / addr // >_<
+    cooked hr_io_read_u32 PCI_CONFIG_DATA // >_<
+{owo}
+
+~//~ ── PCI Configuration Space write ─────────────────────────────
+~//~ Writes a 32-bit value to PCI config space at (bus, dev, func, offset)
+cook pci_config_write |d-_-b bus, d-_-b dev, d-_-b func, d-_-b offset, d-_-b val| {uwu}
+    ~//~ aarch64 or active ECAM: use ECAM MMIO
+    vibe ((hr_arch_id //) =_= 2) ||> ((hr_memory_read_u32 MEM_PCI_ECAM_COUNT //) !_= 0) {uwu}
+        jk d-_-b ecam_addr ~> pci_get_ecam_addr bus / dev / func / offset // >_<
+        hr_memory_write_u32 ecam_addr / val // >_<
+        cooked >_<
+    {owo}
+    ~//~ x86_64: use I/O port config mechanism
+    jk d-_-b addr ~> 2147483648 >_<
+    addr ~> addr |> (bus <<> 16) >_<
+    addr ~> addr |> (dev <<> 11) >_<
+    addr ~> addr |> (func <<> 8) >_<
+    addr ~> addr |> (offset &> 252) >_<
+    hr_io_write_u32 PCI_CONFIG_ADDR / addr // >_<
+    hr_io_write_u32 PCI_CONFIG_DATA / val // >_<
+{owo}
+
+~//~ ── Dynamic BAR Size Probing (0xFFFFFFFF write mask) ─────────────
+~//~ Probes size of BAR (bar_idx 0-5) in bytes using standard write mask method
+cook pci_probe_bar_size |d-_-b bus, d-_-b dev, d-_-b func, d-_-b bar_idx| ~> d-_-b {uwu}
+    fr d-_-b bar_offset ~> 16 +_+ (bar_idx *_* 4) >_<
+    fr d-_-b orig_val ~> pci_config_read bus / dev / func / bar_offset // >_<
+
+    ~//~ Write 0xFFFFFFFF mask to determine size
+    pci_config_write bus / dev / func / bar_offset / 4294967295 // >_<
+    fr d-_-b mask ~> pci_config_read bus / dev / func / bar_offset // >_<
+
+    ~//~ Restore original BAR value immediately
+    pci_config_write bus / dev / func / bar_offset / orig_val // >_<
+
+    vibe mask =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe mask =_= 4294967295 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Check if Memory space (bit 0 == 0) or I/O space (bit 0 == 1)
+    fr d-_-b is_io ~> mask &> 1 >_<
+    vibe is_io =_= 0 {uwu}
+        ~//~ Memory BAR: clear lower 4 bits (0xFFFFFFF0 = 4294967280)
+        fr d-_-b size_mask ~> mask &> 4294967280 >_<
+        fr d-_-b mem_size ~> (0 -_- size_mask) &> 4294967295 >_<
+        cooked mem_size >_<
+    {owo}
+
+    ~//~ I/O BAR: clear lower 2 bits (0xFFFFFFFC = 4294967292)
+    fr d-_-b io_mask ~> mask &> 4294967292 >_<
+    fr d-_-b io_size ~> (0 -_- io_mask) &> 65535 >_<
+    cooked io_size >_<
+{owo}
+
+~//~ ── Dynamic BAR Allocation & Programming ──────────────────────────
+cook pci_allocate_bar |d-_-b bus, d-_-b dev, d-_-b func, d-_-b bar_idx, d-_-b target_base| ~> d-_-b {uwu}
+    fr d-_-b bar_offset ~> 16 +_+ (bar_idx *_* 4) >_<
+    fr d-_-b orig ~> pci_config_read bus / dev / func / bar_offset // >_<
+    fr d-_-b size ~> pci_probe_bar_size bus / dev / func / bar_idx // >_<
+
+    vibe size =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b flags ~> orig &> 15 >_<
+    fr d-_-b write_val ~> (target_base &> 4294967280) |> flags >_<
+    pci_config_write bus / dev / func / bar_offset / write_val // >_<
+    cooked target_base >_<
+{owo}
+
+
+
+~//~ ── Enable PCI bus mastering + memory space for a device ──────
+cook pci_enable_bus_master_fn |d-_-b bus, d-_-b dev, d-_-b func| {uwu}
+    fr d-_-b cmd_reg ~> pci_config_read bus / dev / func / 4 // >_<
+    fr d-_-b new_cmd ~> (cmd_reg &> 65535) |> 6 >_< ~//~ Memory Space (2) | Bus Master (4)
+    pci_config_write bus / dev / func / 4 / ((cmd_reg &> 4294901760) |> new_cmd) // >_<
+{owo}
+
+cook pci_enable_bus_master |d-_-b bus, d-_-b dev, SerialPort serial| {uwu}
+    fr d-_-b cmd_reg ~> pci_config_read bus / dev / 0 / 4 // >_<
+    fr d-_-b new_cmd ~> (cmd_reg &> 65535) |> 7 >_<
+    pci_config_write bus / dev / 0 / 4 / ((cmd_reg &> 4294901760) |> new_cmd) // >_<
+{owo}
+
+~//~ ── Find the e1000 NIC on the PCI bus ─────────────────────────
+~//~ Returns the MMIO base address, or 0 if not found
+cook pci_find_e1000 |SerialPort serial| ~> d-_-b {uwu}
+    ~//~ On aarch64 QEMU virt, default PCI devices are on bus 0.
+    ~//~ Discovered ECAM end_bus bounds the scan cleanly.
+    jk d-_-b max_bus ~> 256 >_<
+    vibe hr_arch_id // =_= 2 {uwu}
+        max_bus ~> 1 >_<
+    {owo}
+    jk d-_-b bus ~> 0 >_<
+    doomscroll bus <3 max_bus {uwu}
+        jk d-_-b dev ~> 0 >_<
+        doomscroll dev <3 32 {uwu}
+            jk d-_-b val ~> pci_config_read bus / dev / 0 / 0 // >_<
+            jk d-_-b vendor ~> val &> 65535 >_<
+            jk d-_-b device ~> (val <>> 16) &> 65535 >_<
+            vibe vendor =_= E1000_VENDOR {uwu}
+                vibe device =_= E1000_DEVICE {uwu}
+                    serial's println {{[NET] Found e1000 NIC on PCI bus}} // >_<
+                    
+                    pci_enable_bus_master bus / dev / serial // >_<
+                    vibe hr_arch_id // =_= 2 {uwu}
+                        pci_allocate_bar bus / dev / 0 / 0 / 268435456 // >_<
+                    {owo}
+                    jk d-_-b bar0 ~> pci_config_read bus / dev / 0 / 16 // >_<
+                    jk d-_-b mmio_base ~> bar0 &> 4294967280 >_<
+                    serial's println {{[NET] E1000 MMIO base configured}} // >_<
+                    
+                    cooked mmio_base >_<
+                {owo}
+            {owo}
+            dev ~> dev +_+ 1 >_<
+        {owo}
+        bus ~> bus +_+ 1 >_<
+    {owo}
+    serial's println {{[NET] e1000 NIC not found}} // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Find the VirtIO-Block device on the PCI bus ───────────────
+~//~ Returns the MMIO base address, or 0 if not found
+cook pci_find_virtio_blk || ~> d-_-b {uwu}
+    jk d-_-b max_bus ~> 256 >_<
+    vibe hr_arch_id // =_= 2 {uwu}
+        max_bus ~> 1 >_<
+    {owo}
+    jk d-_-b bus ~> 0 >_<
+    doomscroll bus <3 max_bus {uwu}
+        jk d-_-b dev ~> 0 >_<
+        doomscroll dev <3 32 {uwu}
+            jk d-_-b val ~> pci_config_read bus / dev / 0 / 0 // >_<
+            jk d-_-b vendor ~> val &> 65535 >_<
+            jk d-_-b device ~> (val <>> 16) &> 65535 >_<
+            vibe vendor =_= VIRTIO_VENDOR_ID {uwu}
+                vibe device =_= VIRTIO_BLK_DEVICE_ID {uwu}
+                    vibe (hr_arch_id //) =_= 2 {uwu}
+                        pci_allocate_bar bus / dev / 0 / 0 / 285212672 // >_< ~//~ 0x1100_0000
+                    {owo}
+                    pci_enable_bus_master_fn bus / dev / 0 // >_<
+                    fr d-_-b bar0 ~> pci_config_read bus / dev / 0 / 16 // >_<
+                    cooked bar0 &> 4294967280 >_<
+                {owo}
+            {owo}
+            dev ~> dev +_+ 1 >_<
+        {owo}
+        bus ~> bus +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook pci_find_virtio_snd || ~> d-_-b {uwu}
+    jk d-_-b max_bus ~> 256 >_<
+    vibe (hr_arch_id //) =_= 2 {uwu} max_bus ~> 1 >_< {owo}
+    jk d-_-b bus ~> 0 >_<
+    doomscroll bus <3 max_bus {uwu}
+        jk d-_-b dev ~> 0 >_<
+        doomscroll dev <3 32 {uwu}
+            fr d-_-b val ~> pci_config_read bus / dev / 0 / 0 // >_<
+            vibe ((val &> 65535) =_= VIRTIO_VENDOR_ID) &&> (((val <>> 16) &> 65535) =_= VIRTIO_SND_DEVICE_ID) {uwu}
+                vibe (hr_arch_id //) =_= 2 {uwu}
+                    pci_allocate_bar bus / dev / 0 / 0 / 286261248 // >_< ~//~ 0x1110_0000 (distinct!)
+                {owo}
+                pci_enable_bus_master_fn bus / dev / 0 // >_<
+                cooked (pci_config_read bus / dev / 0 / 16 //) &> 4294967280 >_<
+            {owo}
+            dev ~> dev +_+ 1 >_<
+        {owo}
+        bus ~> bus +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook pci_find_virtio_rng || ~> d-_-b {uwu}
+    jk d-_-b max_bus ~> 256 >_<
+    vibe (hr_arch_id //) =_= 2 {uwu} max_bus ~> 1 >_< {owo}
+    jk d-_-b bus ~> 0 >_<
+    doomscroll bus <3 max_bus {uwu}
+        jk d-_-b dev ~> 0 >_<
+        doomscroll dev <3 32 {uwu}
+            fr d-_-b val ~> pci_config_read bus / dev / 0 / 0 // >_<
+            vibe ((val &> 65535) =_= VIRTIO_VENDOR_ID) &&> (((val <>> 16) &> 65535) =_= VIRTIO_RNG_DEVICE_ID) {uwu}
+                vibe (hr_arch_id //) =_= 2 {uwu}
+                    pci_allocate_bar bus / dev / 0 / 0 / 287309824 // >_< ~//~ 0x1120_0000 (distinct!)
+                {owo}
+                pci_enable_bus_master_fn bus / dev / 0 // >_<
+                cooked (pci_config_read bus / dev / 0 / 16 //) &> 4294967280 >_<
+            {owo}
+            dev ~> dev +_+ 1 >_<
+        {owo}
+        bus ~> bus +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook pci_find_virtio_console || ~> d-_-b {uwu}
+    jk d-_-b max_bus ~> 256 >_<
+    vibe (hr_arch_id //) =_= 2 {uwu} max_bus ~> 1 >_< {owo}
+    jk d-_-b bus ~> 0 >_<
+    doomscroll bus <3 max_bus {uwu}
+        jk d-_-b dev ~> 0 >_<
+        doomscroll dev <3 32 {uwu}
+            fr d-_-b val ~> pci_config_read bus / dev / 0 / 0 // >_<
+            vibe ((val &> 65535) =_= VIRTIO_VENDOR_ID) &&> (((val <>> 16) &> 65535) =_= VIRTIO_CONSOLE_DEVICE_ID) {uwu}
+                vibe (hr_arch_id //) =_= 2 {uwu}
+                    pci_allocate_bar bus / dev / 0 / 0 / 288358400 // >_< ~//~ 0x1130_0000 (distinct!)
+                {owo}
+                pci_enable_bus_master_fn bus / dev / 0 // >_<
+                cooked (pci_config_read bus / dev / 0 / 16 //) &> 4294967280 >_<
+            {owo}
+            dev ~> dev +_+ 1 >_<
+        {owo}
+        bus ~> bus +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~ S19.3: PCIe MSI (0x05) & MSI-X (0x11) Capability List Traversal
+~//~        & Local APIC Interrupt Vector Routing
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b PCI_CAP_ID_MSI      ~> 5 >_<
+og d-_-b PCI_CAP_ID_MSIX     ~> 17 >_<
+og d-_-b PCI_STATUS_CAP_LIST ~> 16 >_<
+og d-_-b LAPIC_MSI_BASE_ADDR ~> 4276092928 >_<
+
+~//~ Walk PCI capability linked list starting from offset 0x34 (52)
+cook pci_find_capability |d-_-b bus, d-_-b dev, d-_-b func, d-_-b target_cap_id| ~> d-_-b {uwu}
+    fr d-_-b cmd_status ~> pci_config_read bus / dev / func / 4 // >_<
+    fr d-_-b status ~> (cmd_status <>> 16) &> 65535 >_<
+    vibe (status &> PCI_STATUS_CAP_LIST) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b cap_ptr ~> (pci_config_read bus / dev / func / 52 //) &> 252 >_<
+    jk d-_-b hops ~> 0 >_<
+    doomscroll ((hops <3 48) &&> (cap_ptr <=/3 64)) &&> (cap_ptr <3 252) {uwu}
+        fr d-_-b cap_hdr ~> pci_config_read bus / dev / func / cap_ptr // >_<
+        vibe (cap_hdr &> 255) =_= target_cap_id {uwu}
+            cooked cap_ptr >_<
+        {owo}
+        cap_ptr ~> (cap_hdr <>> 8) &> 252 >_<
+        hops ~> hops +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Enable PCIe MSI (0x05) and route vector to Local APIC (0xFEE00000 | (lapic_id << 12))
+cook pci_enable_msi |d-_-b bus, d-_-b dev, d-_-b func, d-_-b vector, d-_-b lapic_id| ~> d-_-b {uwu}
+    fr d-_-b cap_off ~> pci_find_capability bus / dev / func / PCI_CAP_ID_MSI // >_<
+    vibe cap_off =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b msg_addr ~> LAPIC_MSI_BASE_ADDR |> ((lapic_id &> 255) <<> 12) >_<
+    fr d-_-b msg_data ~> vector &> 255 >_<
+    fr d-_-b cap_hdr ~> pci_config_read bus / dev / func / cap_off // >_<
+    fr d-_-b msg_ctrl ~> (cap_hdr <>> 16) &> 65535 >_<
+    pci_config_write bus / dev / func / (cap_off +_+ 4) / msg_addr // >_<
+    vibe (msg_ctrl &> 128) !_= 0 {uwu}
+        pci_config_write bus / dev / func / (cap_off +_+ 8) / 0 // >_<
+        pci_config_write bus / dev / func / (cap_off +_+ 12) / msg_data // >_<
+    {owo}
+    vibe (msg_ctrl &> 128) =_= 0 {uwu}
+        pci_config_write bus / dev / func / (cap_off +_+ 8) / msg_data // >_<
+    {owo}
+    fr d-_-b cmd_reg ~> pci_config_read bus / dev / func / 4 // >_<
+    pci_config_write bus / dev / func / 4 / (cmd_reg |> 1024) // >_<
+    fr d-_-b new_hdr ~> (cap_hdr &> 65535) |> (((msg_ctrl |> 1) &> 65535) <<> 16) >_<
+    pci_config_write bus / dev / func / cap_off / new_hdr // >_<
+    cooked cap_off >_<
+{owo}
+
+~//~ Read MSI-X BAR Indicator Register (BIR = bits 2:0) + Table Offset (bits 31:3) from config space!
+cook pci_msix_table_addr |d-_-b bus, d-_-b dev, d-_-b func, d-_-b cap_off, d-_-b fallback_mmio| ~> d-_-b {uwu}
+    fr d-_-b tbl_reg ~> pci_config_read bus / dev / func / (cap_off +_+ 4) // >_<
+    fr d-_-b bir ~> tbl_reg &> 7 >_<
+    fr d-_-b tbl_off ~> tbl_reg &> 4294967288 >_<
+    vibe bir <=3 5 {uwu}
+        fr d-_-b bar_off ~> 16 +_+ (bir *_* 4) >_<
+        fr d-_-b bar_lo ~> pci_config_read bus / dev / func / bar_off // >_<
+        vibe (bar_lo &> 1) =_= 0 {uwu}
+            jk d-_-b bar_base ~> bar_lo &> 4294967280 >_<
+            vibe (((bar_lo <>> 1) &> 3) =_= 2) &&> (bir <3 5) {uwu}
+                fr d-_-b bar_hi ~> (pci_config_read bus / dev / func / (bar_off +_+ 4) //) &> 2147483647 >_<
+                bar_base ~> bar_base |> (bar_hi <<> 32) >_<
+            {owo}
+            vibe bar_base </3 0 {uwu}
+                cooked bar_base +_+ tbl_off >_<
+            {owo}
+        {owo}
+    {owo}
+    cooked fallback_mmio >_<
+{owo}
+
+~//~ Enable PCIe MSI-X (0x11) table entry using config-space BIR + Table Offset!
+cook pci_enable_msix |d-_-b bus, d-_-b dev, d-_-b func, d-_-b table_mmio_base, d-_-b entry_idx, d-_-b vector, d-_-b lapic_id| ~> d-_-b {uwu}
+    fr d-_-b cap_off ~> pci_find_capability bus / dev / func / PCI_CAP_ID_MSIX // >_<
+    vibe cap_off =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b cap_hdr ~> pci_config_read bus / dev / func / cap_off // >_<
+    fr d-_-b table_size ~> ((cap_hdr <>> 16) &> 2047) +_+ 1 >_<
+    vibe (entry_idx <3 0) ||> (entry_idx <=/3 table_size) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b resolved_table ~> pci_msix_table_addr bus / dev / func / cap_off / table_mmio_base // >_<
+    vibe resolved_table <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b entry_addr ~> resolved_table +_+ (entry_idx *_* 16) >_<
+    fr d-_-b msg_addr ~> LAPIC_MSI_BASE_ADDR |> ((lapic_id &> 255) <<> 12) >_<
+    hr_memory_write_u32 (entry_addr +_+ 0) / msg_addr // >_<
+    hr_memory_write_u32 (entry_addr +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (entry_addr +_+ 8) / (vector &> 255) // >_<
+    hr_memory_write_u32 (entry_addr +_+ 12) / 0 // >_<
+    hr_hw_fence // >_<
+    fr d-_-b cmd_reg ~> pci_config_read bus / dev / func / 4 // >_<
+    pci_config_write bus / dev / func / 4 / (cmd_reg |> 1030) // >_< ~//~ Mem+BusMaster+INTxDisable
+    fr d-_-b msg_ctrl ~> ((cap_hdr <>> 16) &> 16383) |> 32768 >_< ~//~ Enable=1, FunctionMask=0
+    pci_config_write bus / dev / func / cap_off / ((cap_hdr &> 65535) |> (msg_ctrl <<> 16)) // >_<
+    cooked cap_off >_<
+{owo}
+
+cook pci_find_class |d-_-b target_class_24, SerialPort serial| ~> d-_-b {uwu}
+    jk d-_-b dev ~> 0 >_<
+    doomscroll dev <3 32 {uwu}
+        fr d-_-b class_rev ~> pci_config_read 0 / dev / 0 / 8 // >_<
+        fr d-_-b class_24 ~> (class_rev <>> 8) &> 16777215 >_<
+        vibe class_24 =_= target_class_24 {uwu}
+            pci_enable_bus_master 0 / dev / serial // >_<
+            fr d-_-b bar0 ~> pci_config_read 0 / dev / 0 / 16 // >_<
+            fr d-_-b mmio_base ~> bar0 &> 4294967280 >_<
+            fr d-_-b msix_cap ~> pci_enable_msix 0 / dev / 0 / 0 / 0 / 64 / 0 // >_<
+            vibe msix_cap <3 0 {uwu}
+                pci_enable_msi 0 / dev / 0 / 64 / 0 // >_<
+            {owo}
+            cooked mmio_base >_<
+        {owo}
+        dev ~> dev +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Find NVMe 1.4 PCIe Storage Controller (Class 0x010802 = 67586) ───
+cook pci_find_nvme |SerialPort serial| ~> d-_-b {uwu}
+    cooked (pci_find_class 67586 / serial //) >_<
+{owo}
+
+~//~ ── Find xHCI USB 3.0 Host Controller (Class 0x0C0330 = 787248) ──────
+cook pci_find_xhci |SerialPort serial| ~> d-_-b {uwu}
+    cooked (pci_find_class 787248 / serial //) >_<
+{owo}
+
+
+
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~ DRV-06: PCI IOMMU Integration & DMA Mapping Primitives
+~//~ ═══════════════════════════════════════════════════════════════
+
+cook pci_setup_iommu_dev |d-_-b bus, d-_-b dev, d-_-b func, d-_-b domain_id| ~> d-_-b {uwu}
+    fr d-_-b mode ~> hr_memory_read_u32 MEM_IOMMU_MODE // >_<
+    vibe mode !_= IOMMU_MODE_BYPASS {uwu}
+        jk d-_-b bdf ~> (bus <<> 8) |> (dev <<> 3) |> func >_<
+        fr d-_-b iommu_base ~> hr_memory_read_u32 MEM_IOMMU_BASE_LO // >_<
+        vibe iommu_base !_= 0 {uwu}
+            ~//~ Program BDF to domain_id entry mapping in IOMMU table
+            hr_memory_write_u32 (iommu_base +_+ (bdf *_* 4)) / domain_id // >_<
+            cooked 1 >_<
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook pci_dma_map_single |d-_-b bus, d-_-b dev, d-_-b vaddr_lo, d-_-b vaddr_hi, d-_-b size, d-_-b dir| ~> d-_-b {uwu}
+    fr d-_-b phys_addr ~> dma_translate_phys vaddr_lo / vaddr_hi // >_<
+    jk d-_-b flags ~> DTT_FLAG_VALID |> DTT_FLAG_READ |> DTT_FLAG_WRITE >_<
+    dtt_map_iova vaddr_lo / vaddr_hi / phys_addr / 0 / size / 0 / flags / 0 // >_<
+    dma_sync_for_device vaddr_lo / size / dir // >_<
+    cooked vaddr_lo >_<
+{owo}
+
+cook pci_dma_unmap_single |d-_-b bus, d-_-b dev, d-_-b iova_lo, d-_-b iova_hi, d-_-b size, d-_-b dir| ~> d-_-b {uwu}
+    dma_sync_for_cpu iova_lo / size / dir // >_<
+    dtt_unmap_iova iova_lo / iova_hi / size // >_<
+    cooked 1 >_<
+{owo}
+
+cook pci_dma_map_sg |d-_-b bus, d-_-b dev, d-_-b sg_id, d-_-b dir| ~> d-_-b {uwu}
+    fr d-_-b iova ~> dma_sg_map sg_id / dir // >_<
+    cooked iova >_<
+{owo}
+
+cook pci_dma_unmap_sg |d-_-b bus, d-_-b dev, d-_-b sg_id, d-_-b dir| ~> d-_-b {uwu}
+    fr d-_-b res ~> dma_sg_unmap sg_id / dir // >_<
+    cooked res >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  DRV-15: Hardware Watchdog, Thermal Zone & ACPI Power Architecture
+~//~ ═══════════════════════════════════════════════════════════════════
+
+~//~ Initialize Hardware Watchdog Timer (DRV-15.1)
+cook watchdog_init |d-_-b timeout_ticks| ~> d-_-b {uwu}
+    vibe timeout_ticks <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b now ~> hr_get_ticks // >_<
+    hr_memory_write_u32 MEM_WATCHDOG_STATE / 1 // >_<
+    hr_memory_write_u32 (MEM_WATCHDOG_STATE +_+ 4) / timeout_ticks // >_<
+    hr_memory_write_u32 (MEM_WATCHDOG_STATE +_+ 8) / now // >_<
+    hr_memory_write_u32 (MEM_WATCHDOG_STATE +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (MEM_WATCHDOG_STATE +_+ 16) / 0 // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Feed Hardware Watchdog Keepalive Timer (DRV-15.1)
+cook watchdog_feed_timer || ~> d-_-b {uwu}
+    fr d-_-b enabled ~> hr_memory_read_u32 MEM_WATCHDOG_STATE // >_<
+    vibe enabled =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b now ~> hr_get_ticks // >_<
+    hr_memory_write_u32 (MEM_WATCHDOG_STATE +_+ 8) / now // >_<
+    fr d-_-b feeds ~> hr_memory_read_u32 (MEM_WATCHDOG_STATE +_+ 12) // >_<
+    hr_memory_write_u32 (MEM_WATCHDOG_STATE +_+ 12) / (feeds +_+ 1) // >_<
+    cooked feeds +_+ 1 >_<
+{owo}
+
+~//~ Check if Watchdog Timer Has Expired (Bark Detection)
+cook watchdog_check_bark |d-_-b current_tick| ~> d-_-b {uwu}
+    fr d-_-b enabled ~> hr_memory_read_u32 MEM_WATCHDOG_STATE // >_<
+    vibe enabled =_= 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b timeout ~> hr_memory_read_u32 (MEM_WATCHDOG_STATE +_+ 4) // >_<
+    fr d-_-b last_feed ~> hr_memory_read_u32 (MEM_WATCHDOG_STATE +_+ 8) // >_<
+    vibe (current_tick -_- last_feed) </3 timeout {uwu}
+        fr d-_-b barks ~> hr_memory_read_u32 (MEM_WATCHDOG_STATE +_+ 16) // >_<
+        hr_memory_write_u32 (MEM_WATCHDOG_STATE +_+ 16) / (barks +_+ 1) // >_<
+        hr_memory_write_u32 (MEM_WATCHDOG_STATE +_+ 8) / current_tick // >_<
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Poll Thermal Zone Sensor & Apply P-State Throttling with 3C Hysteresis (DRV-15.2)
+cook thermal_zone_poll |d-_-b sensor_temp_mc| ~> d-_-b {uwu}
+    hr_memory_write_u32 MEM_THERMAL_STATE / sensor_temp_mc // >_<
+    hr_memory_write_u32 (MEM_THERMAL_STATE +_+ 4) / THERMAL_TRIP_PASSIVE // >_<
+    hr_memory_write_u32 (MEM_THERMAL_STATE +_+ 8) / THERMAL_TRIP_CRITICAL // >_<
+
+    ~//~ Critical trip (>= 105 C): emergency P-state 3 + S5 power transition
+    vibe sensor_temp_mc <=/3 THERMAL_TRIP_CRITICAL {uwu}
+        thermal_apply_throttling 3 // >_<
+        sys_power_transition ACPI_POWER_S5 // >_<
+        cooked 3 >_<
+    {owo}
+    ~//~ Passive trip (>= 80 C): throttle CPU to P-state 2
+    vibe sensor_temp_mc <=/3 THERMAL_TRIP_PASSIVE {uwu}
+        thermal_apply_throttling 2 // >_<
+        cooked 2 >_<
+    {owo}
+    ~//~ Hysteresis deadband (77 C .. 80 C): maintain P-state 2 if already throttled
+    fr d-_-b cur_pstate ~> hr_memory_read_u32 (MEM_THERMAL_STATE +_+ 12) // >_<
+    vibe cur_pstate </3 0 {uwu}
+        vibe sensor_temp_mc <=/3 (THERMAL_TRIP_PASSIVE -_- 3000) {uwu}
+            cooked cur_pstate >_<
+        {owo}
+    {owo}
+    ~//~ Normal operating temperature: P-state 0 (full boost)
+    hr_memory_write_u32 (MEM_THERMAL_STATE +_+ 12) / 0 // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Apply CPU Frequency P-State Throttling Level (DRV-15.2)
+cook thermal_apply_throttling |d-_-b pstate_level| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_THERMAL_STATE +_+ 12) / pstate_level // >_<
+    fr d-_-b events ~> hr_memory_read_u32 (MEM_THERMAL_STATE +_+ 16) // >_<
+    hr_memory_write_u32 (MEM_THERMAL_STATE +_+ 16) / (events +_+ 1) // >_<
+    cooked pstate_level >_<
+{owo}
+
+~//~ ACPI Power State Transition Engine: S0 (Active), S3 (Suspend-to-RAM), S5 (Soft-Off) (DRV-15.3)
+cook sys_power_transition |d-_-b target_s_state| ~> d-_-b {uwu}
+    vibe target_s_state !_= ACPI_POWER_S0 {uwu}
+        vibe target_s_state !_= ACPI_POWER_S3 {uwu}
+            vibe target_s_state !_= ACPI_POWER_S5 {uwu}
+                cooked (0 -_- 1) >_<
+            {owo}
+        {owo}
+    {owo}
+    fr d-_-b prev_state ~> hr_memory_read_u32 MEM_POWER_STATE // >_<
+    hr_memory_write_u32 MEM_POWER_STATE / target_s_state // >_<
+    hr_memory_write_u32 (MEM_POWER_STATE +_+ 4) / prev_state // >_<
+    fr d-_-b trans ~> hr_memory_read_u32 (MEM_POWER_STATE +_+ 8) // >_<
+    hr_memory_write_u32 (MEM_POWER_STATE +_+ 8) / (trans +_+ 1) // >_<
+    ~//~ Program ACPI PM1a_CNT (0x604) SLP_TYPa | SLP_EN (0x2000) on S3/S5 entry
+    vibe target_s_state </3 ACPI_POWER_S0 {uwu}
+        hr_io_write_u32 1540 / (8192 |> (target_s_state <<> 10)) // >_<
+    {owo}
+    cooked target_s_state >_<
+{owo}
+

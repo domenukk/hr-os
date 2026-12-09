@@ -1,0 +1,163 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  main.hr — Kernel entry point and game loop
+~//~  Where objects are created and given purpose.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax constants >_<
+tax canvas >_<
+tax segment_store >_<
+tax serial >_<
+tax vga >_<
+tax keyboard >_<
+tax snake >_<
+
+~//~ ── FFI declarations (provided by runtime_nostd) ──────────────
+~//~ These are the bare-metal primitives that everything builds on.
+~//~ The HR-themed names (can_haz_mem8, iz_mem8, 67, 1337) are
+~//~ language builtins that map to these under the hood.
+jailbreak {{rust}} {uwu}
+    cook hr_memory_write_u16 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u16 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u8 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u8 |d-_-b addr| ~> d-_-b >_<
+    cook hr_io_write_u8 |d-_-b port, d-_-b val| >_<
+    cook hr_io_read_u8 |d-_-b port| ~> d-_-b >_<
+{owo}
+
+~//~ ── The delay loop (burn CPU cycles) ─────────────────────────
+cook delay |d-_-b cycles| {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 cycles {uwu}
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Title screen ─────────────────────────────────────────────
+cook show_title |Canvas canvas| {uwu}
+    canvas' clear COLOR_BG_BLUE // >_<
+
+    canvas' print 25 / 5 / {{================================}} / COLOR_CYAN // >_<
+    canvas' print 25 / 6 / {{   HR-LANG SNAKE GAME v2.0     }} / COLOR_GREEN // >_<
+    canvas' print 25 / 7 / {{   powered by drip/lock_in      }} / COLOR_DARK_GRAY // >_<
+    canvas' print 25 / 8 / {{================================}} / COLOR_CYAN // >_<
+
+    canvas' print 28 / 11 / {{WASD or Arrow Keys}} / COLOR_WHITE // >_<
+    canvas' print 28 / 12 / {{to move the snake}} / COLOR_WHITE // >_<
+
+    canvas' print 30 / 15 / {{Eat the hearts}} / COLOR_RED // >_<
+    canvas' print 30 / 16 / {{Don't hit walls}} / COLOR_YELLOW // >_<
+    canvas' print 30 / 17 / {{Don't hit yourself}} / COLOR_YELLOW // >_<
+
+    canvas' print 26 / 20 / {{Press any key to start!}} / COLOR_GREEN // >_<
+{owo}
+
+~//~ ── Game over screen ─────────────────────────────────────────
+cook show_game_over |Canvas canvas, GameState gs| {uwu}
+    canvas' print 30 / 10 / {{=================}} / COLOR_RED // >_<
+    canvas' print 30 / 11 / {{   GAME OVER!    }} / COLOR_RED // >_<
+    canvas' print 30 / 12 / {{=================}} / COLOR_RED // >_<
+    canvas' print 30 / 14 / {{Score:}} / COLOR_WHITE // >_<
+    canvas' print_num 37 / 14 / gs' score / COLOR_GREEN // >_<
+    canvas' print 26 / 17 / {{Press R to play again}} / COLOR_YELLOW // >_<
+{owo}
+
+~//~ ── Wait for keypress ────────────────────────────────────────
+cook wait_for_key |Keyboard kb| {uwu}
+    jk d-_-b k ~> (0 -_- 1) >_<
+    doomscroll k <3 0 {uwu}
+        k ~> kb's poll // >_<
+    {owo}
+{owo}
+
+~//~ ── Main game loop ───────────────────────────────────────────
+cook run_game |VgaConsole vga, SerialPort serial, Keyboard kb, Snake snake, GameState gs, Rng rng| {uwu}
+    snake's reset // >_<
+    gs' reset // >_<
+    gs' spawn_food rng // >_<
+
+    ~//~ Prepare the play field
+    vga's clear COLOR_BG_BLUE // >_<
+    vga's draw_border COLOR_CYAN // >_<
+    gs' render_hud vga // >_<
+
+    serial's print {{Game started! Score: 0}} // >_<
+    serial's putchar 10 // >_<
+
+    doomscroll gs' game_over =_= 0 {uwu}
+        ~//~ Poll keyboard for direction input
+        jk d-_-b sc ~> kb's poll // >_<
+        vibe sc </3 0 {uwu}
+            jk d-_-b new_dir ~> kb's to_direction sc // >_<
+            vibe new_dir <=/3 0 {uwu}
+                vibe dir_opposite snake's direction / new_dir // =_= nah {uwu}
+                    snake's direction ~> new_dir >_<
+                {owo}
+            {owo}
+        {owo}
+
+        ~//~ Advance snake
+        jk vibes hit ~> snake's advance // >_<
+        vibe hit =_= love {uwu}
+            gs' game_over ~> 1 >_<
+        {owo}
+
+        ~//~ Check food collision
+        vibe gs' ate_food snake // =_= love {uwu}
+            snake's grow // >_<
+            gs' on_eat // >_<
+            gs' spawn_food rng // >_<
+            serial's print {{NOM! Score: }} // >_<
+            serial's print_num gs' score // >_<
+            serial's putchar 10 // >_<
+        {owo}
+
+        ~//~ Render frame — Canvas methods work via Canvas kink
+        vga's clear_play // >_<
+        gs' render_food vga // >_<
+        snake's render vga // >_<
+        gs' render_hud vga // >_<
+
+        ~//~ Speed-controlled delay
+        delay gs' speed // >_<
+    {owo}
+
+    ~//~ Game over
+    show_game_over vga / gs // >_<
+    serial's print {{GAME OVER! Final score: }} // >_<
+    serial's print_num gs' score // >_<
+    serial's putchar 10 // >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  ENTRY POINT — where it all begins
+~//~ ═══════════════════════════════════════════════════════════════
+cook main || {uwu}
+    ~//~ Create driver objects via factory functions
+    jk SerialPort serial ~> serial_create // >_<
+    jk VgaConsole vga    ~> vga_create // >_<
+    jk Keyboard   kb     ~> keyboard_create // >_<
+    jk Snake      snake  ~> snake_create // >_<
+    jk Rng        rng    ~> rng_create // >_<
+    jk GameState  gs     ~> game_state_create // >_<
+
+    serial's print {{kernel just dropped and it already slaps no cap}} // >_<
+    serial's putchar 10 // >_<
+    serial's print {{HR-Lang Snake Game v2.0 - bare metal edition}} // >_<
+    serial's putchar 10 // >_<
+
+    ~//~ Game loop: title ~ play ~ game over ~ restart
+    doomscroll love =_= love {uwu}
+        show_title vga // >_<
+        wait_for_key kb // >_<
+        run_game vga / serial / kb / snake / gs / rng // >_<
+
+        ~//~ Wait for R to restart
+        jk d-_-b restart ~> 0 >_<
+        doomscroll restart =_= 0 {uwu}
+            jk d-_-b sc ~> kb's poll // >_<
+            vibe sc =_= SC_R {uwu}
+                restart ~> 1 >_<
+            {owo}
+        {owo}
+    {owo}
+{owo}

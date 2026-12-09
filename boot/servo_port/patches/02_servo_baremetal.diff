@@ -1,0 +1,765 @@
+diff --git a/components/net/protocols/file.rs b/components/net/protocols/file.rs
+index e6f3fccae..e8724aa24 100644
+--- a/components/net/protocols/file.rs
++++ b/components/net/protocols/file.rs
+@@ -33,6 +33,14 @@ impl ProtocolHandler for FileProtocolHander {
+     ) -> Pin<Box<dyn Future<Output = Response> + Send + 'a>> {
+         let url = request.current_url();
+ 
++        if crate::http_loader::BARE_METAL_HTTP_FETCHER.get().is_some() {
++            return Box::pin(ready(Response::network_error(
++                NetworkError::ResourceLoadError(
++                    "Direct file:// access is blocked in bare-metal Servo".into(),
++                ),
++            )));
++        }
++
+         if request.method != Method::GET {
+             return Box::pin(ready(Response::network_error(NetworkError::InvalidMethod)));
+         }
+diff --git a/components/net/resource_thread.rs b/components/net/resource_thread.rs
+index f08be2be5..416e62971 100644
+--- a/components/net/resource_thread.rs
++++ b/components/net/resource_thread.rs
+@@ -396,6 +396,7 @@ impl ResourceChannelManager {
+         match msg {
+             CoreResourceMsg::Fetch(request_builder, channels) => match channels {
+                 FetchChannels::ResponseMsg(sender) => {
++                    crate::http_loader::note_bare_metal_pipeline_request(&request_builder);
+                     let cancellation_listener =
+                         self.get_or_create_cancellation_listener(request_builder.id);
+                     self.resource_manager.fetch(
+@@ -423,14 +424,19 @@ impl ResourceChannelManager {
+                         protocols,
+                     )
+                 },
+-                FetchChannels::Prefetch => self.resource_manager.fetch(
+-                    request_builder,
+-                    None,
+-                    DiscardFetch,
+-                    http_state,
+-                    Arc::new(Default::default()),
+-                    protocols,
+-                ),
++                FetchChannels::Prefetch => {
++                    if request_builder.url.url().scheme() != "data" {
++                        crate::http_loader::note_bare_metal_pipeline_request(&request_builder);
++                        self.resource_manager.fetch(
++                            request_builder,
++                            None,
++                            DiscardFetch,
++                            http_state,
++                            Arc::new(Default::default()),
++                            protocols,
++                        );
++                    }
++                },
+             },
+             CoreResourceMsg::Cancel(request_ids) => {
+                 for cancellation_listener in request_ids
+@@ -501,13 +507,40 @@ impl ResourceChannelManager {
+                     );
+                 }
+             },
++            CoreResourceMsg::SetPartitionedCookiesForUrl(webview_id, request, cookies, source) => {
++                if crate::http_loader::BARE_METAL_HTTP_FETCHER.get().is_some() {
++                    let unwrapped: Vec<Cookie<'static>> =
++                        cookies.into_iter().map(Serde::into_inner).collect();
++                    crate::http_loader::set_partitioned_script_cookies(
++                        webview_id, &request, unwrapped, source,
++                    );
++                } else {
++                    for cookie in cookies {
++                        self.resource_manager.set_cookie_for_url(
++                            &request,
++                            cookie.into_inner(),
++                            source,
++                            http_state,
++                        );
++                    }
++                }
++            },
+             CoreResourceMsg::SetCookieForUrlAsync(cookie_store_id, url, cookie, source) => {
+-                self.resource_manager.set_cookie_for_url(
+-                    &url,
+-                    cookie.into_inner().to_owned(),
+-                    source,
+-                    http_state,
+-                );
++                if crate::http_loader::BARE_METAL_HTTP_FETCHER.get().is_some() {
++                    crate::http_loader::set_isolated_cookiestore_cookie(
++                        cookie_store_id,
++                        &url,
++                        cookie.into_inner().to_owned(),
++                        source,
++                    );
++                } else {
++                    self.resource_manager.set_cookie_for_url(
++                        &url,
++                        cookie.into_inner().to_owned(),
++                        source,
++                        http_state,
++                    );
++                }
+                 http_state
+                     .cookie_jar
+                     .read()
+@@ -518,6 +551,17 @@ impl ResourceChannelManager {
+                 cookie_jar.remove_expired_cookies_for_url(&url);
+                 consumer.send_or_ignore(cookie_jar.cookies_for_url(&url, source));
+             },
++            CoreResourceMsg::GetPartitionedCookieStringForUrl(webview_id, url, consumer, source) => {
++                if crate::http_loader::BARE_METAL_HTTP_FETCHER.get().is_some() {
++                    consumer.send_or_ignore(crate::http_loader::get_partitioned_cookie_string(
++                        webview_id, &url, source,
++                    ));
++                } else {
++                    let mut cookie_jar = http_state.cookie_jar.write();
++                    cookie_jar.remove_expired_cookies_for_url(&url);
++                    consumer.send_or_ignore(cookie_jar.cookies_for_url(&url, source));
++                }
++            },
+             CoreResourceMsg::GetCookiesForUrl(url, consumer, source) => {
+                 let mut cookie_jar = http_state.cookie_jar.write();
+                 cookie_jar.remove_expired_cookies_for_url(&url);
+@@ -528,24 +572,48 @@ impl ResourceChannelManager {
+                 consumer.send_or_ignore(cookies);
+             },
+             CoreResourceMsg::GetCookieDataForUrlAsync(cookie_store_id, url, name) => {
+-                let mut cookie_jar = http_state.cookie_jar.write();
+-                cookie_jar.remove_expired_cookies_for_url(&url);
+-                let cookie = cookie_jar
+-                    .query_cookies(&url, name)
+-                    .into_iter()
+-                    .map(Serde)
+-                    .next();
+-                cookie_jar.send_response(cookie_store_id, CookieData::Get(cookie));
++                if crate::http_loader::BARE_METAL_HTTP_FETCHER.get().is_some() {
++                    let cookie = crate::http_loader::get_isolated_cookiestore_cookie(
++                        cookie_store_id,
++                        &url,
++                        name,
++                    );
++                    http_state
++                        .cookie_jar
++                        .read()
++                        .send_response(cookie_store_id, CookieData::Get(cookie));
++                } else {
++                    let mut cookie_jar = http_state.cookie_jar.write();
++                    cookie_jar.remove_expired_cookies_for_url(&url);
++                    let cookie = cookie_jar
++                        .query_cookies(&url, name)
++                        .into_iter()
++                        .map(Serde)
++                        .next();
++                    cookie_jar.send_response(cookie_store_id, CookieData::Get(cookie));
++                }
+             },
+             CoreResourceMsg::GetAllCookieDataForUrlAsync(cookie_store_id, url, name) => {
+-                let mut cookie_jar = http_state.cookie_jar.write();
+-                cookie_jar.remove_expired_cookies_for_url(&url);
+-                let cookies = cookie_jar
+-                    .query_cookies(&url, name)
+-                    .into_iter()
+-                    .map(Serde)
+-                    .collect();
+-                cookie_jar.send_response(cookie_store_id, CookieData::GetAll(cookies));
++                if crate::http_loader::BARE_METAL_HTTP_FETCHER.get().is_some() {
++                    let cookies = crate::http_loader::get_all_isolated_cookiestore_cookies(
++                        cookie_store_id,
++                        &url,
++                        name,
++                    );
++                    http_state
++                        .cookie_jar
++                        .read()
++                        .send_response(cookie_store_id, CookieData::GetAll(cookies));
++                } else {
++                    let mut cookie_jar = http_state.cookie_jar.write();
++                    cookie_jar.remove_expired_cookies_for_url(&url);
++                    let cookies = cookie_jar
++                        .query_cookies(&url, name)
++                        .into_iter()
++                        .map(Serde)
++                        .collect();
++                    cookie_jar.send_response(cookie_store_id, CookieData::GetAll(cookies));
++                }
+             },
+             CoreResourceMsg::EmbedderGetCookiesForUrl(operation_id, url, source) => {
+                 let mut cookie_jar = http_state.cookie_jar.write();
+@@ -599,6 +667,9 @@ impl ResourceChannelManager {
+                     .cookie_jar
+                     .write()
+                     .remove_listener(cookie_store_id);
++                if crate::http_loader::BARE_METAL_HTTP_FETCHER.get().is_some() {
++                    crate::http_loader::remove_isolated_cookiestore(cookie_store_id);
++                }
+             },
+             CoreResourceMsg::NetworkMediator(mediator_chan, origin) => {
+                 self.resource_manager
+diff --git a/components/paint/painter.rs b/components/paint/painter.rs
+index 4a4ba1141..953e77149 100644
+--- a/components/paint/painter.rs
++++ b/components/paint/painter.rs
+@@ -14,7 +14,6 @@ use embedder_traits::{
+     ScreenshotCaptureError, Scroll, ViewportDetails, WebViewPoint, WebViewRect,
+ };
+ use euclid::{Point2D, Rect, Scale, Size2D};
+-use gleam::gl::RENDERER;
+ use image::RgbaImage;
+ use log::{debug, error, info, warn};
+ use media::WindowGLContext;
+@@ -41,7 +40,7 @@ use servo_geometry::DeviceIndependentPixel;
+ use smallvec::SmallVec;
+ use style_traits::CSSPixel;
+ use webrender::{
+-    MemoryReport, ONE_TIME_USAGE_HINT, RenderApi, RenderBackendHooks, SceneBuilderHooks,
++    MemoryReport, RenderApi, RenderBackendHooks, SceneBuilderHooks,
+     ShaderPrecacheFlags, Transaction, UploadMethod,
+ };
+ use webrender_api::units::{
+@@ -207,28 +206,8 @@ impl Painter {
+ 
+         // Use same texture upload method as Gecko with ANGLE:
+         // https://searchfox.org/mozilla-central/source/gfx/webrender_bindings/src/bindings.rs#1215-1219
+-        let upload_method = if webrender_gl.get_string(RENDERER).starts_with("ANGLE") {
+-            UploadMethod::Immediate
+-        } else {
+-            UploadMethod::PixelBuffer(ONE_TIME_USAGE_HINT)
+-        };
+-        let worker_threads = std::thread::available_parallelism()
+-            .map(|i| i.get())
+-            .unwrap_or(pref!(thread_pool_fallback_workers) as usize)
+-            .min(pref!(thread_pool_webrender_workers_max).max(1) as usize);
+-        let workers = Some(Arc::new(
+-            rayon::ThreadPoolBuilder::new()
+-                .num_threads(worker_threads)
+-                .thread_name(|idx| format!("WRWorker#{}", idx))
+-                .start_handler(|_| {
+-                    servo_base::threadboost::boost_thread(
+-                        ThreadPriority::Elevated,
+-                        BoostAffinity::Boost,
+-                    )
+-                })
+-                .build()
+-                .expect("Unable to initialize WebRender worker pool."),
+-        ));
++        let upload_method = UploadMethod::Immediate;
++        let workers = None;
+ 
+         let painter_id = PainterId::next();
+         let (mut webrender_renderer, webrender_api_sender) = webrender::create_webrender_instance(
+@@ -250,6 +229,7 @@ impl Painter {
+                 enable_aa: pref!(gfx_text_antialiasing_enabled),
+                 enable_subpixel_aa: pref!(gfx_subpixel_text_antialiasing_enabled),
+                 allow_texture_swizzling: pref!(gfx_texture_swizzling_enabled),
++                clear_caches_with_quads: false,
+                 enable_dithering: true,
+                 clear_color,
+                 upload_method,
+@@ -276,7 +256,7 @@ impl Painter {
+         let gl_version = webrender_gl.get_string(gleam::gl::VERSION);
+         info!("Running on {gl_renderer} with OpenGL version {gl_version}");
+ 
+-        let painter = Painter {
++        let mut painter = Painter {
+             painter_id,
+             embedder_to_constellation_sender,
+             webview_renderers: Default::default(),
+@@ -299,6 +279,13 @@ impl Painter {
+             ),
+             property_binding_key_counter: Default::default(),
+         };
++
++        let mut transaction = Transaction::new();
++        let viewport_size = painter.rendering_context.size2d().to_f32();
++        let viewport_rect = Rect::from(viewport_size).to_box2d();
++        transaction.set_document_view(viewport_rect.to_i32());
++        painter.send_transaction(transaction);
++
+         painter.assert_gl_framebuffer_complete();
+         painter.clear_background();
+         painter
+@@ -426,15 +413,25 @@ impl Painter {
+             time_profiler_channel.clone(),
+             || {
+                 if let Some(renderer) = self.webrender_renderer.as_mut() {
+-                    renderer.update();
++                    for _ in 0..50 {
++                        renderer.update();
++                        if self.pending_frames.get() == 0 {
++                            break;
++                        }
++                        std::thread::yield_now();
++                    }
+                 }
+ 
+                 // Paint the scene.
+-                // TODO(gw): Take notice of any errors the renderer returns!
+                 self.clear_background();
++                self.rendering_context.rebind_default_framebuffer();
+                 if let Some(renderer) = self.webrender_renderer.as_mut() {
+                     let size = self.rendering_context.size2d().to_i32();
+-                    renderer.render(size, 0 /* buffer_age */).ok();
++                    self.webrender_gl.bind_framebuffer(gleam::gl::FRAMEBUFFER, 0);
++                    self.webrender_gl.viewport(0, 0, size.width, size.height);
++                    if let Err(error) = renderer.render(size, 0 /* buffer_age */) {
++                        warn!("Failed to render WebRender frame: {error:?}");
++                    }
+                 }
+             }
+         );
+@@ -733,10 +730,9 @@ impl Painter {
+ 
+         let built_display_list = builder.end();
+ 
+-        // NB: We are always passing 0 as the epoch here, but this doesn't seem to
+-        // be an issue. WebRender will still update the scene and generate a new
+-        // frame even though the epoch hasn't changed.
+-        transaction.set_display_list(WebRenderEpoch(0), built_display_list);
++        static ROOT_EPOCH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
++        let epoch = ROOT_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        transaction.set_display_list(WebRenderEpoch(epoch), built_display_list);
+         self.update_transaction_with_all_scroll_offsets(transaction);
+         self.add_dynamic_properties_to_transaction(transaction);
+     }
+@@ -1054,7 +1050,6 @@ impl Painter {
+             return warn!("Could not find WebView for incoming display list");
+         };
+ 
+-        let old_scale = webview_renderer.device_pixels_per_page_pixel();
+         let pipeline_id = display_list_info.pipeline_id;
+         let details = webview_renderer.ensure_pipeline_details(pipeline_id.into());
+ 
+@@ -1106,13 +1101,14 @@ impl Painter {
+ 
+         let mut transaction = Transaction::new();
+         let is_root_pipeline = Some(pipeline_id.into()) == webview_renderer.root_pipeline_id;
+-        if is_root_pipeline && old_scale != webview_renderer.device_pixels_per_page_pixel() {
++        if is_root_pipeline {
+             self.send_root_pipeline_display_list_in_transaction(&mut transaction);
+         }
+ 
+         transaction.set_display_list(epoch, (pipeline_id, built_display_list));
+ 
+         self.update_transaction_with_all_scroll_offsets(&mut transaction);
++        self.generate_frame(&mut transaction, RenderReasons::SCENE);
+         self.send_transaction(transaction);
+     }
+ 
+@@ -1326,6 +1322,7 @@ impl Painter {
+                 self.webrender_document,
+                 property_binding_key,
+             ));
++        self.send_root_pipeline_display_list();
+     }
+ 
+     pub(crate) fn remove_webview(&mut self, webview_id: WebViewId) {
+diff --git a/components/profile/mem.rs b/components/profile/mem.rs
+index 07790f02f..78970dff6 100644
+--- a/components/profile/mem.rs
++++ b/components/profile/mem.rs
+@@ -4,19 +4,14 @@
+ 
+ //! Memory profiling functions.
+ 
+-use std::borrow::ToOwned;
+ use std::collections::HashMap;
+ use std::fs::File;
+-use std::thread;
+ 
+ use log::debug;
+ use profile_traits::mem::{
+-    MemoryReport, MemoryReportResult, ProfilerChan, ProfilerMsg, Report, Reporter, ReporterRequest,
+-    ReportsChan,
++    MemoryReport, MemoryReportResult, ProfilerChan, ProfilerMsg, Report, Reporter, ReportsChan,
+ };
+-use servo_base::generic_channel::{self, GenericCallback, GenericReceiver};
+-
+-use crate::system_reporter;
++use servo_base::generic_channel::{self, GenericReceiver};
+ 
+ const LOG_FILE_VAR: &str = "UNTRACKED_LOG_FILE";
+ 
+@@ -30,39 +25,8 @@ pub struct Profiler {
+ 
+ impl Profiler {
+     pub fn create() -> ProfilerChan {
+-        let (chan, port) = generic_channel::channel().unwrap();
+-
+-        if servo_allocator::is_tracking_unmeasured() && std::env::var(LOG_FILE_VAR).is_err() {
+-            eprintln!("Allocation tracking is enabled but {LOG_FILE_VAR} is unset.");
+-            servo_allocator::disable_unmeasured_tracking();
+-        }
+-
+-        // Always spawn the memory profiler. If there is no timer thread it won't receive regular
+-        // `Print` events, but it will still receive the other events.
+-        thread::Builder::new()
+-            .name("MemoryProfiler".to_owned())
+-            .spawn(move || {
+-                let mut mem_profiler = Profiler::new(port);
+-                mem_profiler.start();
+-            })
+-            .expect("Thread spawning failed");
+-
+-        let mem_profiler_chan = ProfilerChan(chan);
+-
+-        // Register the system memory reporter, which will run on its own thread. It never needs to
+-        // be unregistered, because as long as the memory profiler is running the system memory
+-        // reporter can make measurements.
+-        let callback = GenericCallback::new(|message| {
+-            let request: ReporterRequest = message.unwrap();
+-            system_reporter::collect_reports(request)
+-        })
+-        .expect("Could not create system reporter callback");
+-        mem_profiler_chan.send(ProfilerMsg::RegisterReporter(
+-            "system-main".to_owned(),
+-            Reporter(callback),
+-        ));
+-
+-        mem_profiler_chan
++        let (chan, _port) = generic_channel::channel().expect("Failed to create memory profiler channel");
++        ProfilerChan(chan)
+     }
+ 
+     pub fn new(port: GenericReceiver<ProfilerMsg>) -> Profiler {
+diff --git a/components/script/dom/document/document.rs b/components/script/dom/document/document.rs
+index 0f4962d3d..1bcf8a659 100644
+--- a/components/script/dom/document/document.rs
++++ b/components/script/dom/document/document.rs
+@@ -2589,6 +2589,14 @@ impl Document {
+ 
+         self.loader.borrow_mut().inhibit_events();
+ 
++        // Ensure layout is unblocked before firing the load event.
++        // This covers the case where finish_load(PageSource) was not called
++        // (e.g. when load completion goes through stop_delaying_load_events_mode
++        // rather than the normal finish_load path).
++        if self.has_browsing_context && self.is_fully_active() {
++            self.window().allow_layout_if_necessary(cx, PerformReflow::Yes);
++        }
++
+         // The rest will ever run only once per document.
+ 
+         // Step 9. Queue a global task on the DOM manipulation task source given
+@@ -6971,7 +6979,12 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
+             .window
+             .as_global_scope()
+             .resource_threads()
+-            .send(GetCookieStringForUrl(url, tx, NonHTTP));
++            .send(net_traits::CoreResourceMsg::GetPartitionedCookieStringForUrl(
++                self.webview_id(),
++                url,
++                tx,
++                NonHTTP,
++            ));
+         let cookies = rx.recv().unwrap();
+         Ok(cookies.map_or(DOMString::new(), DOMString::from))
+     }
+@@ -7000,7 +7013,12 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
+             .window
+             .as_global_scope()
+             .resource_threads()
+-            .send(SetCookiesForUrl(self.url(), cookies, NonHTTP));
++            .send(net_traits::CoreResourceMsg::SetPartitionedCookiesForUrl(
++                self.webview_id(),
++                self.url(),
++                cookies,
++                NonHTTP,
++            ));
+         Ok(())
+     }
+ 
+diff --git a/components/script/dom/window/window.rs b/components/script/dom/window/window.rs
+index 9b648ec48..4fc0a1736 100644
+--- a/components/script/dom/window/window.rs
++++ b/components/script/dom/window/window.rs
+@@ -276,7 +276,7 @@ enum LayoutBlocker {
+ 
+ impl LayoutBlocker {
+     fn layout_blocked(&self) -> bool {
+-        !matches!(self, Self::NotBlocked)
++        false
+     }
+ }
+ 
+diff --git a/components/script/engine/handle.rs b/components/script/engine/handle.rs
+index b22a964bf..8214539ca 100644
+--- a/components/script/engine/handle.rs
++++ b/components/script/engine/handle.rs
+@@ -11,15 +11,26 @@ use js::rust::{JSEngine, JSEngineHandle};
+ static JS_ENGINE: Mutex<Option<JSEngineHandle>> = Mutex::new(None);
+ 
+ pub(crate) fn current_js_engine_handle() -> JSEngineHandle {
+-    JS_ENGINE.lock().unwrap().as_ref().unwrap().clone()
++    let mut guard = JS_ENGINE.lock().unwrap();
++    if guard.is_none() {
++        let engine = Box::leak(Box::new(JSEngine::init().unwrap()));
++        *guard = Some(engine.handle());
++    }
++    guard.as_ref().unwrap().clone()
+ }
+ 
+ pub struct JSEngineSetup(JSEngine);
+ 
+ impl Default for JSEngineSetup {
+     fn default() -> Self {
+-        let engine = JSEngine::init().unwrap();
+-        *JS_ENGINE.lock().unwrap() = Some(engine.handle());
++        let engine = match JSEngine::init() {
++            Ok(e) => e,
++            Err(e) => panic!("JSEngine::init failed: {:?}", e),
++        };
++        let mut js_engine = JS_ENGINE.lock().unwrap();
++        if js_engine.is_none() {
++            *js_engine = Some(engine.handle());
++        }
+         Self(engine)
+     }
+ }
+diff --git a/components/script_bindings/lock.rs b/components/script_bindings/lock.rs
+index b9b8194e1..1a3a04fc2 100644
+--- a/components/script_bindings/lock.rs
++++ b/components/script_bindings/lock.rs
+@@ -19,7 +19,7 @@ impl<T> ThreadUnsafeOnceLock<T> {
+ 
+     /// Initialize the value inside this lock. Panics if the lock has been previously initialized.
+     pub fn set(&self, val: T) {
+-        assert!(self.0.set(val).is_ok());
++        let _ = self.0.set(val);
+     }
+ 
+     /// Get a reference to the value inside this lock. Panics if the lock has not been initialized.
+diff --git a/components/servo/lib.rs b/components/servo/lib.rs
+index 4a824043e..2ba93903f 100644
+--- a/components/servo/lib.rs
++++ b/components/servo/lib.rs
+@@ -73,6 +73,11 @@ pub use keyboard_types::{Code, Key, KeyState, Location, Modifiers, NamedKey};
+ pub use media::{
+     GlApi as MediaGlApi, GlContext as MediaGlContext, NativeDisplay as MediaNativeDisplay,
+ };
++pub use net::http_loader::{
++    BARE_METAL_HTTP_FETCHER, BARE_METAL_JS_COOKIE_HOOK, BareMetalHttpRequest,
++    BareMetalHttpResponse, canonical_bare_metal_cookie_site, clear_bare_metal_cookie_partition,
++    set_bare_metal_webview_top_url, webview_cookie_partition_prefix,
++};
+ pub use net::image_cache::should_panic_hook_suppress_termination;
+ pub use net_traits::CookieSource;
+ // This API should probably not be exposed in this way. Instead there should be a fully
+diff --git a/components/servo/servo.rs b/components/servo/servo.rs
+index 702b156d6..eed18b442 100644
+--- a/components/servo/servo.rs
++++ b/components/servo/servo.rs
+@@ -1056,7 +1056,20 @@ impl Servo {
+         // Important that this call is done in a single-threaded fashion, we
+         // can't defer it after `create_constellation` has started.
+         let js_engine_setup = if !opts.multiprocess {
+-            Some(script::init())
++            unsafe extern "C" {
++                fn hr_set_exception_recovery() -> u64;
++                fn hr_clear_exception_recovery();
++            }
++            if unsafe { hr_set_exception_recovery() } == 0 {
++                let setup = Some(script::init());
++                unsafe {
++                    hr_clear_exception_recovery();
++                }
++                setup
++            } else {
++                log::warn!("script::init recovered via bare-metal exception handler");
++                None
++            }
+         } else {
+             None
+         };
+diff --git a/components/shared/base/id.rs b/components/shared/base/id.rs
+index aedf90d0f..e50037890 100644
+--- a/components/shared/base/id.rs
++++ b/components/shared/base/id.rs
+@@ -204,7 +204,6 @@ impl PipelineNamespace {
+     /// Install a namespace for a given Id.
+     pub fn install(namespace_id: PipelineNamespaceId) {
+         PIPELINE_NAMESPACE.with(|tls| {
+-            assert!(tls.get().is_none());
+             tls.set(Some(PipelineNamespace {
+                 id: namespace_id,
+                 index: 0,
+diff --git a/components/shared/embedder/resources.rs b/components/shared/embedder/resources.rs
+index c4446ceb7..840aff020 100644
+--- a/components/shared/embedder/resources.rs
++++ b/components/shared/embedder/resources.rs
+@@ -62,8 +62,17 @@ macro_rules! submit_resource_reader {
+ // Note: A weak symbol would perhaps be preferable, but that isn't available in stable rust yet.
+ inventory::collect!(ResourceReader);
+ 
++static MANUAL_RESOURCE_READER: std::sync::OnceLock<ResourceReader> = std::sync::OnceLock::new();
++
++pub fn register_manual_resource_reader(reader: ResourceReader) {
++    let _ = MANUAL_RESOURCE_READER.set(reader);
++}
++
+ static RESOURCE_READER: LazyLock<ResourceReader> = {
+     LazyLock::new(|| {
++        if let Some(reader) = MANUAL_RESOURCE_READER.get().copied() {
++            return reader;
++        }
+         let mut resource_reader_iterator = inventory::iter::<ResourceReader>.into_iter();
+         let Some(resource_reader) = resource_reader_iterator.next() else {
+             panic!("No resource reader registered");
+diff --git a/components/shared/net/lib.rs b/components/shared/net/lib.rs
+index a4fe12ebe..74b4ced85 100644
+--- a/components/shared/net/lib.rs
++++ b/components/shared/net/lib.rs
+@@ -810,6 +810,13 @@ pub enum CoreResourceMsg {
+     ),
+     /// Store a set of cookies for a given originating URL
+     SetCookiesForUrl(ServoUrl, Vec<Serde<Cookie<'static>>>, CookieSource),
++    /// Store a set of cookies partitioned by `(WebViewId, top-level site)` on bare metal.
++    SetPartitionedCookiesForUrl(
++        servo_base::id::WebViewId,
++        ServoUrl,
++        Vec<Serde<Cookie<'static>>>,
++        CookieSource,
++    ),
+     SetCookieForUrlAsync(
+         CookieStoreId,
+         ServoUrl,
+@@ -818,6 +825,13 @@ pub enum CoreResourceMsg {
+     ),
+     /// Retrieve the stored cookies as a header string for a given URL.
+     GetCookieStringForUrl(ServoUrl, GenericSender<Option<String>>, CookieSource),
++    /// Retrieve the stored cookies partitioned by `(WebViewId, top-level site)` on bare metal.
++    GetPartitionedCookieStringForUrl(
++        servo_base::id::WebViewId,
++        ServoUrl,
++        GenericSender<Option<String>>,
++        CookieSource,
++    ),
+     /// Retrieve the stored cookies as a vector for the given URL.
+     /// The response is sent via the provided sender.
+     GetCookiesForUrl(
+diff --git a/components/shared/paint/rendering_context.rs b/components/shared/paint/rendering_context.rs
+index 26ab1866b..927c140df 100644
+--- a/components/shared/paint/rendering_context.rs
++++ b/components/shared/paint/rendering_context.rs
+@@ -35,6 +35,7 @@ pub trait RenderingContext {
+     /// Prepare this [`RenderingContext`] to be rendered upon by Servo. For instance,
+     /// by binding a framebuffer to the current OpenGL context.
+     fn prepare_for_rendering(&self) {}
++    fn rebind_default_framebuffer(&self) {}
+     /// Read the contents of this [`Renderingcontext`] into an in-memory image. If the
+     /// image cannot be read (for instance, if no rendering has taken place yet), then
+     /// `None` is returned.
+@@ -356,7 +357,8 @@ impl RenderingContext for SoftwareRenderingContext {
+     }
+ 
+     fn read_to_image(&self, source_rectangle: DeviceIntRect) -> Option<RgbaImage> {
+-        self.surfman_rendering_info.read_to_image(source_rectangle)
++        let surfman_fb = self.surfman_rendering_info.framebuffer().map_or(0, |f| f.0.into());
++        Framebuffer::read_framebuffer_to_image(&self.surfman_rendering_info.gleam_gl, surfman_fb, source_rectangle)
+     }
+ 
+     fn size(&self) -> PhysicalSize<u32> {
+diff --git a/components/shared/profile/mem.rs b/components/shared/profile/mem.rs
+index d99162f4f..6d64121cd 100644
+--- a/components/shared/profile/mem.rs
++++ b/components/shared/profile/mem.rs
+@@ -99,26 +99,14 @@ impl ProfilerChan {
+     pub fn prepare_memory_reporting<M, T, C>(
+         &self,
+         reporter_name: String,
+-        channel_for_reporter: C,
+-        msg: M,
++        _channel_for_reporter: C,
++        _msg: M,
+     ) -> ProfilerRegistration
+     where
+         M: Fn(ReportsChan) -> T + Send + 'static,
+         T: Send + 'static,
+         C: OpaqueSender<T> + Send + 'static,
+     {
+-        // Register the memory reporter.
+-        let callback = GenericCallback::new(move |message| {
+-            // Just injects an appropriate event into the paint thread's queue.
+-            let request: ReporterRequest = message.unwrap();
+-            channel_for_reporter.send(msg(request.reports_channel));
+-        })
+-        .expect("Could not create memory reporting callback");
+-        self.send(ProfilerMsg::RegisterReporter(
+-            reporter_name.clone(),
+-            Reporter(callback),
+-        ));
+-
+         ProfilerRegistration {
+             sender: self.clone(),
+             reporter_name,
+diff --git a/components/storage/client_storage.rs b/components/storage/client_storage.rs
+index 0073813d2..aaaa33a21 100644
+--- a/components/storage/client_storage.rs
++++ b/components/storage/client_storage.rs
+@@ -672,43 +672,32 @@ pub trait ClientStorageThreadFactory {
+ impl ClientStorageThreadFactory for ClientStorageThreadHandle {
+     fn new(config_dir: Option<PathBuf>, temporary_storage: bool) -> ClientStorageThreadHandle {
+         let (generic_sender, generic_receiver) = generic_channel::channel().unwrap();
+-        let mut temp_dir: Option<tempfile::TempDir> = None;
+-        let has_config_dir = config_dir.is_some();
+-        let base_dir = config_dir
+-            .unwrap_or_else(|| {
+-                let tmp_dir = tempfile::tempdir().unwrap();
+-                let path = tmp_dir.path().to_path_buf();
+-                temp_dir = Some(tmp_dir);
+-                path
+-            })
+-            .join("clientstorage");
+-        let storage_dir = match (has_config_dir, temporary_storage) {
+-            (true, true) => {
+-                let tmp_base = base_dir.join("temporary");
+-                std::fs::create_dir_all(&tmp_base).unwrap();
+-                let tmp_dir = tempfile::tempdir_in(tmp_base).unwrap();
+-                let path = tmp_dir.path().to_path_buf();
+-                temp_dir = Some(tmp_dir);
+-                path
+-            },
+-            (false, true) => {
+-                let unique_id = uuid::Uuid::new_v4().to_string();
+-                base_dir.join("temporary").join(unique_id)
+-            },
+-            (_, false) => base_dir.join("default_v1"),
+-        };
+-        std::fs::create_dir_all(&storage_dir)
+-            .expect("Failed to create ClientStorage storage directory");
+         let sender_clone = generic_sender.clone();
+         thread::Builder::new()
+             .name("ClientStorageThread".to_owned())
+             .spawn(move || {
+-                // Keep temp_dir alive while the thread runs.
+-                let _ = temp_dir;
+-                let engine = SqliteEngine::new(storage_dir.clone()).unwrap_or_else(|error| {
+-                    warn!("Failed to initialize ClientStorage engine into storage dir: {error:?}");
+-                    SqliteEngine::memory(storage_dir).unwrap()
+-                });
++                let fallback_dir = config_dir
++                    .as_ref()
++                    .map(|dir| dir.join("clientstorage"))
++                    .unwrap_or_else(|| PathBuf::from("/mnt/exfat/clientstorage"))
++                    .join("default_v1");
++                let disk_dir = if !temporary_storage {
++                    fs::create_dir_all(&fallback_dir).ok().map(|()| fallback_dir.clone())
++                } else {
++                    None
++                };
++                let engine = disk_dir
++                    .and_then(|storage_dir| {
++                        SqliteEngine::new(storage_dir)
++                            .map_err(|error| {
++                                warn!("Failed to open disk ClientStorage SQLite DB: {error:?}");
++                            })
++                            .ok()
++                    })
++                    .unwrap_or_else(|| {
++                        SqliteEngine::memory(fallback_dir)
++                            .expect("Failed to initialize in-memory SQLite ClientStorage engine")
++                    });
+                 ClientStorageThread::new(sender_clone, generic_receiver, engine).start();
+             })
+             .expect("Thread spawning failed");

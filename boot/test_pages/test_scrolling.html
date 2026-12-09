@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>HR-OS E2E Test: Long-Form Scrolling &amp; Wheel Delta</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #030712;
+      color: #f3f4f6;
+      font-family: sans-serif;
+      padding: 0;
+      margin: 0;
+    }
+    .sticky-header {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 48px;
+      background: #111827;
+      border-bottom: 2px solid #6366f1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      z-index: 1000;
+    }
+    .sticky-title {
+      color: #818cf8;
+      font-weight: bold;
+      font-size: 15px;
+    }
+    .scroll-indicator {
+      font-family: monospace;
+      color: #34d399;
+      font-size: 14px;
+      font-weight: bold;
+    }
+    .content-stream {
+      padding-top: 50px;
+      display: flex;
+      flex-direction: column;
+      gap: 30px;
+    }
+    .section-card {
+      min-height: 420px;
+      padding: 40px 30px;
+      border-radius: 0px;
+      border-bottom: 4px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    /* Section color themes */
+    .sec-1 { background: #1e3a8a; color: #bfdbfe; } /* Sapphire Blue */
+    .sec-2 { background: #581c87; color: #e9d5ff; } /* Amethyst Purple */
+    .sec-3 { background: #14532d; color: #bbf7d0; } /* Forest Green */
+    .sec-4 { background: #7c2d12; color: #fed7aa; } /* Amber Rust */
+    .sec-5 { background: #881337; color: #fecdd3; } /* Crimson Rose */
+
+    h2 {
+      font-size: 26px;
+      margin-bottom: 12px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    p {
+      font-size: 16px;
+      line-height: 1.6;
+      max-width: 650px;
+      margin-bottom: 16px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 6px 12px;
+      background: rgba(0, 0, 0, 0.4);
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      border-radius: 4px;
+      font-family: monospace;
+      font-weight: bold;
+      margin-bottom: 12px;
+    }
+    .btn-deep {
+      background: #f97316;
+      color: white;
+      border: 2px solid #ea580c;
+      padding: 12px 24px;
+      font-size: 15px;
+      font-weight: bold;
+      border-radius: 6px;
+      cursor: pointer;
+      width: fit-content;
+    }
+    .btn-deep:hover {
+      background: #fb923c;
+    }
+  </style>
+</head>
+<body>
+  <div class="sticky-header">
+    <span class="sticky-title">HR-OS Wheel Scrolling Testbed</span>
+    <span class="scroll-indicator" id="scroll-pos">Scroll Y: 0px</span>
+    <span style="color: #9ca3af; font-size: 12px;">TOKEN: SCROLL_VERIFICATION_TOKEN_1189</span>
+  </div>
+
+  <div class="content-stream">
+    <div class="section-card sec-1" id="section-1">
+      <span class="badge">SECTION_1_TOP (0px - 450px)</span>
+      <h2>Section 1: Viewport Top Origin</h2>
+      <p>This is the initial viewport visible at boot/load time. Color palette is Sapphire Blue (#1e3a8a).</p>
+      <p>Dispatching mouse wheel DOWN (or ArrowDown) scrolls toward Section 2 and 3.</p>
+    </div>
+
+    <div class="section-card sec-2" id="section-2">
+      <span class="badge">SECTION_2_UPPER_MID (500px - 950px)</span>
+      <h2>Section 2: Mid-Upper Zone</h2>
+      <p>Revealed after initial scroll down. Color palette is Amethyst Purple (#581c87).</p>
+      <p>Continuous scrolling verifies zero visual tearing, zero allocator overflow, and smooth SWGL blitting.</p>
+    </div>
+
+    <div class="section-card sec-3" id="section-3">
+      <span class="badge">SECTION_3_CENTER (1000px - 1450px)</span>
+      <h2>Section 3: Document Equator</h2>
+      <p>Center point of the long document. Color palette is Forest Green (#14532d).</p>
+      <p>Verified that memory overhead is O(1) regardless of scroll offset.</p>
+    </div>
+
+    <div class="section-card sec-4" id="section-4">
+      <span class="badge">SECTION_4_LOWER_MID (1500px - 1950px)</span>
+      <h2>Section 4: Deep Scroll Interactive Zone</h2>
+      <p>Deep lower section. Color palette is Amber Rust (#7c2d12).</p>
+      <button class="btn-deep" id="btn-deep-action" onclick="handleDeepClick()">Click Deep Action Button</button>
+      <div id="deep-click-status" style="margin-top: 10px; font-weight: bold; font-family: monospace;">Deep Status: Awaiting Click</div>
+    </div>
+
+    <div class="section-card sec-5" id="section-5">
+      <span class="badge">SECTION_5_BOTTOM (2000px - 2500px)</span>
+      <h2>Section 5: Terminal Boundary</h2>
+      <p>You have reached the bottom boundary of the document. Color palette is Crimson Rose (#881337).</p>
+      <p>Clamping tests verify scrolling beyond max scrollHeight gracefully clamps without integer underflow or wrap.</p>
+    </div>
+  </div>
+
+  <script>
+    window.addEventListener('scroll', function() {
+      var y = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
+      var el = document.getElementById('scroll-pos');
+      if (el) el.textContent = "Scroll Y: " + Math.round(y) + "px";
+    });
+
+    function handleDeepClick() {
+      var status = document.getElementById('deep-click-status');
+      if (status) {
+        status.textContent = "Deep Status: CLICKED_SUCCESSFULLY_AT_DEEP_OFFSET";
+        status.style.color = "#4ade80";
+      }
+    }
+  </script>
+</body>
+</html>

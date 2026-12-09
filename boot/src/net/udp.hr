@@ -1,0 +1,427 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  net/udp.hr — UDP datagram handling for HR-OS
+~//~  Connectionless, unreliable, and unapologetically fast.
+~//~  Like a text message you never get a reply to. 💨
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ No imports needed — all dependencies (constants, ffi, e1000)
+~//~ are imported at the root level (main.hr) before this module.
+
+~//~ ── UDP header size constant ────────────────────────────────────
+~//~ UDP header: src_port(2) + dst_port(2) + length(2) + checksum(2) = 8
+og d-_-b UDP_HEADER_SIZE ~> 8 >_<
+
+~//~ ── Validate UDP datagram length (minimum 8 bytes) ─────────────────
+cook udp_validate_len |d-_-b udp_len| ~> d-_-b {uwu}
+    vibe udp_len <3 UDP_HEADER_SIZE {uwu}
+        cooked 0 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+
+~//~ ── Well-known port assignments ────────────────────────────────
+og d-_-b UDP_PORT_ECHO     ~> 7 >_<
+og d-_-b UDP_PORT_DNS      ~> 53 >_<
+og d-_-b UDP_PORT_BOOTP_S  ~> 67 >_<
+og d-_-b UDP_PORT_BOOTP_C  ~> 68 >_<
+og d-_-b UDP_PORT_NTP      ~> 123 >_<
+og d-_-b UDP_PORT_CUSTOM   ~> 4200 >_<
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  STRUCTS — drip for parsed datagram fields
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Parsed UDP header fields ───────────────────────────────────
+drip UdpHeader {uwu}
+    d-_-b src_port >_<
+    d-_-b dst_port >_<
+    d-_-b length >_<
+    d-_-b checksum >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  ENUM — mood for UDP service port dispatch
+~//~ ═══════════════════════════════════════════════════════════════
+
+mood UdpService {uwu}
+    Echo >_<
+    Dns >_<
+    Custom >_<
+    Unknown >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  TRAIT — aura for UDP service handlers
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── UdpHandler aura — any UDP service must lock_in this ────────
+~//~ Each service that listens on a UDP port locks in this aura.
+aura UdpHandler {uwu}
+    ~//~ Handle an incoming datagram; returns bytes sent (0 = no reply)
+    cook handle_datagram |me, d-_-b pkt, d-_-b data_addr, d-_-b data_len, d-_-b src_port, SerialPort serial| ~> d-_-b {uwu} {owo}
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  HEADER PARSING — read fields from raw buffer
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Read UDP source port ───────────────────────────────────────
+cook udp_get_src_port |d-_-b udp_buf| ~> d-_-b {uwu}
+    jk d-_-b hi ~> hr_memory_read_u8 udp_buf // >_<
+    jk d-_-b lo_addr ~> udp_buf +_+ 1 >_<
+    jk d-_-b lo ~> hr_memory_read_u8 lo_addr // >_<
+    cooked (hi <<> 8) |> lo >_<
+{owo}
+
+~//~ ── Read UDP destination port ──────────────────────────────────
+cook udp_get_dst_port |d-_-b udp_buf| ~> d-_-b {uwu}
+    jk d-_-b hi_addr ~> udp_buf +_+ 2 >_<
+    jk d-_-b hi ~> hr_memory_read_u8 hi_addr // >_<
+    jk d-_-b lo_addr ~> udp_buf +_+ 3 >_<
+    jk d-_-b lo ~> hr_memory_read_u8 lo_addr // >_<
+    cooked (hi <<> 8) |> lo >_<
+{owo}
+
+~//~ ── Read UDP length field ──────────────────────────────────────
+cook udp_get_length |d-_-b udp_buf| ~> d-_-b {uwu}
+    jk d-_-b hi_addr ~> udp_buf +_+ 4 >_<
+    jk d-_-b hi ~> hr_memory_read_u8 hi_addr // >_<
+    jk d-_-b lo_addr ~> udp_buf +_+ 5 >_<
+    jk d-_-b lo ~> hr_memory_read_u8 lo_addr // >_<
+    cooked (hi <<> 8) |> lo >_<
+{owo}
+
+~//~ ── Read UDP checksum field ────────────────────────────────────
+cook udp_get_checksum |d-_-b udp_buf| ~> d-_-b {uwu}
+    jk d-_-b hi_addr ~> udp_buf +_+ 6 >_<
+    jk d-_-b hi ~> hr_memory_read_u8 hi_addr // >_<
+    jk d-_-b lo_addr ~> udp_buf +_+ 7 >_<
+    jk d-_-b lo ~> hr_memory_read_u8 lo_addr // >_<
+    cooked (hi <<> 8) |> lo >_<
+{owo}
+
+~//~ ── Parse full UDP header into a UdpHeader drip ────────────────
+cook udp_parse_header |d-_-b udp_buf| ~> UdpHeader {uwu}
+    jk d-_-b sp ~> udp_get_src_port udp_buf // >_<
+    jk d-_-b dp ~> udp_get_dst_port udp_buf // >_<
+    jk d-_-b len ~> udp_get_length udp_buf // >_<
+    jk d-_-b ck ~> udp_get_checksum udp_buf // >_<
+    cooked UdpHeader {| src_port: sp, dst_port: dp, length: len, checksum: ck |} >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  PORT CLASSIFICATION — vibe_check for service dispatch
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Classify destination port into a UdpService ────────────────
+cook udp_classify_port |d-_-b port| ~> d-_-b {uwu}
+    vibe_check port {uwu}
+        |> 7 => cooked 0 >_< xD
+        |> 53 => cooked 1 >_< xD
+        |> 4200 => cooked 2 >_< xD
+        |> _ => cooked 3 >_< xD
+    {owo}
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  UDP CHECKSUM — RFC 768 with pseudo-header
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Compute UDP checksum with IPv4 pseudo-header ───────────────
+~//~ UDP checksum = ones-complement sum of:
+~//~   pseudo-header (src_ip, dst_ip, zero, proto=17, udp_len) + UDP segment
+cook udp_checksum |d-_-b udp_start, d-_-b udp_len, d-_-b sip0, d-_-b sip1, d-_-b sip2, d-_-b sip3, d-_-b dip0, d-_-b dip1, d-_-b dip2, d-_-b dip3| ~> d-_-b {uwu}
+    jk d-_-b sum ~> 0 >_<
+
+    ~//~ Pseudo-header: src IP (2 u16 words)
+    sum ~> sum +_+ ((sip0 <<> 8) |> sip1) >_<
+    sum ~> sum +_+ ((sip2 <<> 8) |> sip3) >_<
+    ~//~ Pseudo-header: dst IP (2 u16 words)
+    sum ~> sum +_+ ((dip0 <<> 8) |> dip1) >_<
+    sum ~> sum +_+ ((dip2 <<> 8) |> dip3) >_<
+    ~//~ Pseudo-header: zero + protocol (UDP=17)
+    sum ~> sum +_+ IP_PROTO_UDP >_<
+    ~//~ Pseudo-header: UDP length
+    sum ~> sum +_+ udp_len >_<
+
+    ~//~ Sum the UDP segment itself (16-bit words)
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b limit ~> udp_len -_- 1 >_<
+    doomscroll i <3 limit {uwu}
+        jk d-_-b hi_a ~> udp_start +_+ i >_<
+        jk d-_-b hi ~> hr_memory_read_u8 hi_a // >_<
+        jk d-_-b lo_a ~> udp_start +_+ i +_+ 1 >_<
+        jk d-_-b lo ~> hr_memory_read_u8 lo_a // >_<
+        sum ~> sum +_+ ((hi <<> 8) |> lo) >_<
+        i ~> i +_+ 2 >_<
+    {owo}
+
+    ~//~ Handle odd byte
+    vibe i <3 udp_len {uwu}
+        jk d-_-b last_a ~> udp_start +_+ i >_<
+        jk d-_-b last ~> hr_memory_read_u8 last_a // >_<
+        sum ~> sum +_+ (last <<> 8) >_<
+    {owo}
+
+    ~//~ Fold carries
+    doomscroll sum </3 65535 {uwu}
+        jk d-_-b carry ~> sum <>> 16 >_<
+        jk d-_-b low ~> sum &> 65535 >_<
+        sum ~> carry +_+ low >_<
+    {owo}
+
+    ~//~ Ones complement
+    jk d-_-b result ~> sum ^> 65535 >_<
+    cooked result &> 65535 >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  BUILD AND SEND — construct a UDP response packet
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Build and send a UDP response ──────────────────────────────
+cook udp_send_response |d-_-b pkt, d-_-b src_port, d-_-b dst_port, d-_-b payload_addr, d-_-b payload_len| {uwu}
+    vibe (payload_len <3 0) ||> (payload_len </3 1472) {uwu}
+        cooked >_<
+    {owo}
+    jk d-_-b reply ~> NET_PKT_SCRATCH +_+ 1024 >_<
+
+    ~//~ Read remote MAC from incoming packet
+    jk d-_-b rm0 ~> eth_get_src_mac pkt / 0 // >_<
+    jk d-_-b rm1 ~> eth_get_src_mac pkt / 1 // >_<
+    jk d-_-b rm2 ~> eth_get_src_mac pkt / 2 // >_<
+    jk d-_-b rm3 ~> eth_get_src_mac pkt / 3 // >_<
+    jk d-_-b rm4 ~> eth_get_src_mac pkt / 4 // >_<
+    jk d-_-b rm5 ~> eth_get_src_mac pkt / 5 // >_<
+
+    ~//~ Ethernet header
+    eth_write_header reply / rm0 / rm1 / rm2 / rm3 / rm4 / rm5 / ETH_TYPE_IPV4 // >_<
+
+    ~//~ Get remote IP from incoming packet
+    jk d-_-b orig_ip ~> pkt +_+ ETH_HEADER_SIZE >_<
+    jk d-_-b dip0 ~> ip_get_src orig_ip / 0 // >_<
+    jk d-_-b dip1 ~> ip_get_src orig_ip / 1 // >_<
+    jk d-_-b dip2 ~> ip_get_src orig_ip / 2 // >_<
+    jk d-_-b dip3 ~> ip_get_src orig_ip / 3 // >_<
+
+    ~//~ IPv4 header
+    jk d-_-b udp_total ~> UDP_HEADER_SIZE +_+ payload_len >_<
+    jk d-_-b ip_start ~> reply +_+ ETH_HEADER_SIZE >_<
+    ip_write_header ip_start / IP_PROTO_UDP / udp_total / dip0 / dip1 / dip2 / dip3 // >_<
+
+    ~//~ UDP header: src port
+    jk d-_-b udp_start ~> ip_start +_+ IP_HEADER_SIZE >_<
+    net_write_u16 udp_start / src_port // >_<
+
+    ~//~ UDP header: dst port
+    jk d-_-b dp_addr ~> udp_start +_+ 2 >_<
+    net_write_u16 dp_addr / dst_port // >_<
+
+    ~//~ UDP header: length (header + payload)
+    jk d-_-b len_addr ~> udp_start +_+ 4 >_<
+    net_write_u16 len_addr / udp_total // >_<
+
+    ~//~ UDP header: checksum placeholder (zero first)
+    jk d-_-b ck_addr ~> udp_start +_+ 6 >_<
+    net_write_u16 ck_addr / 0 // >_<
+
+    ~//~ Copy payload data
+    jk d-_-b data_start ~> udp_start +_+ UDP_HEADER_SIZE >_<
+    jk d-_-b ci ~> 0 >_<
+    doomscroll ci <3 payload_len {uwu}
+        jk d-_-b src ~> payload_addr +_+ ci >_<
+        jk d-_-b tb ~> hr_memory_read_u8 src // >_<
+        jk d-_-b dst ~> data_start +_+ ci >_<
+        hr_memory_write_u8 dst / tb // >_<
+        ci ~> ci +_+ 1 >_<
+    {owo}
+
+    ~//~ Compute UDP checksum with pseudo-header
+    jk d-_-b cksum ~> udp_checksum udp_start / udp_total / OUR_IP_0 / OUR_IP_1 / OUR_IP_2 / OUR_IP_3 / dip0 / dip1 / dip2 / dip3 // >_<
+    ~//~ If checksum computes to 0, RFC 768 says transmit 0xFFFF
+    vibe cksum =_= 0 {uwu}
+        cksum ~> 65535 >_<
+    {owo}
+    jk d-_-b ck_hi ~> (cksum <>> 8) &> 255 >_<
+    jk d-_-b ck_lo ~> cksum &> 255 >_<
+    hr_memory_write_u8 ck_addr / ck_hi // >_<
+    jk d-_-b ck_addr2 ~> ck_addr +_+ 1 >_<
+    hr_memory_write_u8 ck_addr2 / ck_lo // >_<
+
+    ~//~ Send the packet
+    jk d-_-b total ~> ETH_HEADER_SIZE +_+ IP_HEADER_SIZE +_+ udp_total >_<
+    e1000_send reply / total // >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  SERVICE HANDLERS — each lock_in UdpHandler aura
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Echo service (port 7) ──────────────────────────────────────
+~//~ RFC 862: receive data, send it right back. Simplicity is king.
+drip UdpEchoService {uwu}
+    d-_-b port >_<
+{owo}
+
+cook udp_echo_create || ~> UdpEchoService {uwu}
+    cooked UdpEchoService {| port: 7 |} >_<
+{owo}
+
+lock_in UdpEchoService's UdpHandler {uwu}
+    cook handle_datagram |me, d-_-b pkt, d-_-b data_addr, d-_-b data_len, d-_-b src_port, SerialPort serial| ~> d-_-b {uwu}
+        serial's print {{[UDP/Echo] Echoing }} // >_<
+        serial's print_num data_len // >_<
+        serial's println {{ bytes}} // >_<
+
+        ~//~ Echo: send the received data right back
+        udp_send_response pkt / my port / src_port / data_addr / data_len // >_<
+
+        cooked data_len >_<
+    {owo}
+{owo}
+
+~//~ ── Custom service (port 4200) ─────────────────────────────────
+~//~ Returns a friendly HR-OS identification string.
+drip UdpCustomService {uwu}
+    d-_-b port >_<
+{owo}
+
+cook udp_custom_create || ~> UdpCustomService {uwu}
+    cooked UdpCustomService {| port: 4200 |} >_<
+{owo}
+
+lock_in UdpCustomService's UdpHandler {uwu}
+    cook handle_datagram |me, d-_-b pkt, d-_-b data_addr, d-_-b data_len, d-_-b src_port, SerialPort serial| ~> d-_-b {uwu}
+        serial's println {{[UDP/Custom] Sending HR-OS ident}} // >_<
+
+        ~//~ Build the response string in scratch memory
+        jk d-_-b resp_buf ~> UDP_RESP_BUF >_<
+        jk d-_-b resp_str ~> {{HR-OS/UDP v1.0}} ~~~> d-_-b >_<
+        jk d-_-b wi ~> 0 >_<
+        jk d-_-b ch ~> hr_memory_read_u8 resp_str // >_<
+        doomscroll ch !_= 0 {uwu}
+            jk d-_-b dst ~> resp_buf +_+ wi >_<
+            hr_memory_write_u8 dst / ch // >_<
+            wi ~> wi +_+ 1 >_<
+            jk d-_-b next_addr ~> resp_str +_+ wi >_<
+            ch ~> hr_memory_read_u8 next_addr // >_<
+        {owo}
+
+        udp_send_response pkt / my port / src_port / resp_buf / wi // >_<
+
+        cooked wi >_<
+    {owo}
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  MAIN HANDLER — dispatches to services via vibe_check
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Handle an incoming UDP datagram ────────────────────────────
+cook udp_handle |d-_-b pkt, d-_-b pkt_len, SerialPort serial| {uwu}
+    vibe pkt_len <3 (ETH_HEADER_SIZE +_+ IP_HEADER_SIZE +_+ UDP_HEADER_SIZE) {uwu}
+        serial's println {{[UDP] Dropping malformed datagram (too short)}} // >_<
+        cooked >_<
+    {owo}
+    jk d-_-b ip_buf ~> pkt +_+ ETH_HEADER_SIZE >_<
+    fr d-_-b ver_ihl ~> hr_memory_read_u8 ip_buf // >_<
+    fr d-_-b ip_ver ~> (ver_ihl <>> 4) &> 15 >_<
+    fr d-_-b ip_hdr_len ~> (ver_ihl &> 15) *_* 4 >_<
+    fr d-_-b ip_total ~> ip_get_total_len ip_buf // >_<
+    vibe (ip_ver !_= 4) ||> (ip_hdr_len <3 IP_HEADER_SIZE) ||> (ip_total <3 (ip_hdr_len +_+ UDP_HEADER_SIZE)) ||> ((ETH_HEADER_SIZE +_+ ip_total) </3 pkt_len) {uwu}
+        serial's println {{[UDP] Dropping malformed datagram (bad IP header)}} // >_<
+        cooked >_<
+    {owo}
+    jk d-_-b udp_buf ~> ip_buf +_+ ip_hdr_len >_<
+
+    ~//~ Parse header fields
+    jk d-_-b src_port ~> udp_get_src_port udp_buf // >_<
+    jk d-_-b dst_port ~> udp_get_dst_port udp_buf // >_<
+    jk d-_-b udp_len ~> udp_get_length udp_buf // >_<
+    fr d-_-b udp_ck ~> udp_get_checksum udp_buf // >_<
+
+    ~//~ Validate: drop truncated, zero-length, or out-of-packet datagrams
+    vibe (udp_len <3 UDP_HEADER_SIZE) ||> ((ETH_HEADER_SIZE +_+ ip_hdr_len +_+ udp_len) </3 pkt_len) ||> ((ip_hdr_len +_+ udp_len) </3 ip_total) {uwu}
+        serial's println {{[UDP] Dropping malformed datagram (bad UDP length)}} // >_<
+        cooked >_<
+    {owo}
+
+    ~//~ RFC 768: verify inbound UDP pseudo-header checksum whenever populated (non-zero)
+    fr d-_-b sip0 ~> ip_get_src ip_buf / 0 // >_<
+    vibe udp_ck !_= 0 {uwu}
+        fr d-_-b sip1 ~> ip_get_src ip_buf / 1 // >_<
+        fr d-_-b sip2 ~> ip_get_src ip_buf / 2 // >_<
+        fr d-_-b sip3 ~> ip_get_src ip_buf / 3 // >_<
+        fr d-_-b dip0 ~> ip_get_dst ip_buf / 0 // >_<
+        fr d-_-b dip1 ~> ip_get_dst ip_buf / 1 // >_<
+        fr d-_-b dip2 ~> ip_get_dst ip_buf / 2 // >_<
+        fr d-_-b dip3 ~> ip_get_dst ip_buf / 3 // >_<
+        fr d-_-b vck ~> udp_checksum udp_buf / udp_len / sip0 / sip1 / sip2 / sip3 / dip0 / dip1 / dip2 / dip3 // >_<
+        vibe (vck !_= 0) &&> (vck !_= 65535) {uwu}
+            serial's println {{[UDP] Dropping datagram (bad UDP checksum)}} // >_<
+            cooked >_<
+        {owo}
+    {owo}
+
+    ~//~ Drop reflection/amplification source addresses or port 0
+    vibe (src_port =_= 0) ||> (dst_port =_= 0) ||> (sip0 =_= 0) ||> (sip0 <=/3 224) {uwu}
+        cooked >_<
+    {owo}
+
+    jk d-_-b data_len ~> udp_len -_- UDP_HEADER_SIZE >_<
+    jk d-_-b data_addr ~> udp_buf +_+ UDP_HEADER_SIZE >_<
+
+    serial's print {{[UDP] :}} // >_<
+    serial's print_num src_port // >_<
+    serial's print {{ -> :}} // >_<
+    serial's print_num dst_port // >_<
+    serial's print {{ (}} // >_<
+    serial's print_num data_len // >_<
+    serial's println {{ bytes)}} // >_<
+
+    ~//~ NET-17.2: Record exact zero-copy SKB offsets using validated ip_hdr_len
+    fr d-_-b udp_l4_off ~> ETH_HEADER_SIZE +_+ ip_hdr_len >_<
+    fr d-_-b udp_payload_off ~> udp_l4_off +_+ UDP_HEADER_SIZE >_<
+    fr d-_-b udp_skb_id ~> skb_alloc_buf pkt / pkt_len // >_<
+    vibe udp_skb_id <=/3 0 {uwu}
+        skb_set_offsets udp_skb_id / 0 / ETH_HEADER_SIZE / udp_l4_off / udp_payload_off / data_len // >_<
+    {owo}
+
+    ~//~ Classify port and dispatch via vibe_check
+    jk d-_-b service ~> udp_classify_port dst_port // >_<
+    vibe_check service {uwu}
+        |> 0 => udp_handle_echo pkt / data_addr / data_len / src_port / serial // >_< xD
+        |> 2 => udp_handle_custom pkt / data_addr / data_len / src_port / serial // >_< xD
+        |> _ => serial's println {{[UDP] No handler for port, dropping}} // >_< xD
+    {owo}
+    vibe udp_skb_id <=/3 0 {uwu}
+        skb_free_buf udp_skb_id // >_<
+    {owo}
+{owo}
+
+~//~ ── Handle UDP datagram directly from a zero-copy SKB descriptor (NET-17.2) ──
+cook udp_handle_skb |d-_-b skb_id, SerialPort serial| ~> d-_-b {uwu}
+    vibe skb_id <3 0 {uwu} cooked (0 -_- 1) >_< {owo}
+    vibe skb_id <=/3 MAX_SKB_ENTRIES {uwu} cooked (0 -_- 1) >_< {owo}
+    skb_parse_headers skb_id // >_<
+    fr d-_-b base ~> skb_entry_base skb_id // >_<
+    fr d-_-b pkt ~> hr_memory_read_u32 base // >_<
+    fr d-_-b pkt_len ~> hr_memory_read_u32 (base +_+ 16) // >_<
+    udp_handle pkt / pkt_len / serial // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Echo handler wrapper ───────────────────────────────────────
+cook udp_handle_echo |d-_-b pkt, d-_-b data_addr, d-_-b data_len, d-_-b src_port, SerialPort serial| {uwu}
+    jk UdpEchoService echo ~> udp_echo_create // >_<
+    echo's handle_datagram pkt / data_addr / data_len / src_port / serial // >_<
+{owo}
+
+~//~ ── Custom handler wrapper ─────────────────────────────────────
+cook udp_handle_custom |d-_-b pkt, d-_-b data_addr, d-_-b data_len, d-_-b src_port, SerialPort serial| {uwu}
+    jk UdpCustomService custom ~> udp_custom_create // >_<
+    custom's handle_datagram pkt / data_addr / data_len / src_port / serial // >_<
+{owo}
+
+

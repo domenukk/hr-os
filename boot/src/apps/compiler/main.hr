@@ -1,0 +1,73 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  main.hr — Compiler Entry Point and Orchestration
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax compiler's lexer >_<
+tax compiler's parser >_<
+tax compiler's ast >_<
+tax compiler's ir >_<
+tax compiler's codegen_aarch64 >_<
+tax compiler's codegen_x86 >_<
+
+cook compile_program_to_bytes |$_$ source, $_$ target| ~> [d-_-b] {uwu}
+    jk [Token] tokens ~> tokenize source // >_<
+    init_parser tokens // >_<
+    jk [d-_-b] stmts ~> parse_program // >_<
+    
+    lower_program stmts // >_<
+    
+    jk [d-_-b] raw_bytes ~> [0] >_<
+    withdraw raw_bytes // >_<
+    
+    vibe target =_= {{{aarch64}}} {uwu}
+        raw_bytes ~> codegen_aarch64 // >_<
+    {owo}
+    
+    vibe target =_= {{{x86_64}}} {uwu}
+        raw_bytes ~> codegen_x86 // >_<
+    {owo}
+    
+    vibe #raw_bytes =_= 0 {uwu}
+        cooked raw_bytes >_<
+    {owo}
+    
+    ~//~ Build HREXEC header
+    jk [d-_-b] image ~> [0] >_<
+    withdraw image // >_<
+    
+    ~//~ 1. Magic bytes "HR\0\0"
+    yeet image / 72 // >_<
+    yeet image / 82 // >_<
+    yeet image / 0 // >_<
+    yeet image / 0 // >_<
+    
+    ~//~ 2. Entry point offset (starts right after the 16-byte header, so offset 16)
+    pack_u32 image / 16 // >_<
+    
+    ~//~ 3. Code size (size of the raw machine code bytes)
+    pack_u32 image / #raw_bytes // >_<
+    
+    ~//~ 4. Flags (0 = normal userspace)
+    pack_u32 image / 0 // >_<
+    
+    ~//~ 5. Append raw machine code bytes
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b len ~> #raw_bytes >_<
+    doomscroll i <3 len {uwu}
+        yeet image / (raw_bytes @ i) // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    
+    cooked image >_<
+{owo}
+
+cook pack_u32 |[d-_-b] target, d-_-b val| {uwu}
+    jk d-_-b b0 ~> val &> 255 >_<
+    jk d-_-b b1 ~> (val <>> 8) &> 255 >_<
+    jk d-_-b b2 ~> (val <>> 16) &> 255 >_<
+    jk d-_-b b3 ~> (val <>> 24) &> 255 >_<
+    yeet target / b0 // >_<
+    yeet target / b1 // >_<
+    yeet target / b2 // >_<
+    yeet target / b3 // >_<
+{owo}

@@ -1,0 +1,201 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  calc.hr — Calculator app for HR-OS
+~//~  Crunch numbers with unhinged syntax.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+tax hal's canvas >_<
+tax hal's app >_<
+
+~//~ ── Factory ───────────────────────────────────────────────────
+cook calc_create || ~> Calculator {uwu}
+    cooked Calculator {|
+        current_val: 0,
+        stored_val: 0,
+        operator: OP_NONE,
+        input_mode: 0,
+        running: 1
+    |} >_<
+{owo}
+
+~//~ ── Scancode to digit (returns -1 if not a digit) ─────────────
+cook sc_to_digit |d-_-b sc| ~> d-_-b {uwu}
+    vibe sc =_= SC_1 {uwu} cooked 1 >_< {owo}
+    vibe sc =_= SC_2 {uwu} cooked 2 >_< {owo}
+    vibe sc =_= SC_3 {uwu} cooked 3 >_< {owo}
+    vibe sc =_= SC_4 {uwu} cooked 4 >_< {owo}
+    vibe sc =_= SC_5 {uwu} cooked 5 >_< {owo}
+    vibe sc =_= SC_6 {uwu} cooked 6 >_< {owo}
+    vibe sc =_= SC_7 {uwu} cooked 7 >_< {owo}
+    vibe sc =_= SC_8 {uwu} cooked 8 >_< {owo}
+    vibe sc =_= SC_9 {uwu} cooked 9 >_< {owo}
+    vibe sc =_= SC_0 {uwu} cooked 0 >_< {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Get operator symbol character ─────────────────────────────
+cook op_char |d-_-b op| ~> d-_-b {uwu}
+    vibe op =_= OP_ADD {uwu} cooked 43 >_< {owo}
+    vibe op =_= OP_SUB {uwu} cooked 45 >_< {owo}
+    vibe op =_= OP_MUL {uwu} cooked 42 >_< {owo}
+    vibe op =_= OP_DIV {uwu} cooked 47 >_< {owo}
+    cooked 32 >_<
+{owo}
+
+lock_in Calculator {uwu}
+    ~//~ Compute the result of stored_val OP current_val
+    cook compute |me| ~> d-_-b {uwu}
+        vibe my operator =_= OP_ADD {uwu}
+            cooked my stored_val +_+ my current_val >_<
+        {owo}
+        vibe my operator =_= OP_SUB {uwu}
+            cooked my stored_val -_- my current_val >_<
+        {owo}
+        vibe my operator =_= OP_MUL {uwu}
+            cooked my stored_val *_* my current_val >_<
+        {owo}
+        vibe my operator =_= OP_DIV {uwu}
+            vibe my current_val !_= 0 {uwu}
+                cooked my stored_val /_/ my current_val >_<
+            {owo}
+            cooked 0 >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Set the operator and prepare for next number
+    cook set_op |me, d-_-b op| {uwu}
+        vibe my operator !_= OP_NONE {uwu}
+            my stored_val ~> my compute // >_<
+        {owo} mid {uwu}
+            my stored_val ~> my current_val >_<
+        {owo}
+        my operator ~> op >_<
+        my current_val ~> 0 >_<
+        my input_mode ~> 0 >_<
+    {owo}
+
+    ~//~ Draw the calculator UI
+    cook render |me, Canvas display| {uwu}
+        display's clear COLOR_BG_BLUE // >_<
+
+        ~//~ Title bar
+        display's hline 0 / 0 / 80 / 32 / COLOR_CYAN // >_<
+        display's print 30 / 0 / {{HR-Calc v1.0}} / COLOR_YELLOW // >_<
+
+        ~//~ Box top
+        display's print 20 / 3 / {{+------------------------------------+}} / COLOR_WHITE // >_<
+        display's print 20 / 4 / {{|}} / COLOR_WHITE // >_<
+        display's print 57 / 4 / {{|}} / COLOR_WHITE // >_<
+
+        ~//~ Operator symbol
+        vibe my operator !_= OP_NONE {uwu}
+            display's putchar 22 / 4 / op_char my operator // / COLOR_CYAN // >_<
+        {owo}
+
+        ~//~ Current value display
+        display's print_num 24 / 4 / my current_val / COLOR_GREEN // >_<
+
+        ~//~ Stored value line
+        display's print 20 / 5 / {{|}} / COLOR_WHITE // >_<
+        display's print 57 / 5 / {{|}} / COLOR_WHITE // >_<
+        vibe my operator !_= OP_NONE {uwu}
+            display's print 22 / 5 / {{stored:}} / COLOR_DARK_GRAY // >_<
+            display's print_num 30 / 5 / my stored_val / COLOR_DARK_GRAY // >_<
+        {owo}
+
+        ~//~ Box bottom
+        display's print 20 / 6 / {{+------------------------------------+}} / COLOR_WHITE // >_<
+
+        ~//~ Result display
+        vibe my input_mode =_= 1 {uwu}
+            display's print 22 / 8 / {{Result:}} / COLOR_YELLOW // >_<
+            display's print_num 30 / 8 / my current_val / COLOR_GREEN // >_<
+        {owo}
+
+        ~//~ Instructions
+        display's print 20 / 11 / {{Keys: 0-9  +  -  *  /  Enter  ESC}} / COLOR_DARK_GRAY // >_<
+        display's print 20 / 12 / {{+ = SC_EQUAL key  - = SC_MINUS key}} / COLOR_DARK_GRAY // >_<
+        display's print 25 / 14 / {{Press ESC or Q to exit}} / COLOR_DARK_GRAY // >_<
+    {owo}
+{owo}
+
+lock_in Calculator's App {uwu}
+    ~//~ App entry: initialize display
+    cook on_start |me, VgaConsole display| {uwu}
+        my render display // >_<
+    {owo}
+
+    ~//~ App update: handle input, returns 1 to exit
+    cook on_update |me, VgaConsole display, Keyboard kb| ~> d-_-b {uwu}
+        jk d-_-b sc ~> kb's poll // >_<
+        vibe sc <3 0 {uwu}
+            cooked 0 >_<
+        {owo}
+
+        ~//~ ESC or Q to exit
+        vibe sc =_= SC_ESC ||> sc =_= SC_Q {uwu}
+            cooked 1 >_<
+        {owo}
+
+        ~//~ Digit keys
+        jk d-_-b digit ~> sc_to_digit sc // >_<
+        vibe digit <=/3 0 {uwu}
+            my current_val ~> my current_val *_* 10 +_+ digit >_<
+            my input_mode ~> 0 >_<
+            my render display // >_<
+            cooked 0 >_<
+        {owo}
+
+        ~//~ Enter key: compute result
+        vibe sc =_= SC_ENTER {uwu}
+            vibe my operator !_= OP_NONE {uwu}
+                my current_val ~> my compute // >_<
+                my operator ~> OP_NONE >_<
+                my stored_val ~> 0 >_<
+                my input_mode ~> 1 >_<
+            {owo}
+            my render display // >_<
+            cooked 0 >_<
+        {owo}
+
+        ~//~ Plus key (SC_EQUAL with shift would be +, but use SC_EQUAL)
+        vibe sc =_= SC_EQUAL {uwu}
+            my set_op OP_ADD // >_<
+            my render display // >_<
+            cooked 0 >_<
+        {owo}
+
+        ~//~ Minus key
+        vibe sc =_= SC_MINUS {uwu}
+            my set_op OP_SUB // >_<
+            my render display // >_<
+            cooked 0 >_<
+        {owo}
+
+
+        ~//~ Space key for multiply
+        vibe sc =_= SC_SPACE {uwu}
+            my set_op OP_MUL // >_<
+            my render display // >_<
+            cooked 0 >_<
+        {owo}
+
+        ~//~ Slash key for divide
+        vibe sc =_= SC_SLASH {uwu}
+            my set_op OP_DIV // >_<
+            my render display // >_<
+            cooked 0 >_<
+        {owo}
+
+        ~//~ Backspace to clear current input
+        vibe sc =_= SC_BKSP {uwu}
+            my current_val ~> my current_val /_/ 10 >_<
+            my render display // >_<
+            cooked 0 >_<
+        {owo}
+
+        cooked 0 >_<
+    {owo}
+{owo}

@@ -1,0 +1,296 @@
+~//~ ═══════════════════════════════════════════════════════════════════════════
+~//~  boot/src/kernel/rendezvous.hr — Fastpath Direct Switch Rendezvous IPC
+~//~  Collision-free slot probing, authenticated badge propagation (R9),
+~//~  priority-inheritance restoration on reply, and exit/port cleanup.
+~//~ ═══════════════════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+
+og d-_-b RNDV_OFF_SAVED_PRIO ~> 20 >_< ~//~ u32 in 4B pad between MSG_TYPE(16) and P0(24)
+
+cook rendezvous_init || {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_RENDEZVOUS_SLOTS {uwu}
+        fr d-_-b base ~> MEM_RENDEZVOUS_TABLE +_+ (i *_* RENDEZVOUS_ENTRY_SIZE) >_<
+        hr_memory_write_u32 (base +_+ RNDV_OFF_PORT_ID) / 0 // >_<
+        hr_memory_write_u32 (base +_+ RNDV_OFF_STATE) / RNDV_STATE_IDLE // >_<
+        hr_memory_write_u32 (base +_+ RNDV_OFF_SERVER_PID) / 0 // >_<
+        hr_memory_write_u32 (base +_+ RNDV_OFF_CLIENT_PID) / 0 // >_<
+        hr_memory_write_u32 (base +_+ RNDV_OFF_MSG_TYPE) / 0 // >_<
+        hr_memory_write_u32 (base +_+ RNDV_OFF_SAVED_PRIO) / PRIO_NORMAL // >_<
+        hr_memory_write_u64 (base +_+ RNDV_OFF_P0) / 0 // >_<
+        hr_memory_write_u64 (base +_+ RNDV_OFF_P1) / 0 // >_<
+        hr_memory_write_u64 (base +_+ RNDV_OFF_P2) / 0 // >_<
+        hr_memory_write_u64 (base +_+ RNDV_OFF_P3) / 0 // >_<
+        hr_memory_write_u32 (base +_+ RNDV_OFF_DONATED_TICKS) / 0 // >_<
+        hr_memory_write_u32 (base +_+ RNDV_OFF_CALL_COUNT) / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ Linear-probed lookup eliminating cross-port modulo collisions:
+~//~ returns existing active slot for port_id, or first IDLE slot if alloc_if_missing != 0.
+cook rendezvous_find_slot |d-_-b port_id, d-_-b alloc_if_missing| ~> d-_-b {uwu}
+    vibe port_id <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b start ~> port_id %_% MAX_RENDEZVOUS_SLOTS >_<
+    jk d-_-b free_base ~> 0 >_<
+    jk d-_-b step ~> 0 >_<
+    doomscroll step <3 MAX_RENDEZVOUS_SLOTS {uwu}
+        fr d-_-b idx ~> (start +_+ step) %_% MAX_RENDEZVOUS_SLOTS >_<
+        fr d-_-b base ~> MEM_RENDEZVOUS_TABLE +_+ (idx *_* RENDEZVOUS_ENTRY_SIZE) >_<
+        fr d-_-b st ~> hr_memory_read_u32 (base +_+ RNDV_OFF_STATE) // >_<
+        fr d-_-b pid ~> hr_memory_read_u32 (base +_+ RNDV_OFF_PORT_ID) // >_<
+        vibe (st !_= RNDV_STATE_IDLE) &&> (pid =_= port_id) {uwu}
+            cooked base >_<
+        {owo}
+        vibe (free_base =_= 0) &&> (st =_= RNDV_STATE_IDLE) {uwu}
+            vibe pid =_= port_id {uwu}
+                free_base ~> base >_<
+            {owo} hold alloc_if_missing !_= 0 {uwu}
+                free_base ~> base >_<
+            {owo}
+        {owo}
+        step ~> step +_+ 1 >_<
+    {owo}
+    cooked free_base >_<
+{owo}
+
+cook rendezvous_slot_base |d-_-b port_id| ~> d-_-b {uwu}
+    cooked rendezvous_find_slot port_id / 1 // >_<
+{owo}
+
+cook rendezvous_set_proc_state |d-_-b target_pid, d-_-b new_state| {uwu}
+    fr d-_-b pr_base ~> proc_find_base target_pid // >_<
+    vibe pr_base !_= 0 {uwu}
+        hr_memory_write_u32 (pr_base +_+ PROC_OFF_STATE) / new_state // >_<
+    {owo}
+{owo}
+
+cook rendezvous_donate_timeslice |d-_-b donor_pid, d-_-b recipient_pid, d-_-b rndv_base| ~> d-_-b {uwu}
+    vibe (donor_pid <=3 0) ||> (donor_pid <=/3 MAX_PROCS) ||> (recipient_pid <=3 0) ||> (recipient_pid <=/3 MAX_PROCS) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b donor_tf ~> MEM_TRAPFRAME_TABLE +_+ (donor_pid *_* TRAPFRAME_SIZE) >_<
+    fr d-_-b recip_tf ~> MEM_TRAPFRAME_TABLE +_+ (recipient_pid *_* TRAPFRAME_SIZE) >_<
+    fr d-_-b donor_prio ~> hr_memory_read_u32 (donor_tf +_+ TF_OFF_PRIO_DYNAMIC) // >_<
+    fr d-_-b recip_prio ~> hr_memory_read_u32 (recip_tf +_+ TF_OFF_PRIO_DYNAMIC) // >_<
+    hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_SAVED_PRIO) / recip_prio // >_<
+    vibe donor_prio <3 recip_prio {uwu}
+        hr_memory_write_u32 (recip_tf +_+ TF_OFF_PRIO_DYNAMIC) / donor_prio // >_<
+    {owo}
+    fr d-_-b donor_ticks ~> hr_memory_read_u32 (donor_tf +_+ TF_OFF_TICKS_LEFT) // >_<
+    fr d-_-b recip_ticks ~> hr_memory_read_u32 (recip_tf +_+ TF_OFF_TICKS_LEFT) // >_<
+    vibe donor_ticks </3 1 {uwu}
+        fr d-_-b donated ~> donor_ticks -_- 1 >_<
+        hr_memory_write_u32 (donor_tf +_+ TF_OFF_TICKS_LEFT) / 1 // >_<
+        hr_memory_write_u32 (recip_tf +_+ TF_OFF_TICKS_LEFT) / (recip_ticks +_+ donated) // >_<
+        hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_DONATED_TICKS) / donated // >_<
+        cooked donated >_<
+    {owo}
+    hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_DONATED_TICKS) / 0 // >_<
+    cooked 0 >_<
+{owo}
+
+cook rendezvous_restore_priority |d-_-b server_pid, d-_-b rndv_base| {uwu}
+    vibe (server_pid <=3 0) ||> (server_pid <=/3 MAX_PROCS) ||> (rndv_base =_= 0) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b srv_tf ~> MEM_TRAPFRAME_TABLE +_+ (server_pid *_* TRAPFRAME_SIZE) >_<
+    jk d-_-b orig_prio ~> hr_memory_read_u32 (rndv_base +_+ RNDV_OFF_SAVED_PRIO) // >_<
+    vibe (orig_prio <3 PRIO_REALTIME) ||> (orig_prio <=/3 PRIO_NUM_LEVELS) {uwu}
+        orig_prio ~> hr_memory_read_u32 (srv_tf +_+ TF_OFF_PRIO_CLASS) // >_<
+    {owo}
+    hr_memory_write_u32 (srv_tf +_+ TF_OFF_PRIO_DYNAMIC) / orig_prio // >_<
+    hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_DONATED_TICKS) / 0 // >_<
+{owo}
+
+cook rendezvous_direct_switch |d-_-b from_pid, d-_-b to_pid, d-_-b from_state| {uwu}
+    rendezvous_set_proc_state from_pid / from_state // >_<
+    rendezvous_set_proc_state to_pid / PROC_STATE_RUNNING // >_<
+    trapframe_restore to_pid // >_<
+{owo}
+
+~//~ Cleanup all rendezvous slots referencing an exiting/killed PID
+cook rendezvous_cleanup_pid |d-_-b dead_pid| {uwu}
+    vibe (dead_pid <=3 0) ||> (dead_pid <=/3 MAX_PROCS) {uwu}
+        cooked >_<
+    {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_RENDEZVOUS_SLOTS {uwu}
+        fr d-_-b base ~> MEM_RENDEZVOUS_TABLE +_+ (i *_* RENDEZVOUS_ENTRY_SIZE) >_<
+        fr d-_-b st ~> hr_memory_read_u32 (base +_+ RNDV_OFF_STATE) // >_<
+        vibe st !_= RNDV_STATE_IDLE {uwu}
+            fr d-_-b srv ~> hr_memory_read_u32 (base +_+ RNDV_OFF_SERVER_PID) // >_<
+            fr d-_-b cli ~> hr_memory_read_u32 (base +_+ RNDV_OFF_CLIENT_PID) // >_<
+            vibe srv =_= dead_pid {uwu}
+                vibe (cli </3 0) &&> (cli <3 MAX_PROCS) &&> (cli !_= dead_pid) {uwu}
+                    trapframe_set_reg cli / TF_OFF_RAX / ERR_EPIPE // >_<
+                    rendezvous_set_proc_state cli / PROC_STATE_READY // >_<
+                {owo}
+                hr_memory_write_u32 (base +_+ RNDV_OFF_PORT_ID) / 0 // >_<
+                hr_memory_write_u32 (base +_+ RNDV_OFF_STATE) / RNDV_STATE_IDLE // >_<
+                hr_memory_write_u32 (base +_+ RNDV_OFF_SERVER_PID) / 0 // >_<
+                hr_memory_write_u32 (base +_+ RNDV_OFF_CLIENT_PID) / 0 // >_<
+                hr_memory_write_u32 (base +_+ RNDV_OFF_DONATED_TICKS) / 0 // >_<
+            {owo} hold cli =_= dead_pid {uwu}
+                vibe (st =_= RNDV_STATE_ACTIVE_CALL) &&> (srv </3 0) &&> (srv <3 MAX_PROCS) {uwu}
+                    rendezvous_restore_priority srv / base // >_<
+                {owo}
+                hr_memory_write_u32 (base +_+ RNDV_OFF_STATE) / RNDV_STATE_IDLE // >_<
+                hr_memory_write_u32 (base +_+ RNDV_OFF_CLIENT_PID) / 0 // >_<
+                hr_memory_write_u32 (base +_+ RNDV_OFF_DONATED_TICKS) / 0 // >_<
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+cook sys_rendezvous_call |d-_-b client_pid, d-_-b port_id, d-_-b msg_type, d-_-b p0, d-_-b p1, d-_-b p2, d-_-b p3| ~> d-_-b {uwu}
+    vibe (client_pid <=3 0) ||> (client_pid <=/3 MAX_PROCS) ||> (port_id <=3 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b p_base ~> port_entry_addr port_id // >_<
+    vibe p_base =_= 0 {uwu} cooked ERR_EINVAL >_< {owo}
+    vibe (hr_memory_read_u32 (p_base +_+ PORT_OFF_STATE) //) !_= PORT_STATE_OPEN {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    vibe (port_lookup_cap_for_pid port_id / client_pid / RIGHT_WRITE //) =_= CAP_TOKEN_NONE {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    fr d-_-b auth_badge ~> port_get_auth_badge_for_pid port_id / client_pid / RIGHT_WRITE // >_<
+
+    fr d-_-b rndv_base ~> rendezvous_find_slot port_id / 1 // >_<
+    vibe rndv_base =_= 0 {uwu}
+        cooked ERR_EBUSY >_<
+    {owo}
+
+    fr d-_-b prev_port ~> hr_memory_read_u32 (rndv_base +_+ RNDV_OFF_PORT_ID) // >_<
+    fr d-_-b r_state ~> hr_memory_read_u32 (rndv_base +_+ RNDV_OFF_STATE) // >_<
+    vibe (r_state =_= RNDV_STATE_CLIENT_WAITING) ||> (r_state =_= RNDV_STATE_ACTIVE_CALL) {uwu}
+        cooked ERR_EBUSY >_<
+    {owo}
+    vibe (r_state =_= RNDV_STATE_SERVER_WAITING) &&> (prev_port !_= port_id) {uwu}
+        cooked ERR_EBUSY >_<
+    {owo}
+    hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_PORT_ID) / port_id // >_<
+    hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_CALL_COUNT) / ((hr_memory_read_u32 (rndv_base +_+ RNDV_OFF_CALL_COUNT) //) +_+ 1) // >_<
+    ~//~ Record kernel-authenticated client badge on port's badge register
+    hr_memory_write_u64 (MEM_PORT_LAST_BADGE +_+ (((port_id -_- 1) &> 1023) *_* 8)) / auth_badge // >_<
+
+    vibe (r_state =_= RNDV_STATE_SERVER_WAITING) &&> (prev_port =_= port_id) {uwu}
+        fr d-_-b server_pid ~> hr_memory_read_u32 (rndv_base +_+ RNDV_OFF_SERVER_PID) // >_<
+        vibe (server_pid <=3 0) ||> (server_pid <=/3 MAX_PROCS) {uwu}
+            cooked ERR_EPERM >_<
+        {owo}
+        hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_CLIENT_PID) / client_pid // >_<
+        hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_MSG_TYPE) / msg_type // >_<
+        hr_memory_write_u64 (rndv_base +_+ RNDV_OFF_P0) / p0 // >_<
+        hr_memory_write_u64 (rndv_base +_+ RNDV_OFF_P1) / p1 // >_<
+        hr_memory_write_u64 (rndv_base +_+ RNDV_OFF_P2) / p2 // >_<
+        hr_memory_write_u64 (rndv_base +_+ RNDV_OFF_P3) / p3 // >_<
+        hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_STATE) / RNDV_STATE_ACTIVE_CALL // >_<
+
+        ~//~ Deliver payload + authenticated caller PID (R8) + unforgeable 64-bit badge (R9)
+        trapframe_set_reg server_pid / TF_OFF_RAX / msg_type // >_<
+        trapframe_set_reg server_pid / TF_OFF_RBX / p0 // >_<
+        trapframe_set_reg server_pid / TF_OFF_RDX / p1 // >_<
+        trapframe_set_reg server_pid / TF_OFF_RSI / p2 // >_<
+        trapframe_set_reg server_pid / TF_OFF_RDI / p3 // >_<
+        trapframe_set_reg server_pid / TF_OFF_R8  / client_pid // >_<
+        trapframe_set_reg server_pid / TF_OFF_R9  / auth_badge // >_<
+
+        rendezvous_donate_timeslice client_pid / server_pid / rndv_base // >_<
+        rendezvous_direct_switch client_pid / server_pid / PROC_STATE_BLOCKED_CALL // >_<
+        cooked 0 >_<
+    {owo}
+
+    hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_CLIENT_PID) / client_pid // >_<
+    hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_MSG_TYPE) / msg_type // >_<
+    hr_memory_write_u64 (rndv_base +_+ RNDV_OFF_P0) / p0 // >_<
+    hr_memory_write_u64 (rndv_base +_+ RNDV_OFF_P1) / p1 // >_<
+    hr_memory_write_u64 (rndv_base +_+ RNDV_OFF_P2) / p2 // >_<
+    hr_memory_write_u64 (rndv_base +_+ RNDV_OFF_P3) / p3 // >_<
+    hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_STATE) / RNDV_STATE_CLIENT_WAITING // >_<
+    rendezvous_set_proc_state client_pid / PROC_STATE_BLOCKED_CALL // >_<
+    cooked 0 >_<
+{owo}
+
+cook sys_rendezvous_reply_recv |d-_-b server_pid, d-_-b port_id, d-_-b reply_client_pid, d-_-b reply_val0, d-_-b reply_val1, d-_-b reply_val2| ~> d-_-b {uwu}
+    vibe (server_pid <=3 0) ||> (server_pid <=/3 MAX_PROCS) ||> (port_id <=3 0) ||> (reply_client_pid <3 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b p_base ~> port_entry_addr port_id // >_<
+    vibe p_base =_= 0 {uwu} cooked ERR_EINVAL >_< {owo}
+    vibe (hr_memory_read_u32 (p_base +_+ PORT_OFF_STATE) //) !_= PORT_STATE_OPEN {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    vibe (hr_memory_read_u32 (p_base +_+ PORT_OFF_OWNER) //) !_= server_pid {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+
+    fr d-_-b rndv_base ~> rendezvous_find_slot port_id / 1 // >_<
+    vibe rndv_base =_= 0 {uwu}
+        cooked ERR_EBUSY >_<
+    {owo}
+
+    ~//~ Phase 1: Reply to active caller and restore donated priority!
+    vibe reply_client_pid </3 0 {uwu}
+        vibe reply_client_pid <=/3 MAX_PROCS {uwu}
+            cooked ERR_EINVAL >_<
+        {owo}
+        fr d-_-b cur_port ~> hr_memory_read_u32 (rndv_base +_+ RNDV_OFF_PORT_ID) // >_<
+        fr d-_-b cur_state ~> hr_memory_read_u32 (rndv_base +_+ RNDV_OFF_STATE) // >_<
+        fr d-_-b cur_cli ~> hr_memory_read_u32 (rndv_base +_+ RNDV_OFF_CLIENT_PID) // >_<
+        fr d-_-b cur_srv ~> hr_memory_read_u32 (rndv_base +_+ RNDV_OFF_SERVER_PID) // >_<
+        vibe (cur_port !_= port_id) ||> (cur_state !_= RNDV_STATE_ACTIVE_CALL) ||> (cur_cli !_= reply_client_pid) {uwu}
+            cooked ERR_EPERM >_<
+        {owo}
+        vibe (cur_srv !_= 0) &&> (cur_srv !_= server_pid) {uwu}
+            cooked ERR_EPERM >_<
+        {owo}
+        rendezvous_restore_priority server_pid / rndv_base // >_<
+        trapframe_set_reg reply_client_pid / TF_OFF_RAX / reply_val0 // >_<
+        trapframe_set_reg reply_client_pid / TF_OFF_RBX / reply_val1 // >_<
+        trapframe_set_reg reply_client_pid / TF_OFF_RDX / reply_val2 // >_<
+        rendezvous_set_proc_state reply_client_pid / PROC_STATE_READY // >_<
+        hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_STATE) / RNDV_STATE_IDLE // >_<
+        hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_CLIENT_PID) / 0 // >_<
+    {owo}
+
+    ~//~ Phase 2: Deliver already-queued client call with authenticated badge
+    fr d-_-b r_state ~> hr_memory_read_u32 (rndv_base +_+ RNDV_OFF_STATE) // >_<
+    fr d-_-b r_port ~> hr_memory_read_u32 (rndv_base +_+ RNDV_OFF_PORT_ID) // >_<
+    vibe (r_state =_= RNDV_STATE_CLIENT_WAITING) &&> (r_port =_= port_id) {uwu}
+        fr d-_-b waiting_client ~> hr_memory_read_u32 (rndv_base +_+ RNDV_OFF_CLIENT_PID) // >_<
+        vibe (waiting_client <=3 0) ||> (waiting_client <=/3 MAX_PROCS) {uwu}
+            cooked ERR_EPERM >_<
+        {owo}
+        fr d-_-b w_badge ~> port_get_auth_badge_for_pid port_id / waiting_client / RIGHT_WRITE // >_<
+        hr_memory_write_u64 (MEM_PORT_LAST_BADGE +_+ (((port_id -_- 1) &> 1023) *_* 8)) / w_badge // >_<
+        hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_SERVER_PID) / server_pid // >_<
+        hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_STATE) / RNDV_STATE_ACTIVE_CALL // >_<
+
+        trapframe_set_reg server_pid / TF_OFF_RAX / (hr_memory_read_u32 (rndv_base +_+ RNDV_OFF_MSG_TYPE) //) // >_<
+        trapframe_set_reg server_pid / TF_OFF_RBX / (hr_memory_read_u64 (rndv_base +_+ RNDV_OFF_P0) //) // >_<
+        trapframe_set_reg server_pid / TF_OFF_RDX / (hr_memory_read_u64 (rndv_base +_+ RNDV_OFF_P1) //) // >_<
+        trapframe_set_reg server_pid / TF_OFF_RSI / (hr_memory_read_u64 (rndv_base +_+ RNDV_OFF_P2) //) // >_<
+        trapframe_set_reg server_pid / TF_OFF_RDI / (hr_memory_read_u64 (rndv_base +_+ RNDV_OFF_P3) //) // >_<
+        trapframe_set_reg server_pid / TF_OFF_R8  / waiting_client // >_<
+        trapframe_set_reg server_pid / TF_OFF_R9  / w_badge // >_<
+
+        rendezvous_donate_timeslice waiting_client / server_pid / rndv_base // >_<
+        cooked waiting_client >_<
+    {owo}
+
+    hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_PORT_ID) / port_id // >_<
+    hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_SERVER_PID) / server_pid // >_<
+    hr_memory_write_u32 (rndv_base +_+ RNDV_OFF_STATE) / RNDV_STATE_SERVER_WAITING // >_<
+    vibe reply_client_pid </3 0 {uwu}
+        rendezvous_direct_switch server_pid / reply_client_pid / PROC_STATE_BLOCKED_RECV // >_<
+    {owo} mid {uwu}
+        rendezvous_set_proc_state server_pid / PROC_STATE_BLOCKED_RECV // >_<
+    {owo}
+    cooked 0 >_<
+{owo}

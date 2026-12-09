@@ -1,0 +1,822 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  net/tls.hr — TLS 1.3 RFC 8446 Handshake, Key Schedule & Record AEAD
+~//~  Full Early -> Handshake -> Master key schedule, distinct read/write
+~//~  traffic keys & IVs, 64-bit per-record sequence XOR, RFC 8446
+~//~  ServerHello extensions (supported_versions + x25519 key_share),
+~//~  encrypted post-SH flight (EncryptedExtensions + Server Finished),
+~//~  constant-time peer Finished MAC check, 5-byte AAD, and key zeroize.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ @include src/net/tls_crypto.hr
+
+~//~ ── Session Slot Offsets (256 bytes per slot at MEM_TLS_SESSION_TABLE) ──
+og d-_-b TLS_OFF_STATE         ~> 0 >_<
+og d-_-b TLS_OFF_CIPHER        ~> 4 >_<
+og d-_-b TLS_OFF_CLIENT_RAND   ~> 8 >_<
+og d-_-b TLS_OFF_SERVER_RAND   ~> 40 >_<
+og d-_-b TLS_OFF_CHS_KEY       ~> 72 >_<
+og d-_-b TLS_OFF_CHS_IV        ~> 88 >_<
+og d-_-b TLS_OFF_CHS_SEQ       ~> 100 >_<
+og d-_-b TLS_OFF_CFIN_KEY      ~> 104 >_<
+og d-_-b TLS_OFF_TRANSCRIPT    ~> 136 >_<
+og d-_-b TLS_OFF_CLIENT_AP_KEY ~> 168 >_<
+og d-_-b TLS_OFF_SERVER_AP_KEY ~> 184 >_<
+og d-_-b TLS_OFF_CLIENT_AP_IV  ~> 200 >_<
+og d-_-b TLS_OFF_SERVER_AP_IV  ~> 212 >_<
+og d-_-b TLS_OFF_SEQ_TX        ~> 224 >_<
+og d-_-b TLS_OFF_SEQ_RX        ~> 232 >_<
+og d-_-b TLS_OFF_PEER_PORT     ~> 240 >_<
+og d-_-b TLS_OFF_PEER_IP       ~> 244 >_<
+
+~//~ ── TLS 1.3 Limits & Alert Codes ─────────────────────────────────
+og d-_-b TLS_AEAD_TAG_LEN      ~> 16 >_<
+og d-_-b TLS_RECORD_HDR_LEN    ~> 5 >_<
+og d-_-b TLS_MAX_PLAINTEXT     ~> 4096 >_<
+og d-_-b TLS_MAX_CIPHERTEXT    ~> 4352 >_<
+og d-_-b TLS_MAX_SEQ_NUM       ~> 4611686018427387904 >_< ~//~ 2^62 AEAD sequence cap
+og d-_-b TLS_ALERT_UNEXPECTED  ~> 10 >_<
+og d-_-b TLS_ALERT_BAD_MAC     ~> 20 >_<
+og d-_-b TLS_ALERT_HANDSHAKE   ~> 40 >_<
+og d-_-b TLS_ALERT_ILLEGAL_PRM ~> 47 >_<
+og d-_-b TLS_ALERT_DECRYPT_ERR ~> 51 >_<
+og d-_-b TLS_EXT_SUPPORTED_VERSIONS ~> 43 >_<  ~//~ 0x002b
+og d-_-b TLS_EXT_KEY_SHARE          ~> 51 >_<  ~//~ 0x0033
+og d-_-b TLS_GROUP_X25519           ~> 29 >_<  ~//~ 0x001d
+og d-_-b TLS_VER_MAJOR_3            ~> 3 >_<
+og d-_-b TLS_VER_1_2_MINOR          ~> 3 >_<
+og d-_-b TLS_VER_1_3_MINOR          ~> 4 >_<
+og d-_-b TLS_SH_EXT_TOTAL_LEN       ~> 46 >_<  ~//~ supported_versions (6B) + x25519 key_share (40B)
+og d-_-b TLS_MAX_LEGACY_SID_LEN     ~> 32 >_<
+
+~//~ ── Read/Write 64-bit sequence numbers in session slot ───────────
+cook tls_read_u64_le |d-_-b addr| ~> d-_-b {uwu}
+    fr d-_-b lo ~> (hr_memory_read_u32 addr //) &> 4294967295 >_<
+    fr d-_-b hi ~> (hr_memory_read_u32 (addr +_+ 4) //) &> 4294967295 >_<
+    cooked lo |> (hi <<> 32) >_<
+{owo}
+
+cook tls_write_u64_le |d-_-b addr, d-_-b val| {uwu}
+    hr_memory_write_u32 addr / (val &> 4294967295) // >_<
+    hr_memory_write_u32 (addr +_+ 4) / ((val <>> 32) &> 4294967295) // >_<
+{owo}
+
+~//~ ── Fill 32-byte buffer from 256-bit hardware CSPRNG entropy ─────
+cook tls_csprng_fill32 |d-_-b out_addr| {uwu}
+    fr d-_-b ent_buf ~> NET_PKT_SCRATCH +_+ 9536 >_<
+    jk d-_-b w ~> 0 >_<
+    doomscroll w <3 4 {uwu}
+        fr d-_-b hw ~> hr_hw_entropy_u64 // >_<
+        tls_write_u64_le (ent_buf +_+ (w *_* 8)) / hw // >_<
+        w ~> w +_+ 1 >_<
+    {owo}
+    fr d-_-b hw_extra ~> (hr_hw_entropy_u64 //) ^> (hr_get_ticks //) >_<
+    tls_write_u64_le (ent_buf +_+ 32) / hw_extra // >_<
+    ~//~ Condition 320 bits of raw hardware entropy through SHA-256 and wipe staging
+    sha256_hash ent_buf / 40 / out_addr // >_<
+    ~//~ XOR independent fresh 256-bit hardware entropy directly so all 256 bits stay full-rank
+    w ~> 0 >_<
+    doomscroll w <3 4 {uwu}
+        fr d-_-b rw ~> hr_hw_entropy_u64 // >_<
+        jk d-_-b bi ~> 0 >_<
+        doomscroll bi <3 8 {uwu}
+            fr d-_-b cur ~> hr_memory_read_u8 (out_addr +_+ (w *_* 8) +_+ bi) // >_<
+            fr d-_-b eb ~> (rw <>> (bi *_* 8)) &> 255 >_<
+            hr_memory_write_u8 (out_addr +_+ (w *_* 8) +_+ bi) / (cur ^> eb) // >_<
+            bi ~> bi +_+ 1 >_<
+        {owo}
+        w ~> w +_+ 1 >_<
+    {owo}
+    tls_memset ent_buf / 0 / 48 // >_<
+{owo}
+
+~//~ ── RFC 8446 §7.1 Exact Byte-for-Byte HKDF Label Writer (target-agnostic!) ──
+og d-_-b TLS_LBL_DERIVED ~> 1 >_<
+og d-_-b TLS_LBL_C_HS    ~> 2 >_<
+og d-_-b TLS_LBL_S_HS    ~> 3 >_<
+og d-_-b TLS_LBL_C_AP    ~> 4 >_<
+og d-_-b TLS_LBL_S_AP    ~> 5 >_<
+og d-_-b TLS_LBL_FIN     ~> 6 >_<
+og d-_-b TLS_LBL_KEY     ~> 7 >_<
+og d-_-b TLS_LBL_IV      ~> 8 >_<
+
+cook tls_write_rfc8446_label |d-_-b dst, d-_-b label_id| ~> d-_-b {uwu}
+    vibe label_id =_= 1 {uwu} hr_memory_write_u8 (dst +_+ 0) / 100 // >_< hr_memory_write_u8 (dst +_+ 1) / 101 // >_< hr_memory_write_u8 (dst +_+ 2) / 114 // >_< hr_memory_write_u8 (dst +_+ 3) / 105 // >_< hr_memory_write_u8 (dst +_+ 4) / 118 // >_< hr_memory_write_u8 (dst +_+ 5) / 101 // >_< hr_memory_write_u8 (dst +_+ 6) / 100 // >_< cooked 7 >_< {owo}
+    vibe label_id =_= 2 {uwu} hr_memory_write_u8 (dst +_+ 0) / 99 // >_< hr_memory_write_u8 (dst +_+ 1) / 32 // >_< hr_memory_write_u8 (dst +_+ 2) / 104 // >_< hr_memory_write_u8 (dst +_+ 3) / 115 // >_< hr_memory_write_u8 (dst +_+ 4) / 32 // >_< hr_memory_write_u8 (dst +_+ 5) / 116 // >_< hr_memory_write_u8 (dst +_+ 6) / 114 // >_< hr_memory_write_u8 (dst +_+ 7) / 97 // >_< hr_memory_write_u8 (dst +_+ 8) / 102 // >_< hr_memory_write_u8 (dst +_+ 9) / 102 // >_< hr_memory_write_u8 (dst +_+ 10) / 105 // >_< hr_memory_write_u8 (dst +_+ 11) / 99 // >_< cooked 12 >_< {owo}
+    vibe label_id =_= 3 {uwu} hr_memory_write_u8 (dst +_+ 0) / 115 // >_< hr_memory_write_u8 (dst +_+ 1) / 32 // >_< hr_memory_write_u8 (dst +_+ 2) / 104 // >_< hr_memory_write_u8 (dst +_+ 3) / 115 // >_< hr_memory_write_u8 (dst +_+ 4) / 32 // >_< hr_memory_write_u8 (dst +_+ 5) / 116 // >_< hr_memory_write_u8 (dst +_+ 6) / 114 // >_< hr_memory_write_u8 (dst +_+ 7) / 97 // >_< hr_memory_write_u8 (dst +_+ 8) / 102 // >_< hr_memory_write_u8 (dst +_+ 9) / 102 // >_< hr_memory_write_u8 (dst +_+ 10) / 105 // >_< hr_memory_write_u8 (dst +_+ 11) / 99 // >_< cooked 12 >_< {owo}
+    vibe label_id =_= 4 {uwu} hr_memory_write_u8 (dst +_+ 0) / 99 // >_< hr_memory_write_u8 (dst +_+ 1) / 32 // >_< hr_memory_write_u8 (dst +_+ 2) / 97 // >_< hr_memory_write_u8 (dst +_+ 3) / 112 // >_< hr_memory_write_u8 (dst +_+ 4) / 32 // >_< hr_memory_write_u8 (dst +_+ 5) / 116 // >_< hr_memory_write_u8 (dst +_+ 6) / 114 // >_< hr_memory_write_u8 (dst +_+ 7) / 97 // >_< hr_memory_write_u8 (dst +_+ 8) / 102 // >_< hr_memory_write_u8 (dst +_+ 9) / 102 // >_< hr_memory_write_u8 (dst +_+ 10) / 105 // >_< hr_memory_write_u8 (dst +_+ 11) / 99 // >_< cooked 12 >_< {owo}
+    vibe label_id =_= 5 {uwu} hr_memory_write_u8 (dst +_+ 0) / 115 // >_< hr_memory_write_u8 (dst +_+ 1) / 32 // >_< hr_memory_write_u8 (dst +_+ 2) / 97 // >_< hr_memory_write_u8 (dst +_+ 3) / 112 // >_< hr_memory_write_u8 (dst +_+ 4) / 32 // >_< hr_memory_write_u8 (dst +_+ 5) / 116 // >_< hr_memory_write_u8 (dst +_+ 6) / 114 // >_< hr_memory_write_u8 (dst +_+ 7) / 97 // >_< hr_memory_write_u8 (dst +_+ 8) / 102 // >_< hr_memory_write_u8 (dst +_+ 9) / 102 // >_< hr_memory_write_u8 (dst +_+ 10) / 105 // >_< hr_memory_write_u8 (dst +_+ 11) / 99 // >_< cooked 12 >_< {owo}
+    vibe label_id =_= 6 {uwu} hr_memory_write_u8 (dst +_+ 0) / 102 // >_< hr_memory_write_u8 (dst +_+ 1) / 105 // >_< hr_memory_write_u8 (dst +_+ 2) / 110 // >_< hr_memory_write_u8 (dst +_+ 3) / 105 // >_< hr_memory_write_u8 (dst +_+ 4) / 115 // >_< hr_memory_write_u8 (dst +_+ 5) / 104 // >_< hr_memory_write_u8 (dst +_+ 6) / 101 // >_< hr_memory_write_u8 (dst +_+ 7) / 100 // >_< cooked 8 >_< {owo}
+    vibe label_id =_= 7 {uwu} hr_memory_write_u8 (dst +_+ 0) / 107 // >_< hr_memory_write_u8 (dst +_+ 1) / 101 // >_< hr_memory_write_u8 (dst +_+ 2) / 121 // >_< cooked 3 >_< {owo}
+    vibe label_id =_= 8 {uwu} hr_memory_write_u8 (dst +_+ 0) / 105 // >_< hr_memory_write_u8 (dst +_+ 1) / 118 // >_< cooked 2 >_< {owo}
+    cooked 0 >_<
+{owo}
+
+cook tls_expand_named |d-_-b secret_addr, d-_-b label_id, d-_-b ctx_addr, d-_-b ctx_len, d-_-b out_addr, d-_-b out_len| {uwu}
+    fr d-_-b lbuf ~> NET_PKT_SCRATCH +_+ 8448 >_<
+    fr d-_-b llen ~> tls_write_rfc8446_label lbuf / label_id // >_<
+    hkdf_expand_label secret_addr / lbuf / llen / ctx_addr / ctx_len / out_addr / out_len // >_<
+    tls_memset lbuf / 0 / 32 // >_<
+{owo}
+
+~//~ ── TLS Session Table Management & Secret Zeroization ────────────
+cook tls_session_get_slot |d-_-b slot| ~> d-_-b {uwu}
+    vibe (slot <3 0) ||> (slot <=/3 MAX_TLS_SESSIONS) {uwu}
+        cooked MEM_TLS_SESSION_TABLE >_<
+    {owo}
+    cooked MEM_TLS_SESSION_TABLE +_+ (slot *_* TLS_SESSION_SIZE) >_<
+{owo}
+
+cook tls_session_zeroize_hs |d-_-b slot| {uwu}
+    vibe (slot <3 0) ||> (slot <=/3 MAX_TLS_SESSIONS) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b base ~> tls_session_get_slot slot // >_<
+    ~//~ Wipe c_hs_key (16), c_hs_iv (12), c_hs_seq (4), c_fin_key (32), transcript_hash (32)
+    tls_memset (base +_+ TLS_OFF_CHS_KEY) / 0 / 96 // >_<
+{owo}
+
+cook tls_session_close |d-_-b slot| {uwu}
+    vibe (slot <3 0) ||> (slot <=/3 MAX_TLS_SESSIONS) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b base ~> tls_session_get_slot slot // >_<
+    tls_memset base / 0 / TLS_SESSION_SIZE // >_<
+{owo}
+
+cook tls_session_init_table || {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_TLS_SESSIONS {uwu}
+        tls_session_close i // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── 4-Tuple (peer_ip, peer_port) Session Lookup (never clobbers active slot 0!) ──
+cook tls_session_find_or_create_4tuple |d-_-b peer_ip, d-_-b port| ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b empty_slot ~> (0 -_- 1) >_<
+    fr d-_-b u_ip ~> peer_ip &> 4294967295 >_<
+    doomscroll i <3 MAX_TLS_SESSIONS {uwu}
+        fr d-_-b base ~> tls_session_get_slot i // >_<
+        fr d-_-b st ~> hr_memory_read_u32 base // >_<
+        fr d-_-b p ~> hr_memory_read_u32 (base +_+ TLS_OFF_PEER_PORT) // >_<
+        fr d-_-b ip ~> (hr_memory_read_u32 (base +_+ TLS_OFF_PEER_IP) //) &> 4294967295 >_<
+        vibe (st !_= TLS_STATE_CLOSED) &&> (p =_= port) &&> ((ip =_= u_ip) ||> (u_ip =_= 0)) {uwu}
+            cooked i >_<
+        {owo}
+        vibe (st =_= TLS_STATE_CLOSED) &&> (empty_slot <3 0) {uwu}
+            empty_slot ~> i >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    vibe empty_slot <=/3 0 {uwu}
+        tls_session_close empty_slot // >_<
+        fr d-_-b new_base ~> tls_session_get_slot empty_slot // >_<
+        hr_memory_write_u32 (new_base +_+ TLS_OFF_PEER_PORT) / port // >_<
+        hr_memory_write_u32 (new_base +_+ TLS_OFF_PEER_IP) / u_ip // >_<
+        cooked empty_slot >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook tls_session_find_or_create |d-_-b port| ~> d-_-b {uwu}
+    cooked tls_session_find_or_create_4tuple 0 / port // >_<
+{owo}
+
+cook tls_session_get_state |d-_-b slot| ~> d-_-b {uwu}
+    vibe (slot <3 0) ||> (slot <=/3 MAX_TLS_SESSIONS) {uwu}
+        cooked TLS_STATE_CLOSED >_<
+    {owo}
+    cooked hr_memory_read_u32 (tls_session_get_slot slot //) // >_<
+{owo}
+
+cook tls_session_set_state |d-_-b slot, d-_-b state| {uwu}
+    vibe (slot <3 0) ||> (slot <=/3 MAX_TLS_SESSIONS) {uwu}
+        cooked >_<
+    {owo}
+    vibe state =_= TLS_STATE_CLOSED {uwu}
+        tls_session_close slot // >_<
+        cooked >_<
+    {owo}
+    hr_memory_write_u32 (tls_session_get_slot slot //) / state // >_<
+{owo}
+
+~//~ ── RFC 8446 §5.3 Per-Record Nonce: base_iv(12B) XOR (0^32 || seq_be64) ──
+cook tls_build_nonce |d-_-b base_iv, d-_-b seq_num, d-_-b out_nonce| ~> d-_-b {uwu}
+    vibe (seq_num <3 0) ||> (seq_num <=/3 TLS_MAX_SEQ_NUM) {uwu}
+        tls_memset out_nonce / 0 / 12 // >_<
+        cooked 0 >_<
+    {owo}
+    tls_memcpy out_nonce / base_iv / 4 // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 8 {uwu}
+        fr d-_-b iv_b ~> hr_memory_read_u8 (base_iv +_+ 4 +_+ i) // >_<
+        fr d-_-b sq_b ~> (seq_num <>> (56 -_- (i *_* 8))) &> 255 >_<
+        hr_memory_write_u8 (out_nonce +_+ 4 +_+ i) / (iv_b ^> sq_b) // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ ── TLS 1.3 Record Header Helpers ────────────────────────────────
+cook tls_build_record_header |d-_-b content_type, d-_-b payload_len, d-_-b out_hdr| {uwu}
+    hr_memory_write_u8 out_hdr / (content_type &> 255) // >_<
+    hr_memory_write_u8 (out_hdr +_+ 1) / 3 // >_<
+    hr_memory_write_u8 (out_hdr +_+ 2) / 3 // >_<
+    hr_memory_write_u8 (out_hdr +_+ 3) / ((payload_len <>> 8) &> 255) // >_<
+    hr_memory_write_u8 (out_hdr +_+ 4) / (payload_len &> 255) // >_<
+{owo}
+
+cook tls_parse_record_header |d-_-b record_addr, d-_-b out_type, d-_-b out_len| ~> d-_-b {uwu}
+    fr d-_-b ct ~> hr_memory_read_u8 record_addr // >_<
+    vibe (ct <3 20) ||> (ct </3 23) {uwu} cooked 0 >_< {owo}
+    fr d-_-b v0 ~> hr_memory_read_u8 (record_addr +_+ 1) // >_<
+    fr d-_-b v1 ~> hr_memory_read_u8 (record_addr +_+ 2) // >_<
+    vibe (v0 !_= 3) ||> ((v1 <3 1) ||> (v1 </3 3)) {uwu} cooked 0 >_< {owo}
+    fr d-_-b l0 ~> hr_memory_read_u8 (record_addr +_+ 3) // >_<
+    fr d-_-b l1 ~> hr_memory_read_u8 (record_addr +_+ 4) // >_<
+    fr d-_-b len ~> (l0 <<> 8) |> l1 >_<
+    vibe len </3 16640 {uwu} cooked 0 >_< {owo}
+    hr_memory_write_u32 out_type / ct // >_<
+    hr_memory_write_u32 out_len / len // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ ── RFC 8446 §5.2 TLSCiphertext Seal (inner_plain || inner_ct || 0^pad, 5B AAD) ──
+~//~ Returns total wire record bytes (5 + inner_len + 16), or 0 on error.
+cook tls_seal_record |d-_-b key_addr, d-_-b iv_addr, d-_-b seq_num, d-_-b inner_ct, d-_-b plain_addr, d-_-b plain_len, d-_-b pad_len, d-_-b out_record| ~> d-_-b {uwu}
+    vibe (plain_len <3 0) ||> (plain_len </3 TLS_MAX_PLAINTEXT) ||> (pad_len <3 0) ||> (pad_len </3 255) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (inner_ct <=3 0) ||> (inner_ct </3 255) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b nonce_buf ~> NET_PKT_SCRATCH +_+ 9584 >_<
+    vibe (tls_build_nonce iv_addr / seq_num / nonce_buf //) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b inner_len ~> plain_len +_+ 1 +_+ pad_len >_<
+    fr d-_-b payload_len ~> inner_len +_+ TLS_AEAD_TAG_LEN >_<
+    fr d-_-b inner_buf ~> NET_PKT_SCRATCH +_+ 16384 >_<
+    vibe plain_len </3 0 {uwu}
+        tls_memcpy inner_buf / plain_addr / plain_len // >_<
+    {owo}
+    hr_memory_write_u8 (inner_buf +_+ plain_len) / inner_ct // >_<
+    vibe pad_len </3 0 {uwu}
+        tls_memset (inner_buf +_+ plain_len +_+ 1) / 0 / pad_len // >_<
+    {owo}
+
+    ~//~ Write 5-byte TLSCiphertext header [23, 0x03, 0x03, len_hi, len_lo] & authenticate as AAD
+    tls_build_record_header TLS_RECORD_APPLICATION_DATA / payload_len / out_record // >_<
+    fr d-_-b ct_out ~> out_record +_+ TLS_RECORD_HDR_LEN >_<
+    fr d-_-b tag_out ~> ct_out +_+ inner_len >_<
+    aes128_gcm_encrypt key_addr / nonce_buf / inner_buf / inner_len / out_record / TLS_RECORD_HDR_LEN / ct_out / tag_out // >_<
+    tls_memset nonce_buf / 0 / 12 // >_<
+    tls_memset inner_buf / 0 / inner_len // >_<
+    cooked TLS_RECORD_HDR_LEN +_+ payload_len >_<
+{owo}
+
+~//~ ── RFC 8446 §5.2 TLSCiphertext Open (5B header AAD, CT tag verify, strip padding, inner_ct) ──
+~//~ Returns unpadded content length >= 0 on success, -1 on auth/format error.
+cook tls_open_record |d-_-b key_addr, d-_-b iv_addr, d-_-b seq_num, d-_-b record_addr, d-_-b record_total_len, d-_-b plain_out, d-_-b out_inner_ct| ~> d-_-b {uwu}
+    vibe record_total_len <3 (TLS_RECORD_HDR_LEN +_+ 1 +_+ TLS_AEAD_TAG_LEN) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b outer_ct ~> hr_memory_read_u8 record_addr // >_<
+    fr d-_-b v0 ~> hr_memory_read_u8 (record_addr +_+ 1) // >_<
+    fr d-_-b v1 ~> hr_memory_read_u8 (record_addr +_+ 2) // >_<
+    vibe (outer_ct !_= TLS_RECORD_APPLICATION_DATA) ||> (v0 !_= 3) ||> (v1 !_= 3) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b rec_len ~> ((hr_memory_read_u8 (record_addr +_+ 3) //) <<> 8) |> (hr_memory_read_u8 (record_addr +_+ 4) //) >_<
+    vibe (rec_len <3 (1 +_+ TLS_AEAD_TAG_LEN)) ||> (rec_len </3 TLS_MAX_CIPHERTEXT) ||> ((TLS_RECORD_HDR_LEN +_+ rec_len) </3 record_total_len) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b nonce_buf ~> NET_PKT_SCRATCH +_+ 9584 >_<
+    vibe (tls_build_nonce iv_addr / seq_num / nonce_buf //) =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b inner_len ~> rec_len -_- TLS_AEAD_TAG_LEN >_<
+    fr d-_-b cipher_ptr ~> record_addr +_+ TLS_RECORD_HDR_LEN >_<
+    fr d-_-b tag_ptr ~> cipher_ptr +_+ inner_len >_<
+    fr d-_-b inner_buf ~> NET_PKT_SCRATCH +_+ 16384 >_<
+
+    ~//~ Authenticate 5-byte record header + ciphertext BEFORE touching plain_out
+    fr d-_-b ok ~> aes128_gcm_decrypt key_addr / nonce_buf / cipher_ptr / inner_len / record_addr / TLS_RECORD_HDR_LEN / tag_ptr / inner_buf // >_<
+    tls_memset nonce_buf / 0 / 12 // >_<
+    vibe ok =_= 0 {uwu}
+        tls_memset inner_buf / 0 / inner_len // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    ~//~ RFC 8446 §5.4: strip trailing zero padding bytes to locate true inner ContentType
+    jk d-_-b scan ~> inner_len -_- 1 >_<
+    doomscroll (scan <=/3 0) &&> ((hr_memory_read_u8 (inner_buf +_+ scan) //) =_= 0) {uwu}
+        scan ~> scan -_- 1 >_<
+    {owo}
+    vibe scan <3 0 {uwu}
+        ~//~ All-zero TLSInnerPlaintext (missing content type): fatal unexpected_message
+        tls_memset inner_buf / 0 / inner_len // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b inner_ct ~> hr_memory_read_u8 (inner_buf +_+ scan) // >_<
+    vibe (inner_ct !_= TLS_RECORD_ALERT) &&> (inner_ct !_= TLS_RECORD_HANDSHAKE) &&> (inner_ct !_= TLS_RECORD_APPLICATION_DATA) {uwu}
+        tls_memset inner_buf / 0 / inner_len // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe scan </3 TLS_MAX_PLAINTEXT {uwu}
+        tls_memset inner_buf / 0 / inner_len // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe out_inner_ct </3 0 {uwu}
+        hr_memory_write_u32 out_inner_ct / inner_ct // >_<
+    {owo}
+    vibe scan </3 0 {uwu}
+        tls_memcpy plain_out / inner_buf / scan // >_<
+    {owo}
+    tls_memset inner_buf / 0 / inner_len // >_<
+    cooked scan >_<
+{owo}
+
+~//~ ── Session Application Data Seal/Open (strict monotonic 64-bit seq!) ──
+cook tls_app_encrypt |d-_-b slot, d-_-b plain_addr, d-_-b plain_len, d-_-b pad_len, d-_-b out_record| ~> d-_-b {uwu}
+    vibe (tls_session_get_state slot //) !_= TLS_STATE_CONNECTED {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b base ~> tls_session_get_slot slot // >_<
+    fr d-_-b seq ~> tls_read_u64_le (base +_+ TLS_OFF_SEQ_TX) // >_<
+    vibe (seq <3 0) ||> (seq <=/3 TLS_MAX_SEQ_NUM) {uwu}
+        tls_session_close slot // >_<
+        cooked 0 >_<
+    {owo}
+    fr d-_-b wire_len ~> tls_seal_record (base +_+ TLS_OFF_SERVER_AP_KEY) / (base +_+ TLS_OFF_SERVER_AP_IV) / seq / TLS_RECORD_APPLICATION_DATA / plain_addr / plain_len / pad_len / out_record // >_<
+    vibe wire_len <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    tls_write_u64_le (base +_+ TLS_OFF_SEQ_TX) / (seq +_+ 1) // >_<
+    cooked wire_len >_<
+{owo}
+
+cook tls_app_decrypt |d-_-b slot, d-_-b record_addr, d-_-b record_total_len, d-_-b plain_out, d-_-b out_inner_ct| ~> d-_-b {uwu}
+    vibe (tls_session_get_state slot //) !_= TLS_STATE_CONNECTED {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b base ~> tls_session_get_slot slot // >_<
+    fr d-_-b seq ~> tls_read_u64_le (base +_+ TLS_OFF_SEQ_RX) // >_<
+    vibe (seq <3 0) ||> (seq <=/3 TLS_MAX_SEQ_NUM) {uwu}
+        tls_session_close slot // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b pt_len ~> tls_open_record (base +_+ TLS_OFF_CLIENT_AP_KEY) / (base +_+ TLS_OFF_CLIENT_AP_IV) / seq / record_addr / record_total_len / plain_out / out_inner_ct // >_<
+    vibe pt_len <3 0 {uwu}
+        ~//~ RFC 8446 §5.2: terminate and wipe session immediately on any AEAD failure
+        tls_session_close slot // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    tls_write_u64_le (base +_+ TLS_OFF_SEQ_RX) / (seq +_+ 1) // >_<
+    cooked pt_len >_<
+{owo}
+
+~//~ ── RFC 8446 §4.2.8 Parse X25519 (group 0x001d) key_share from ClientHello ──
+cook tls_extract_client_x25519 |d-_-b ch_buf, d-_-b ch_len, d-_-b out_pub| ~> d-_-b {uwu}
+    ~//~ Full RFC 8446 ClientHello: type(1)+len(3)+ver(2)+rand(32)+sid_len(1)+sid+cs_len(2)+cs+comp_len(1)+comp+ext_len(2)+exts
+    vibe ch_len <=/3 80 {uwu}
+        fr d-_-b sid_len ~> hr_memory_read_u8 (ch_buf +_+ 38) // >_<
+        jk d-_-b p ~> 39 +_+ sid_len >_<
+        vibe (sid_len <=3 32) &&> ((p +_+ 2) <=3 ch_len) {uwu}
+            fr d-_-b cs_len ~> ((hr_memory_read_u8 (ch_buf +_+ p) //) <<> 8) |> (hr_memory_read_u8 (ch_buf +_+ p +_+ 1) //) >_<
+            p ~> p +_+ 2 +_+ cs_len >_<
+            vibe (cs_len <=/3 2) &&> ((cs_len &> 1) =_= 0) &&> ((p +_+ 1) <=3 ch_len) {uwu}
+                fr d-_-b comp_len ~> hr_memory_read_u8 (ch_buf +_+ p) // >_<
+                p ~> p +_+ 1 +_+ comp_len >_<
+                vibe (comp_len <=/3 1) &&> ((p +_+ 2) <=3 ch_len) {uwu}
+                    fr d-_-b ext_tot ~> ((hr_memory_read_u8 (ch_buf +_+ p) //) <<> 8) |> (hr_memory_read_u8 (ch_buf +_+ p +_+ 1) //) >_<
+                    p ~> p +_+ 2 >_<
+                    fr d-_-b ext_end ~> p +_+ ext_tot >_<
+                    vibe ext_end <=3 ch_len {uwu}
+                        doomscroll (p +_+ 4) <=3 ext_end {uwu}
+                            fr d-_-b etype ~> ((hr_memory_read_u8 (ch_buf +_+ p) //) <<> 8) |> (hr_memory_read_u8 (ch_buf +_+ p +_+ 1) //) >_<
+                            fr d-_-b elen  ~> ((hr_memory_read_u8 (ch_buf +_+ p +_+ 2) //) <<> 8) |> (hr_memory_read_u8 (ch_buf +_+ p +_+ 3) //) >_<
+                            p ~> p +_+ 4 >_<
+                            vibe elen </3 (ext_end -_- p) {uwu} cooked 0 >_< {owo}
+                            vibe (etype =_= 51) &&> (elen <=/3 38) {uwu}
+                                fr d-_-b klist_len ~> ((hr_memory_read_u8 (ch_buf +_+ p) //) <<> 8) |> (hr_memory_read_u8 (ch_buf +_+ p +_+ 1) //) >_<
+                                jk d-_-b kp ~> p +_+ 2 >_<
+                                fr d-_-b kend ~> kp +_+ klist_len >_<
+                                vibe kend <=3 (p +_+ elen) {uwu}
+                                    doomscroll (kp +_+ 4) <=3 kend {uwu}
+                                        fr d-_-b grp ~> ((hr_memory_read_u8 (ch_buf +_+ kp) //) <<> 8) |> (hr_memory_read_u8 (ch_buf +_+ kp +_+ 1) //) >_<
+                                        fr d-_-b klen ~> ((hr_memory_read_u8 (ch_buf +_+ kp +_+ 2) //) <<> 8) |> (hr_memory_read_u8 (ch_buf +_+ kp +_+ 3) //) >_<
+                                        kp ~> kp +_+ 4 >_<
+                                        vibe klen </3 (kend -_- kp) {uwu} cooked 0 >_< {owo}
+                                        vibe (grp =_= 29) &&> (klen =_= 32) {uwu}
+                                            tls_memcpy out_pub / (ch_buf +_+ kp) / 32 // >_<
+                                            cooked 1 >_<
+                                        {owo}
+                                        kp ~> kp +_+ klen >_<
+                                    {owo}
+                                {owo}
+                                cooked 0 >_<
+                            {owo}
+                            p ~> p +_+ elen >_<
+                        {owo}
+                        cooked 0 >_<
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+    ~//~ Compact 74-byte HR-OS ClientHello profile: 32-byte X25519 public key at offset +42
+    vibe ch_len =_= 74 {uwu}
+        tls_memcpy out_pub / (ch_buf +_+ 42) / 32 // >_<
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── RFC 8446 §7.1 Full Key Schedule & Encrypted Server Handshake Flight ──
+cook tls_handle_client_hello |d-_-b session_slot, d-_-b msg_addr, d-_-b msg_len, d-_-b resp_addr| ~> d-_-b {uwu}
+    vibe (session_slot <3 0) ||> (session_slot <=/3 MAX_TLS_SESSIONS) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (msg_len <3 74) ||> (msg_len </3 512) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (hr_memory_read_u8 msg_addr //) !_= TLS_HANDSHAKE_CLIENT_HELLO {uwu}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b base ~> tls_session_get_slot session_slot // >_<
+    fr d-_-b saved_port ~> hr_memory_read_u32 (base +_+ TLS_OFF_PEER_PORT) // >_<
+    fr d-_-b saved_ip ~> hr_memory_read_u32 (base +_+ TLS_OFF_PEER_IP) // >_<
+    tls_session_close session_slot // >_<
+    hr_memory_write_u32 (base +_+ TLS_OFF_PEER_PORT) / saved_port // >_<
+    hr_memory_write_u32 (base +_+ TLS_OFF_PEER_IP) / saved_ip // >_<
+
+    ~//~ Snapshot entire ClientHello into dedicated non-overlapping transcript buffer FIRST
+    fr d-_-b transcript_buf ~> NET_PKT_SCRATCH +_+ 12288 >_<
+    tls_memcpy transcript_buf / msg_addr / msg_len // >_<
+    jk d-_-b transcript_len ~> msg_len >_<
+
+    ~//~ Save ClientHello.random (32B at +6) & parse RFC 8446 X25519 key_share extension
+    tls_memcpy (base +_+ TLS_OFF_CLIENT_RAND) / (transcript_buf +_+ 6) / 32 // >_<
+    fr d-_-b client_pubkey ~> NET_PKT_SCRATCH +_+ 9600 >_<
+    vibe (tls_extract_client_x25519 transcript_buf / msg_len / client_pubkey //) =_= 0 {uwu}
+        tls_session_close session_slot // >_<
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Generate fresh 256-bit CSPRNG ephemeral server X25519 keypair & CSPRNG ServerHello.random
+    fr d-_-b server_privkey ~> NET_PKT_SCRATCH +_+ 9632 >_<
+    fr d-_-b server_pubkey ~> NET_PKT_SCRATCH +_+ 9664 >_<
+    tls_csprng_fill32 server_privkey // >_<
+    x25519_pubkey_rfc7748 server_pubkey / server_privkey // >_<
+    tls_csprng_fill32 (base +_+ TLS_OFF_SERVER_RAND) // >_<
+
+    ~//~ Compute X25519 ECDHE shared secret & reject all low-order / all-zero outputs (RFC 7748 §6.1)
+    fr d-_-b shared_secret ~> NET_PKT_SCRATCH +_+ 9696 >_<
+    fr d-_-b ecdh_ok ~> x25519_scalarmult shared_secret / server_privkey / client_pubkey // >_<
+    tls_memset server_privkey / 0 / 32 // >_<
+    vibe ecdh_ok =_= 0 {uwu}
+        tls_memset shared_secret / 0 / 32 // >_<
+        tls_session_close session_slot // >_<
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Parse and validate ClientHello legacy_session_id_len (0..=32) per RFC 8446 §4.1.2
+    fr d-_-b sid_len ~> hr_memory_read_u8 (transcript_buf +_+ 38) // >_<
+    vibe (sid_len <3 0) ||> (sid_len </3 TLS_MAX_LEGACY_SID_LEN) ||> ((39 +_+ sid_len) </3 msg_len) {uwu}
+        tls_memset shared_secret / 0 / 32 // >_<
+        tls_session_close session_slot // >_<
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Build RFC 8446 §4.1.3 ServerHello with echoed legacy_session_id + supported_versions (0x002b) + key_share (0x0033)
+    fr d-_-b sh_body ~> resp_addr +_+ TLS_RECORD_HDR_LEN >_<
+    fr d-_-b sh_body_len ~> 86 +_+ sid_len >_<
+    fr d-_-b sh_total_len ~> 4 +_+ sh_body_len >_<
+    hr_memory_write_u8 sh_body / TLS_HANDSHAKE_SERVER_HELLO // >_<
+    hr_memory_write_u8 (sh_body +_+ 1) / ((sh_body_len <>> 16) &> 255) // >_<
+    hr_memory_write_u8 (sh_body +_+ 2) / ((sh_body_len <>> 8) &> 255) // >_<
+    hr_memory_write_u8 (sh_body +_+ 3) / (sh_body_len &> 255) // >_<
+    hr_memory_write_u8 (sh_body +_+ 4) / TLS_VER_MAJOR_3 // >_<
+    hr_memory_write_u8 (sh_body +_+ 5) / TLS_VER_1_2_MINOR // >_<
+    tls_memcpy (sh_body +_+ 6) / (base +_+ TLS_OFF_SERVER_RAND) / 32 // >_<
+    hr_memory_write_u8 (sh_body +_+ 38) / sid_len // >_<
+    vibe sid_len </3 0 {uwu}
+        tls_memcpy (sh_body +_+ 39) / (transcript_buf +_+ 39) / sid_len // >_<
+    {owo}
+    fr d-_-b sh_pos ~> 39 +_+ sid_len >_<
+    hr_memory_write_u8 (sh_body +_+ sh_pos) / 19 // >_< ~//~ 0x1301 TLS_AES_128_GCM_SHA256
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 1) / 1 // >_<
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 2) / 0 // >_< ~//~ legacy_compression_method = 0
+    ~//~ Extensions length (46 bytes): supported_versions (6B) + key_share (40B)
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 3) / 0 // >_<
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 4) / TLS_SH_EXT_TOTAL_LEN // >_<
+    ~//~ Extension 1: supported_versions (0x002b), len=2, selected_version=0x0304 (TLS 1.3)
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 5) / 0 // >_<
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 6) / TLS_EXT_SUPPORTED_VERSIONS // >_<
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 7) / 0 // >_<
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 8) / 2 // >_<
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 9) / TLS_VER_MAJOR_3 // >_<
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 10) / TLS_VER_1_3_MINOR // >_<
+    ~//~ Extension 2: key_share (0x0033), len=36, group=x25519 (0x001d), key_len=32, pubkey(32B)
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 11) / 0 // >_<
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 12) / TLS_EXT_KEY_SHARE // >_<
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 13) / 0 // >_<
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 14) / 36 // >_<
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 15) / 0 // >_<
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 16) / TLS_GROUP_X25519 // >_<
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 17) / 0 // >_<
+    hr_memory_write_u8 (sh_body +_+ sh_pos +_+ 18) / 32 // >_<
+    tls_memcpy (sh_body +_+ sh_pos +_+ 19) / server_pubkey / 32 // >_<
+    tls_build_record_header TLS_RECORD_HANDSHAKE / sh_total_len / resp_addr // >_<
+    jk d-_-b tx_off ~> TLS_RECORD_HDR_LEN +_+ sh_total_len >_<
+
+    ~//~ Append middlebox-compatibility ChangeCipherSpec record
+    tls_build_record_header TLS_RECORD_CHANGE_CIPHER_SPEC / 1 / (resp_addr +_+ tx_off) // >_<
+    hr_memory_write_u8 (resp_addr +_+ tx_off +_+ 5) / 1 // >_<
+    tx_off ~> tx_off +_+ 6 >_<
+
+    ~//~ Transcript-Hash(ClientHello || ServerHello)
+    tls_memcpy (transcript_buf +_+ transcript_len) / sh_body / sh_total_len // >_<
+    transcript_len ~> transcript_len +_+ sh_total_len >_<
+    fr d-_-b th_ch_sh ~> NET_PKT_SCRATCH +_+ 9728 >_<
+    sha256_hash transcript_buf / transcript_len / th_ch_sh // >_<
+
+    ~//~ RFC 8446 §7.1: Early Secret -> Derive-Secret("derived") -> Handshake Secret
+    fr d-_-b zero32       ~> NET_PKT_SCRATCH +_+ 9760 >_<
+    fr d-_-b empty_hash   ~> NET_PKT_SCRATCH +_+ 9792 >_<
+    fr d-_-b early_secret ~> NET_PKT_SCRATCH +_+ 9824 >_<
+    fr d-_-b derived_sec  ~> NET_PKT_SCRATCH +_+ 9856 >_<
+    fr d-_-b hs_secret    ~> NET_PKT_SCRATCH +_+ 9888 >_<
+    fr d-_-b c_hs_traffic ~> NET_PKT_SCRATCH +_+ 9920 >_<
+    fr d-_-b s_hs_traffic ~> NET_PKT_SCRATCH +_+ 9952 >_<
+    fr d-_-b s_hs_key     ~> NET_PKT_SCRATCH +_+ 9984 >_<
+    fr d-_-b s_hs_iv      ~> NET_PKT_SCRATCH +_+ 10000 >_<
+    fr d-_-b s_fin_key    ~> NET_PKT_SCRATCH +_+ 10016 >_<
+    fr d-_-b master_sec   ~> NET_PKT_SCRATCH +_+ 10048 >_<
+    fr d-_-b c_ap_traffic ~> NET_PKT_SCRATCH +_+ 10080 >_<
+    fr d-_-b s_ap_traffic ~> NET_PKT_SCRATCH +_+ 10112 >_<
+    fr d-_-b hs_msg_buf   ~> NET_PKT_SCRATCH +_+ 10144 >_<
+    fr d-_-b th_tmp       ~> NET_PKT_SCRATCH +_+ 10208 >_<
+
+    tls_memset zero32 / 0 / 32 // >_<
+    sha256_hash zero32 / 0 / empty_hash // >_<
+    hkdf_extract zero32 / 32 / zero32 / 32 / early_secret // >_<
+    tls_expand_named early_secret / TLS_LBL_DERIVED / empty_hash / 32 / derived_sec / 32 // >_<
+    hkdf_extract derived_sec / 32 / shared_secret / 32 / hs_secret // >_<
+    tls_memset shared_secret / 0 / 32 // >_<
+    tls_memset early_secret / 0 / 32 // >_<
+
+    ~//~ Distinct client & server handshake traffic secrets, keys, IVs, and finished keys
+    tls_expand_named hs_secret / TLS_LBL_C_HS / th_ch_sh / 32 / c_hs_traffic / 32 // >_<
+    tls_expand_named hs_secret / TLS_LBL_S_HS / th_ch_sh / 32 / s_hs_traffic / 32 // >_<
+
+    tls_expand_named c_hs_traffic / TLS_LBL_KEY / zero32 / 0 / (base +_+ TLS_OFF_CHS_KEY) / 16 // >_<
+    tls_expand_named c_hs_traffic / TLS_LBL_IV / zero32 / 0 / (base +_+ TLS_OFF_CHS_IV) / 12 // >_<
+    tls_expand_named c_hs_traffic / TLS_LBL_FIN / zero32 / 0 / (base +_+ TLS_OFF_CFIN_KEY) / 32 // >_<
+    hr_memory_write_u32 (base +_+ TLS_OFF_CHS_SEQ) / 0 // >_<
+
+    tls_expand_named s_hs_traffic / TLS_LBL_KEY / zero32 / 0 / s_hs_key / 16 // >_<
+    tls_expand_named s_hs_traffic / TLS_LBL_IV / zero32 / 0 / s_hs_iv / 12 // >_<
+    tls_expand_named s_hs_traffic / TLS_LBL_FIN / zero32 / 0 / s_fin_key / 32 // >_<
+
+    ~//~ Encrypted server handshake msg 0: EncryptedExtensions (seq = 0)
+    ~//~ Note: without a provisioned X.509 signing key, omit Certificate/CertificateVerify
+    ~//~ (never emit an empty Certificate or synthetic HMAC disguised as Ed25519 CertificateVerify).
+    hr_memory_write_u8 hs_msg_buf / TLS_HANDSHAKE_ENCRYPTED_EXTENSIONS // >_<
+    hr_memory_write_u8 (hs_msg_buf +_+ 1) / 0 // >_<
+    hr_memory_write_u8 (hs_msg_buf +_+ 2) / 0 // >_<
+    hr_memory_write_u8 (hs_msg_buf +_+ 3) / 2 // >_<
+    hr_memory_write_u8 (hs_msg_buf +_+ 4) / 0 // >_<
+    hr_memory_write_u8 (hs_msg_buf +_+ 5) / 0 // >_<
+    tls_memcpy (transcript_buf +_+ transcript_len) / hs_msg_buf / 6 // >_<
+    transcript_len ~> transcript_len +_+ 6 >_<
+    tx_off ~> tx_off +_+ (tls_seal_record s_hs_key / s_hs_iv / 0 / TLS_RECORD_HANDSHAKE / hs_msg_buf / 6 / 0 / (resp_addr +_+ tx_off) //) >_<
+
+    ~//~ Encrypted server handshake msg 1: Server Finished (seq = 1, RFC 8446 §4.4.4)
+    sha256_hash transcript_buf / transcript_len / th_tmp // >_<
+    hr_memory_write_u8 hs_msg_buf / TLS_HANDSHAKE_FINISHED // >_<
+    hr_memory_write_u8 (hs_msg_buf +_+ 1) / 0 // >_<
+    hr_memory_write_u8 (hs_msg_buf +_+ 2) / 0 // >_<
+    hr_memory_write_u8 (hs_msg_buf +_+ 3) / 32 // >_<
+    hmac_sha256 s_fin_key / 32 / th_tmp / 32 / (hs_msg_buf +_+ 4) // >_<
+    tls_memcpy (transcript_buf +_+ transcript_len) / hs_msg_buf / 36 // >_<
+    transcript_len ~> transcript_len +_+ 36 >_<
+    tx_off ~> tx_off +_+ (tls_seal_record s_hs_key / s_hs_iv / 1 / TLS_RECORD_HANDSHAKE / hs_msg_buf / 36 / 0 / (resp_addr +_+ tx_off) //) >_<
+
+    ~//~ Final server flight transcript: Transcript-Hash(CH || SH || EE || SFin)
+    sha256_hash transcript_buf / transcript_len / (base +_+ TLS_OFF_TRANSCRIPT) // >_<
+
+    ~//~ RFC 8446 §7.1: Master Secret -> distinct c_ap_traffic & s_ap_traffic -> keys & IVs
+    tls_expand_named hs_secret / TLS_LBL_DERIVED / empty_hash / 32 / derived_sec / 32 // >_<
+    hkdf_extract derived_sec / 32 / zero32 / 32 / master_sec // >_<
+    tls_expand_named master_sec / TLS_LBL_C_AP / (base +_+ TLS_OFF_TRANSCRIPT) / 32 / c_ap_traffic / 32 // >_<
+    tls_expand_named master_sec / TLS_LBL_S_AP / (base +_+ TLS_OFF_TRANSCRIPT) / 32 / s_ap_traffic / 32 // >_<
+
+    tls_expand_named c_ap_traffic / TLS_LBL_KEY / zero32 / 0 / (base +_+ TLS_OFF_CLIENT_AP_KEY) / 16 // >_<
+    tls_expand_named c_ap_traffic / TLS_LBL_IV / zero32 / 0 / (base +_+ TLS_OFF_CLIENT_AP_IV) / 12 // >_<
+    tls_expand_named s_ap_traffic / TLS_LBL_KEY / zero32 / 0 / (base +_+ TLS_OFF_SERVER_AP_KEY) / 16 // >_<
+    tls_expand_named s_ap_traffic / TLS_LBL_IV / zero32 / 0 / (base +_+ TLS_OFF_SERVER_AP_IV) / 12 // >_<
+
+    tls_write_u64_le (base +_+ TLS_OFF_SEQ_TX) / 0 // >_<
+    tls_write_u64_le (base +_+ TLS_OFF_SEQ_RX) / 0 // >_<
+    hr_memory_write_u32 (base +_+ TLS_OFF_CIPHER) / TLS_CIPHER_AES_128_GCM_SHA256 // >_<
+
+    ~//~ Immediately wipe all intermediate secrets (HS secret, Master secret, traffic secrets, server HS keys)
+    tls_memset (NET_PKT_SCRATCH +_+ 9728) / 0 / 512 // >_<
+    tls_memset transcript_buf / 0 / transcript_len // >_<
+
+    tls_session_set_state session_slot / TLS_STATE_HANDSHAKE_KEYS_SET // >_<
+    cooked tx_off >_<
+{owo}
+
+~//~ ── Verify Encrypted Client Finished Record (constant-time HMAC + AEAD) ──
+~//~ Accepts ONLY an encrypted TLSCiphertext (type 23) record under client handshake keys!
+cook tls_handle_finished_record |d-_-b session_slot, d-_-b record_addr, d-_-b record_total_len| ~> d-_-b {uwu}
+    vibe (tls_session_get_state session_slot //) !_= TLS_STATE_HANDSHAKE_KEYS_SET {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b base ~> tls_session_get_slot session_slot // >_<
+    fr d-_-b hs_seq ~> hr_memory_read_u32 (base +_+ TLS_OFF_CHS_SEQ) // >_<
+    fr d-_-b inner_ct_out ~> NET_PKT_SCRATCH +_+ 10240 >_<
+    fr d-_-b fin_plain ~> NET_PKT_SCRATCH +_+ 10248 >_<
+    fr d-_-b exp_verify ~> NET_PKT_SCRATCH +_+ 10320 >_<
+    hr_memory_write_u32 inner_ct_out / 0 // >_<
+
+    fr d-_-b pt_len ~> tls_open_record (base +_+ TLS_OFF_CHS_KEY) / (base +_+ TLS_OFF_CHS_IV) / hs_seq / record_addr / record_total_len / fin_plain / inner_ct_out // >_<
+    fr d-_-b inner_ct ~> hr_memory_read_u32 inner_ct_out // >_<
+    vibe (pt_len !_= 36) ||> (inner_ct !_= TLS_RECORD_HANDSHAKE) {uwu}
+        tls_memset fin_plain / 0 / 64 // >_<
+        tls_session_close session_slot // >_<
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Validate Handshake Finished header [msg_type=20, length=0x000020]
+    fr d-_-b h0 ~> hr_memory_read_u8 fin_plain // >_<
+    fr d-_-b h1 ~> hr_memory_read_u8 (fin_plain +_+ 1) // >_<
+    fr d-_-b h2 ~> hr_memory_read_u8 (fin_plain +_+ 2) // >_<
+    fr d-_-b h3 ~> hr_memory_read_u8 (fin_plain +_+ 3) // >_<
+    vibe (h0 !_= TLS_HANDSHAKE_FINISHED) ||> (h1 !_= 0) ||> (h2 !_= 0) ||> (h3 !_= 32) {uwu}
+        tls_memset fin_plain / 0 / 64 // >_<
+        tls_session_close session_slot // >_<
+        cooked 0 >_<
+    {owo}
+
+    ~//~ RFC 8446 §4.4.4: verify_data = HMAC(finished_key, Transcript-Hash(Handshake Context))
+    hmac_sha256 (base +_+ TLS_OFF_CFIN_KEY) / 32 / (base +_+ TLS_OFF_TRANSCRIPT) / 32 / exp_verify // >_<
+    fr d-_-b mac_ok ~> tls_constant_time_memcmp (fin_plain +_+ 4) / exp_verify / 32 // >_<
+    tls_memset fin_plain / 0 / 64 // >_<
+    tls_memset exp_verify / 0 / 32 // >_<
+
+    vibe mac_ok =_= 0 {uwu}
+        tls_session_close session_slot // >_<
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Forward secrecy: zeroize client handshake keys, IV, finished key, and transcript immediately!
+    tls_session_zeroize_hs session_slot // >_<
+    tls_write_u64_le (base +_+ TLS_OFF_SEQ_TX) / 0 // >_<
+    tls_write_u64_le (base +_+ TLS_OFF_SEQ_RX) / 0 // >_<
+    tls_session_set_state session_slot / TLS_STATE_CONNECTED // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ ── Entry point for Finished validation (rejects plaintext Finished unconditionally!) ──
+cook tls_handle_finished |d-_-b session_slot, d-_-b msg_addr, d-_-b msg_len| ~> d-_-b {uwu}
+    vibe (tls_session_get_state session_slot //) !_= TLS_STATE_HANDSHAKE_KEYS_SET {uwu}
+        cooked 0 >_<
+    {owo}
+    ~//~ Plaintext Handshake Finished (msg_type == 20 without TLSCiphertext outer header 23) MUST fail!
+    vibe (msg_len <3 (TLS_RECORD_HDR_LEN +_+ 36 +_+ 1 +_+ TLS_AEAD_TAG_LEN)) ||> ((hr_memory_read_u8 msg_addr //) !_= TLS_RECORD_APPLICATION_DATA) {uwu}
+        tls_session_close session_slot // >_<
+        cooked 0 >_<
+    {owo}
+    cooked tls_handle_finished_record session_slot / msg_addr / msg_len // >_<
+{owo}
+
+cook tls_send_fatal_alert |d-_-b pkt_addr, d-_-b src_port, d-_-b our_seq, d-_-b ack_seq, d-_-b slot, d-_-b alert_desc| ~> d-_-b {uwu}
+    fr d-_-b alert_buf ~> HTTP_RESP_BUF >_<
+    tls_build_record_header TLS_RECORD_ALERT / 2 / alert_buf // >_<
+    hr_memory_write_u8 (alert_buf +_+ 5) / 2 // >_<
+    hr_memory_write_u8 (alert_buf +_+ 6) / alert_desc // >_<
+    tcp_send_response pkt_addr / 443 / src_port / our_seq / ack_seq / (TCP_ACK |> TCP_PSH) / alert_buf / 7 // >_<
+    tls_session_close slot // >_<
+    cooked our_seq +_+ 7 >_<
+{owo}
+
+~//~ ── Main High-Level TLS 1.3 Network Record Dispatcher ────────────
+cook tls_handle |d-_-b pkt_addr, d-_-b data_addr, d-_-b data_len, d-_-b src_port, d-_-b our_seq, d-_-b peer_seq, SerialPort serial| ~> d-_-b {uwu}
+    vibe data_len <3 TLS_RECORD_HDR_LEN {uwu}
+        cooked our_seq >_<
+    {owo}
+
+    fr d-_-b record_type ~> hr_memory_read_u8 data_addr // >_<
+    fr d-_-b record_len0 ~> hr_memory_read_u8 (data_addr +_+ 3) // >_<
+    fr d-_-b record_len1 ~> hr_memory_read_u8 (data_addr +_+ 4) // >_<
+    fr d-_-b record_payload_len ~> (record_len0 <<> 8) |> record_len1 >_<
+    fr d-_-b record_total ~> TLS_RECORD_HDR_LEN +_+ record_payload_len >_<
+    fr d-_-b ack_seq ~> peer_seq +_+ data_len >_<
+    vibe (record_payload_len <=3 0) ||> (record_payload_len </3 (data_len -_- TLS_RECORD_HDR_LEN)) {uwu}
+        cooked our_seq >_<
+    {owo}
+
+    ~//~ RFC 8446 §5: ignore single compatibility ChangeCipherSpec byte 0x01 during handshake
+    vibe record_type =_= TLS_RECORD_CHANGE_CIPHER_SPEC {uwu}
+        vibe (record_payload_len =_= 1) &&> ((hr_memory_read_u8 (data_addr +_+ 5) //) =_= 1) {uwu}
+            cooked our_seq >_<
+        {owo}
+        cooked our_seq >_<
+    {owo}
+
+    jk d-_-b peer_ip ~> 0 >_<
+    vibe pkt_addr </3 0 {uwu}
+        fr d-_-b ip_hdr ~> pkt_addr +_+ ETH_HEADER_SIZE >_<
+        peer_ip ~> (((ip_get_src ip_hdr / 0 //) <<> 24) |> ((ip_get_src ip_hdr / 1 //) <<> 16) |> ((ip_get_src ip_hdr / 2 //) <<> 8) |> (ip_get_src ip_hdr / 3 //)) &> 4294967295 >_<
+    {owo}
+    fr d-_-b slot ~> tls_session_find_or_create_4tuple peer_ip / src_port // >_<
+    vibe slot <3 0 {uwu}
+        cooked our_seq >_<
+    {owo}
+    fr d-_-b session_state ~> tls_session_get_state slot // >_<
+
+    vibe record_type =_= TLS_RECORD_HANDSHAKE {uwu}
+        fr d-_-b hs_msg_type ~> hr_memory_read_u8 (data_addr +_+ 5) // >_<
+        vibe (hs_msg_type =_= TLS_HANDSHAKE_CLIENT_HELLO) &&> (session_state =_= TLS_STATE_CLOSED) {uwu}
+            vibe (record_payload_len <3 74) ||> (record_payload_len </3 512) {uwu}
+                cooked tls_send_fatal_alert pkt_addr / src_port / our_seq / ack_seq / slot / TLS_ALERT_ILLEGAL_PRM // >_<
+            {owo}
+            serial's println {{[TLS 1.3] ClientHello received — X25519 + RFC 8446 handshake}} // >_<
+            fr d-_-b resp_buf ~> HTTP_RESP_BUF >_<
+            fr d-_-b tx_len ~> tls_handle_client_hello slot / (data_addr +_+ 5) / record_payload_len / resp_buf // >_<
+            vibe tx_len <=3 0 {uwu}
+                cooked tls_send_fatal_alert pkt_addr / src_port / our_seq / ack_seq / slot / TLS_ALERT_ILLEGAL_PRM // >_<
+            {owo}
+            tcp_send_response pkt_addr / 443 / src_port / our_seq / ack_seq / (TCP_ACK |> TCP_PSH) / resp_buf / tx_len // >_<
+            cooked our_seq +_+ tx_len >_<
+        {owo}
+        ~//~ Reject ANY post-ClientHello plaintext handshake message (including plaintext Finished!)
+        serial's println {{[TLS 1.3] Rejecting unencrypted post-ClientHello handshake message}} // >_<
+        cooked tls_send_fatal_alert pkt_addr / src_port / our_seq / ack_seq / slot / TLS_ALERT_UNEXPECTED // >_<
+    {owo}
+
+    vibe record_type =_= TLS_RECORD_APPLICATION_DATA {uwu}
+        ~//~ Encrypted Client Finished record during handshake
+        vibe session_state =_= TLS_STATE_HANDSHAKE_KEYS_SET {uwu}
+            fr d-_-b fin_ok ~> tls_handle_finished_record slot / data_addr / record_total // >_<
+            vibe fin_ok =_= 0 {uwu}
+                serial's println {{[TLS 1.3] Client Finished verification failed — aborting}} // >_<
+                cooked tls_send_fatal_alert pkt_addr / src_port / our_seq / ack_seq / slot / TLS_ALERT_DECRYPT_ERR // >_<
+            {owo}
+            serial's println {{[TLS 1.3] Encrypted Client Finished verified — session established}} // >_<
+            cooked our_seq >_<
+        {owo}
+
+        vibe (session_state !_= TLS_STATE_CONNECTED) ||> (record_payload_len <3 17) ||> (record_payload_len </3 TLS_MAX_CIPHERTEXT) {uwu}
+            cooked tls_send_fatal_alert pkt_addr / src_port / our_seq / ack_seq / slot / TLS_ALERT_UNEXPECTED // >_<
+        {owo}
+
+        fr d-_-b plain_buf ~> NET_PKT_SCRATCH +_+ 10500 >_<
+        fr d-_-b inner_ct_ptr ~> NET_PKT_SCRATCH +_+ 10492 >_<
+        hr_memory_write_u32 inner_ct_ptr / 0 // >_<
+        fr d-_-b pt_len ~> tls_app_decrypt slot / data_addr / record_total / plain_buf / inner_ct_ptr // >_<
+        vibe pt_len <3 0 {uwu}
+            serial's println {{[TLS 1.3] AES-128-GCM tag invalid — aborting session}} // >_<
+            cooked tls_send_fatal_alert pkt_addr / src_port / our_seq / ack_seq / slot / TLS_ALERT_BAD_MAC // >_<
+        {owo}
+
+        fr d-_-b inner_ct ~> hr_memory_read_u32 inner_ct_ptr // >_<
+        vibe inner_ct =_= TLS_RECORD_ALERT {uwu}
+            tls_session_close slot // >_<
+            cooked our_seq >_<
+        {owo}
+        vibe (inner_ct =_= TLS_RECORD_APPLICATION_DATA) &&> (pt_len </3 0) {uwu}
+            ~//~ Build HTTPS response and encrypt as TLS 1.3 ApplicationData record on port 443!
+            fr d-_-b http_plain ~> HTTP_RESP_BUF +_+ 2048 >_<
+            jk d-_-b resp_pt_len ~> 0 >_<
+            vibe ((http_has_path_traversal plain_buf / pt_len //) =_= 1) ||> ((http_validate_headers_and_smuggling plain_buf / pt_len //) =_= 0) ||> ((http_validate_host_header plain_buf / pt_len //) =_= 0) {uwu}
+                fr d-_-b bad_body ~> {{{{"error":"400 Bad Request","message":"Request rejected by security filter"}}}} ~~~> d-_-b >_<
+                resp_pt_len ~> http_build_json_status http_plain / {{HTTP/1.1 400 Bad Request}} / bad_body // >_<
+            {owo} mid {uwu}
+                resp_pt_len ~> http_build_response http_plain // >_<
+            {owo}
+            tls_memset plain_buf / 0 / pt_len // >_<
+            fr d-_-b enc_len ~> tls_app_encrypt slot / http_plain / resp_pt_len / 0 / HTTP_RESP_BUF // >_<
+            tls_memset http_plain / 0 / resp_pt_len // >_<
+            vibe enc_len </3 0 {uwu}
+                tcp_send_response pkt_addr / 443 / src_port / our_seq / ack_seq / (TCP_ACK |> TCP_PSH) / HTTP_RESP_BUF / enc_len // >_<
+                cooked our_seq +_+ enc_len >_<
+            {owo}
+            cooked our_seq >_<
+        {owo}
+        cooked our_seq >_<
+    {owo}
+
+    vibe record_type =_= TLS_RECORD_ALERT {uwu}
+        tls_session_close slot // >_<
+    {owo}
+
+    cooked our_seq >_<
+{owo}

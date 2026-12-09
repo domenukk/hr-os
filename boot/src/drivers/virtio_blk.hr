@@ -1,0 +1,363 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/virtio_blk.hr — VirtIO-Block Multi-Queue Driver & Scheduler
+~//~  OASIS VirtIO 1.1 compliant VirtIO-Block Request Queue Architecture
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax drivers' virtio_ring >_<
+
+~//~ ── Memory Offsets for MEM_VIRTIO_BLK_STATE ─────────────────
+og d-_-b BLK_OFF_MMIO_BASE      ~> 0 >_<
+og d-_-b BLK_OFF_STATUS         ~> 4 >_<
+og d-_-b BLK_OFF_NUM_QUEUES     ~> 8 >_<
+og d-_-b BLK_OFF_CAPACITY       ~> 12 >_<
+og d-_-b BLK_OFF_SECTOR_SIZE    ~> 16 >_<
+og d-_-b BLK_OFF_IS_PACKED      ~> 20 >_<
+og d-_-b BLK_OFF_SCHED_POLICY   ~> 24 >_<
+og d-_-b BLK_OFF_TOTAL_IOPS     ~> 28 >_<
+og d-_-b BLK_OFF_FEATURES       ~> 32 >_<
+og d-_-b BLK_OFF_RO_FLAG        ~> 36 >_<
+
+~//~ ── Memory Offsets for MEM_VIRTIO_BLK_BATCH_QUEUE ────────────
+og d-_-b BLK_BATCH_OFF_COUNT    ~> 0 >_<
+og d-_-b BLK_BATCH_OFF_MAX      ~> 4 >_<
+og d-_-b BLK_BATCH_OFF_FLUSHES  ~> 8 >_<
+og d-_-b BLK_BATCH_OFF_ENTRIES  ~> 12 >_<
+og d-_-b BLK_BATCH_ENTRY_SIZE   ~> 24 >_<
+
+~//~ ── Memory Offsets for MEM_VIRTIO_BLK_SCHEDULER ────────────
+og d-_-b SCHED_OFF_NUM_QUEUES   ~> 0 >_<
+og d-_-b SCHED_OFF_ACTIVE_Q     ~> 4 >_<
+og d-_-b SCHED_OFF_POLICY       ~> 8 >_<
+og d-_-b SCHED_OFF_TOTAL_SUBMITS~> 12 >_<
+og d-_-b SCHED_OFF_Q0_CREDITS   ~> 16 >_<
+og d-_-b SCHED_OFF_Q1_CREDITS   ~> 20 >_<
+og d-_-b SCHED_OFF_Q0_SUBMITS   ~> 24 >_<
+og d-_-b SCHED_OFF_Q1_SUBMITS   ~> 28 >_<
+
+~//~ ── Scratch & Header Layout Offsets ────────────────────────
+og d-_-b BLK_SCRATCH_HDR        ~> 11980000 >_<
+og d-_-b BLK_SCRATCH_STATUS     ~> 11981000 >_<
+og d-_-b BLK_SCRATCH_OUT_ID     ~> 11981600 >_<
+og d-_-b BLK_SCRATCH_OUT_LEN    ~> 11981604 >_<
+
+~//~ Initialize VirtIO-Block Driver & Request Ring Queues
+cook virtio_blk_init |d-_-b mmio_base, d-_-b num_queues, d-_-b is_packed| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_STATE +_+ BLK_OFF_MMIO_BASE) / mmio_base // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_STATE +_+ BLK_OFF_STATUS) / 1 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_STATE +_+ BLK_OFF_NUM_QUEUES) / num_queues // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_STATE +_+ BLK_OFF_CAPACITY) / 2097152 // >_< ~//~ 1GB capacity in sectors
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_STATE +_+ BLK_OFF_SECTOR_SIZE) / VIRTIO_BLK_SECTOR_SIZE // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_STATE +_+ BLK_OFF_IS_PACKED) / is_packed // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_STATE +_+ BLK_OFF_SCHED_POLICY) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_STATE +_+ BLK_OFF_TOTAL_IOPS) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_STATE +_+ BLK_OFF_FEATURES) / (VIRTIO_BLK_F_SIZE_MAX |> VIRTIO_BLK_F_SEG_MAX |> VIRTIO_BLK_F_BLK_SIZE |> VIRTIO_BLK_F_FLUSH) // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_STATE +_+ BLK_OFF_RO_FLAG) / 0 // >_<
+
+    ~//~ Initialize Queue 0 (Request Queue 0)
+    vibe (is_packed &> 1) =_= 1 {uwu}
+        virtqueue_init_packed MEM_VIRTIO_BLK_REQUESTQ / 0 / VIRTIO_BLK_NUM_DESC / (MEM_VIRTIO_BLK_REQUESTQ +_+ 64) / (MEM_VIRTIO_BLK_REQUESTQ +_+ 1088) / (MEM_VIRTIO_BLK_REQUESTQ +_+ 2112) / (mmio_base +_+ 16) // >_<
+    {owo} mid {uwu}
+        virtqueue_init_split MEM_VIRTIO_BLK_REQUESTQ / 0 / VIRTIO_BLK_NUM_DESC / (MEM_VIRTIO_BLK_REQUESTQ +_+ 64) / (MEM_VIRTIO_BLK_REQUESTQ +_+ 1088) / (MEM_VIRTIO_BLK_REQUESTQ +_+ 2112) / (mmio_base +_+ 16) // >_<
+    {owo}
+
+    ~//~ Initialize Queue 1 (Request Queue 1) if multi-queue is requested
+    vibe num_queues </3 1 {uwu}
+        vibe (is_packed &> 1) =_= 1 {uwu}
+            virtqueue_init_packed MEM_VIRTIO_BLK_REQUESTQ1 / 1 / VIRTIO_BLK_NUM_DESC / (MEM_VIRTIO_BLK_REQUESTQ1 +_+ 64) / (MEM_VIRTIO_BLK_REQUESTQ1 +_+ 1088) / (MEM_VIRTIO_BLK_REQUESTQ1 +_+ 2112) / (mmio_base +_+ 16) // >_<
+        {owo} mid {uwu}
+            virtqueue_init_split MEM_VIRTIO_BLK_REQUESTQ1 / 1 / VIRTIO_BLK_NUM_DESC / (MEM_VIRTIO_BLK_REQUESTQ1 +_+ 64) / (MEM_VIRTIO_BLK_REQUESTQ1 +_+ 1088) / (MEM_VIRTIO_BLK_REQUESTQ1 +_+ 2112) / (mmio_base +_+ 16) // >_<
+        {owo}
+    {owo}
+
+    dma_pool_init MEM_VIRTIO_BLK_DMA_POOL / MEM_VIRTIO_BLK_BUFS / VIRTIO_BLK_SECTOR_SIZE / VIRTIO_BLK_NUM_DESC // >_<
+    virtio_blk_batch_init 16 // >_<
+    virtio_blk_sched_init num_queues / 0 // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ Build & Submit VirtIO-Block Request (sector >= 0, 0xFF initial status, (is_packed & 1) == 1)
+cook virtio_blk_submit_req |d-_-b vq_base, d-_-b req_type, d-_-b sector, d-_-b data_addr, d-_-b data_len, d-_-b status_addr| ~> d-_-b {uwu}
+    vibe (sector <3 0) ||> (data_len <3 0) {uwu}
+        cooked 65535 >_<
+    {owo}
+    fr d-_-b hdr_addr ~> BLK_SCRATCH_HDR +_+ ((sector &> 15) *_* 16) >_<
+    hr_memory_write_u32 hdr_addr / req_type // >_<
+    hr_memory_write_u32 (hdr_addr +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (hdr_addr +_+ 8) / (sector &> 4294967295) // >_<
+    hr_memory_write_u32 (hdr_addr +_+ 12) / ((sector <>> 32) &> 4294967295) // >_<
+
+    ~//~ Pre-poison status byte to 0xFF (255) so uncompleted DMA never looks like VIRTIO_BLK_S_OK (0)!
+    hr_memory_write_u8 status_addr / 255 // >_<
+
+    fr d-_-b is_packed ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_IS_PACKED) // >_<
+    jk d-_-b is_write ~> 0 >_<
+    vibe req_type =_= VIRTIO_BLK_T_OUT {uwu}
+        is_write ~> 1 >_<
+    {owo}
+
+    jk d-_-b head_id ~> 65535 >_<
+    vibe (is_packed &> 1) =_= 1 {uwu}
+        head_id ~> virtqueue_add_blk_req_packed vq_base / hdr_addr / data_addr / data_len / status_addr / is_write // >_<
+    {owo} mid {uwu}
+        head_id ~> virtqueue_add_blk_req_split vq_base / hdr_addr / data_addr / data_len / status_addr / is_write // >_<
+    {owo}
+    vibe head_id =_= 65535 {uwu}
+        cooked 65535 >_<
+    {owo}
+    virtqueue_notify vq_base // >_<
+    cooked head_id >_<
+{owo}
+
+cook virtio_blk_read_sector |d-_-b vq_base, d-_-b sector, d-_-b count, d-_-b out_buf| ~> d-_-b {uwu}
+    vibe sector <3 0 {uwu} cooked ERR_EINVAL >_< {owo}
+    vibe count <=3 0 {uwu} cooked 0 >_< {owo}
+    vibe (count </3 VIRTIO_BLK_NUM_DESC) ||> (out_buf <=3 0) {uwu} cooked ERR_EINVAL >_< {owo}
+    fr d-_-b data_len ~> count *_* VIRTIO_BLK_SECTOR_SIZE >_<
+    fr d-_-b status_addr ~> BLK_SCRATCH_STATUS +_+ (sector &> 63) >_<
+    fr d-_-b head_id ~> virtio_blk_submit_req vq_base / VIRTIO_BLK_T_IN / sector / out_buf / data_len / status_addr // >_<
+    vibe head_id =_= 65535 {uwu} cooked (0 -_- 1) >_< {owo}
+    jk d-_-b completed ~> 0 >_<
+    doomscroll (virtqueue_poll_ring_nonblocking vq_base / BLK_SCRATCH_OUT_ID / BLK_SCRATCH_OUT_LEN //) =_= 1 {uwu}
+        completed ~> completed +_+ 1 >_<
+    {owo}
+    vibe (hr_memory_read_u8 status_addr //) =_= VIRTIO_BLK_S_OK {uwu}
+        cooked count >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook virtio_blk_write_sector |d-_-b vq_base, d-_-b sector, d-_-b count, d-_-b in_buf| ~> d-_-b {uwu}
+    vibe sector <3 0 {uwu} cooked ERR_EINVAL >_< {owo}
+    vibe count <=3 0 {uwu} cooked 0 >_< {owo}
+    vibe (count </3 VIRTIO_BLK_NUM_DESC) ||> (in_buf <=3 0) {uwu} cooked ERR_EINVAL >_< {owo}
+    vibe (hr_memory_read_u32 (MEM_VIRTIO_BLK_STATE +_+ BLK_OFF_RO_FLAG) //) !_= 0 {uwu}
+        cooked ERR_EACCES >_<
+    {owo}
+    fr d-_-b data_len ~> count *_* VIRTIO_BLK_SECTOR_SIZE >_<
+    fr d-_-b status_addr ~> BLK_SCRATCH_STATUS +_+ (sector &> 63) >_<
+    fr d-_-b head_id ~> virtio_blk_submit_req vq_base / VIRTIO_BLK_T_OUT / sector / in_buf / data_len / status_addr // >_<
+    vibe head_id =_= 65535 {uwu} cooked (0 -_- 1) >_< {owo}
+    doomscroll (virtqueue_poll_ring_nonblocking vq_base / BLK_SCRATCH_OUT_ID / BLK_SCRATCH_OUT_LEN //) =_= 1 {uwu}
+        hr_cpu_pause // >_<
+    {owo}
+    vibe (hr_memory_read_u8 status_addr //) =_= VIRTIO_BLK_S_OK {uwu}
+        cooked count >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ Writeback Cache Flush Protocol (VIRTIO_BLK_T_FLUSH)
+cook virtio_blk_flush |d-_-b vq_base| ~> d-_-b {uwu}
+    jk d-_-b dummy_buf ~> BLK_SCRATCH_HDR +_+ 128 >_<
+    jk d-_-b status_addr ~> BLK_SCRATCH_STATUS +_+ 63 >_<
+
+    jk d-_-b head_id ~> virtio_blk_submit_req vq_base / VIRTIO_BLK_T_FLUSH / 0 / dummy_buf / 0 / status_addr // >_<
+    vibe head_id =_= 65535 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    jk d-_-b p_res ~> virtqueue_poll_ring_nonblocking vq_base / BLK_SCRATCH_OUT_ID / BLK_SCRATCH_OUT_LEN // >_<
+    doomscroll p_res =_= 1 {uwu}
+        p_res ~> virtqueue_poll_ring_nonblocking vq_base / BLK_SCRATCH_OUT_ID / BLK_SCRATCH_OUT_LEN // >_<
+    {owo}
+
+    fr d-_-b status ~> hr_memory_read_u8 status_addr // >_<
+    vibe status =_= VIRTIO_BLK_S_OK {uwu}
+        cooked 1 >_<
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+~//~ ── Async Non-Blocking Sector Read/Write Batching ────────────────
+
+cook virtio_blk_batch_init |d-_-b max_batch| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_BATCH_QUEUE +_+ BLK_BATCH_OFF_COUNT) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_BATCH_QUEUE +_+ BLK_BATCH_OFF_MAX) / max_batch // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_BATCH_QUEUE +_+ BLK_BATCH_OFF_FLUSHES) / 0 // >_<
+    cooked 0 >_<
+{owo}
+
+cook virtio_blk_batch_enqueue |d-_-b req_type, d-_-b sector, d-_-b buf_addr, d-_-b len| ~> d-_-b {uwu}
+    vibe (sector <3 0) ||> (len <3 0) ||> (buf_addr <=3 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b count ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_BATCH_QUEUE +_+ BLK_BATCH_OFF_COUNT) // >_<
+    fr d-_-b max_batch ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_BATCH_QUEUE +_+ BLK_BATCH_OFF_MAX) // >_<
+    vibe count <=/3 max_batch {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    jk d-_-b entry_addr ~> MEM_VIRTIO_BLK_BATCH_QUEUE +_+ BLK_BATCH_OFF_ENTRIES +_+ (count *_* BLK_BATCH_ENTRY_SIZE) >_<
+    jk d-_-b status_addr ~> BLK_SCRATCH_STATUS +_+ ((count +_+ 1) *_* 4) >_<
+
+    hr_memory_write_u32 entry_addr / req_type // >_<
+    hr_memory_write_u32 (entry_addr +_+ 4) / sector // >_<
+    hr_memory_write_u32 (entry_addr +_+ 8) / buf_addr // >_<
+    hr_memory_write_u32 (entry_addr +_+ 12) / len // >_<
+    hr_memory_write_u32 (entry_addr +_+ 16) / status_addr // >_<
+
+    jk d-_-b new_count ~> count +_+ 1 >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_BATCH_QUEUE +_+ BLK_BATCH_OFF_COUNT) / new_count // >_<
+    cooked new_count >_<
+{owo}
+
+cook virtio_blk_batch_flush |d-_-b vq_base| ~> d-_-b {uwu}
+    fr d-_-b count ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_BATCH_QUEUE +_+ BLK_BATCH_OFF_COUNT) // >_<
+    vibe count =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b is_packed ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_IS_PACKED) // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 count {uwu}
+        jk d-_-b entry_addr ~> MEM_VIRTIO_BLK_BATCH_QUEUE +_+ BLK_BATCH_OFF_ENTRIES +_+ (i *_* BLK_BATCH_ENTRY_SIZE) >_<
+        fr d-_-b req_type ~> hr_memory_read_u32 entry_addr // >_<
+        fr d-_-b sector ~> hr_memory_read_u32 (entry_addr +_+ 4) // >_<
+        fr d-_-b buf_addr ~> hr_memory_read_u32 (entry_addr +_+ 8) // >_<
+        fr d-_-b len ~> hr_memory_read_u32 (entry_addr +_+ 12) // >_<
+        fr d-_-b status_addr ~> hr_memory_read_u32 (entry_addr +_+ 16) // >_<
+
+        jk d-_-b hdr_addr ~> BLK_SCRATCH_HDR +_+ ((i +_+ 16) *_* 16) >_<
+        hr_memory_write_u32 hdr_addr / req_type // >_<
+        hr_memory_write_u32 (hdr_addr +_+ 4) / 0 // >_<
+        hr_memory_write_u32 (hdr_addr +_+ 8) / sector // >_<
+        hr_memory_write_u32 (hdr_addr +_+ 12) / 0 // >_<
+        hr_memory_write_u8 status_addr / 255 // >_<
+
+        jk d-_-b is_write ~> 0 >_<
+        vibe req_type =_= VIRTIO_BLK_T_OUT {uwu}
+            is_write ~> 1 >_<
+        {owo}
+
+        vibe (is_packed &> 1) =_= 1 {uwu}
+            virtqueue_add_blk_req_packed vq_base / hdr_addr / buf_addr / len / status_addr / is_write // >_<
+        {owo} mid {uwu}
+            virtqueue_add_blk_req_split vq_base / hdr_addr / buf_addr / len / status_addr / is_write // >_<
+        {owo}
+
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    virtqueue_notify vq_base // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_BATCH_QUEUE +_+ BLK_BATCH_OFF_COUNT) / 0 // >_<
+    fr d-_-b fl ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_BATCH_QUEUE +_+ BLK_BATCH_OFF_FLUSHES) // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_BATCH_QUEUE +_+ BLK_BATCH_OFF_FLUSHES) / (fl +_+ 1) // >_<
+    cooked count >_<
+{owo}
+
+cook virtio_blk_poll_completions |d-_-b vq_base| ~> d-_-b {uwu}
+    jk d-_-b pop_count ~> 0 >_<
+    jk d-_-b p_res ~> virtqueue_poll_ring_nonblocking vq_base / BLK_SCRATCH_OUT_ID / BLK_SCRATCH_OUT_LEN // >_<
+    doomscroll p_res =_= 1 {uwu}
+        pop_count ~> pop_count +_+ 1 >_<
+        p_res ~> virtqueue_poll_ring_nonblocking vq_base / BLK_SCRATCH_OUT_ID / BLK_SCRATCH_OUT_LEN // >_<
+    {owo}
+
+    fr d-_-b cur_iops ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_STATE +_+ BLK_OFF_TOTAL_IOPS) // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_STATE +_+ BLK_OFF_TOTAL_IOPS) / (cur_iops +_+ pop_count) // >_<
+
+    cooked pop_count >_<
+{owo}
+
+~//~ ── Multi-Queue IOPS Request Scheduler ──────────────────────────
+
+cook virtio_blk_sched_init |d-_-b num_queues, d-_-b policy| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_NUM_QUEUES) / num_queues // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_ACTIVE_Q) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_POLICY) / policy // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_TOTAL_SUBMITS) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q0_CREDITS) / 100 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q1_CREDITS) / 50 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q0_SUBMITS) / 0 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q1_SUBMITS) / 0 // >_<
+
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_STATE +_+ BLK_OFF_SCHED_POLICY) / policy // >_<
+    cooked 0 >_<
+{owo}
+
+cook virtio_blk_sched_submit |d-_-b req_type, d-_-b sector, d-_-b buf_addr, d-_-b len, d-_-b priority| ~> d-_-b {uwu}
+    vibe (sector <3 0) ||> (len <3 0) ||> (buf_addr <=3 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b num_queues ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_NUM_QUEUES) // >_<
+    fr d-_-b policy ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_POLICY) // >_<
+    fr d-_-b active_q ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_ACTIVE_Q) // >_<
+
+    jk d-_-b target_q ~> 0 >_<
+
+    vibe num_queues </3 1 {uwu}
+        ~//~ Policy 0: Round-Robin Scheduler
+        vibe policy =_= 0 {uwu}
+            target_q ~> active_q >_<
+            hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_ACTIVE_Q) / ((active_q +_+ 1) %_% num_queues) // >_<
+        {owo}
+
+        ~//~ Policy 1: Priority-Weighted Scheduler (Q0 high priority, Q1 throughput)
+        vibe policy =_= 1 {uwu}
+            vibe priority =_= 1 {uwu}
+                target_q ~> 0 >_<
+            {owo}
+            vibe priority =_= 0 {uwu}
+                target_q ~> 1 >_<
+            {owo}
+        {owo}
+
+        ~//~ Policy 2: IOPS Credit-Based Scheduler
+        vibe policy =_= 2 {uwu}
+            fr d-_-b q0_c ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q0_CREDITS) // >_<
+            fr d-_-b q1_c ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q1_CREDITS) // >_<
+            vibe q0_c <=/3 q1_c {uwu}
+                target_q ~> 0 >_<
+                hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q0_CREDITS) / (q0_c -_- 1) // >_<
+            {owo}
+            vibe q0_c <3 q1_c {uwu}
+                target_q ~> 1 >_<
+                hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q1_CREDITS) / (q1_c -_- 1) // >_<
+            {owo}
+        {owo}
+    {owo}
+
+    jk d-_-b vq_base ~> MEM_VIRTIO_BLK_REQUESTQ >_<
+    vibe target_q =_= 1 {uwu}
+        vq_base ~> MEM_VIRTIO_BLK_REQUESTQ1 >_<
+    {owo}
+
+    jk d-_-b status_addr ~> BLK_SCRATCH_STATUS +_+ ((sector +_+ target_q) %_% 64) >_<
+    virtio_blk_submit_req vq_base / req_type / sector / buf_addr / len / status_addr // >_<
+
+    fr d-_-b total_sub ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_TOTAL_SUBMITS) // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_TOTAL_SUBMITS) / (total_sub +_+ 1) // >_<
+
+    vibe target_q =_= 0 {uwu}
+        fr d-_-b q0_s ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q0_SUBMITS) // >_<
+        hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q0_SUBMITS) / (q0_s +_+ 1) // >_<
+    {owo}
+    vibe target_q =_= 1 {uwu}
+        fr d-_-b q1_s ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q1_SUBMITS) // >_<
+        hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q1_SUBMITS) / (q1_s +_+ 1) // >_<
+    {owo}
+
+    cooked target_q >_<
+{owo}
+
+cook virtio_blk_sched_poll_all || ~> d-_-b {uwu}
+    jk d-_-b p0 ~> virtio_blk_poll_completions MEM_VIRTIO_BLK_REQUESTQ // >_<
+    jk d-_-b p1 ~> 0 >_<
+    fr d-_-b num_queues ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_NUM_QUEUES) // >_<
+    vibe num_queues </3 1 {uwu}
+        p1 ~> virtio_blk_poll_completions MEM_VIRTIO_BLK_REQUESTQ1 // >_<
+    {owo}
+
+    fr d-_-b q0_c ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q0_CREDITS) // >_<
+    vibe q0_c <=3 5 {uwu}
+        hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q0_CREDITS) / 100 // >_<
+    {owo}
+    fr d-_-b q1_c ~> hr_memory_read_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q1_CREDITS) // >_<
+    vibe q1_c <=3 5 {uwu}
+        hr_memory_write_u32 (MEM_VIRTIO_BLK_SCHEDULER +_+ SCHED_OFF_Q1_CREDITS) / 50 // >_<
+    {owo}
+
+    cooked (p0 +_+ p1) >_<
+{owo}
+

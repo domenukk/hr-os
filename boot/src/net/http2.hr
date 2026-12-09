@@ -1,0 +1,453 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  net/http2.hr — Hardened HTTP/2 Binary Framing & HPACK Engine
+~//~  RFC 9113 / RFC 7541: full 24-byte preface verification, frame size
+~//~  and PADDED bounds, odd monotonic client stream IDs, 31-bit flow
+~//~  control window overflow rejection, and bounded stream table.
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b H2_DEFAULT_MAX_FRAME_SIZE ~> 16384 >_<
+og d-_-b H2_ABS_MAX_FRAME_SIZE     ~> 16777215 >_<
+og d-_-b H2_MAX_WINDOW_SIZE        ~> 2147483647 >_<
+og d-_-b H2_FLAG_PADDED            ~> 8 >_<
+og d-_-b H2_FLAG_PRIORITY          ~> 32 >_<
+og d-_-b H2_STREAMS_OFFSET         ~> 512 >_<
+og d-_-b H2_STREAM_STRIDE          ~> 64 >_<
+og d-_-b H2_CONN_OFF_LAST_STREAM   ~> 16 >_<
+og d-_-b H2_CONN_OFF_MAX_FRAME     ~> 20 >_<
+
+cook h2_init || ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 (MAX_H2_CONNS *_* H2_CONN_SIZE) {uwu}
+        hr_memory_write_u32 MEM_H2_CONN_TABLE +_+ i / 0 // >_<
+        i ~> i +_+ 4 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook h2_read_frame_len |d-_-b frame_header_addr| ~> d-_-b {uwu}
+    fr d-_-b b0 ~> hr_memory_read_u8 frame_header_addr // >_<
+    fr d-_-b b1 ~> hr_memory_read_u8 frame_header_addr +_+ 1 // >_<
+    fr d-_-b b2 ~> hr_memory_read_u8 frame_header_addr +_+ 2 // >_<
+    cooked (b0 <<> 16) |> (b1 <<> 8) |> b2 >_<
+{owo}
+
+cook h2_read_frame_type |d-_-b frame_header_addr| ~> d-_-b {uwu}
+    cooked hr_memory_read_u8 frame_header_addr +_+ 3 // >_<
+{owo}
+
+cook h2_read_frame_flags |d-_-b frame_header_addr| ~> d-_-b {uwu}
+    cooked hr_memory_read_u8 frame_header_addr +_+ 4 // >_<
+{owo}
+
+cook h2_read_frame_stream_id |d-_-b frame_header_addr| ~> d-_-b {uwu}
+    fr d-_-b b0 ~> hr_memory_read_u8 frame_header_addr +_+ 5 // >_<
+    fr d-_-b b1 ~> hr_memory_read_u8 frame_header_addr +_+ 6 // >_<
+    fr d-_-b b2 ~> hr_memory_read_u8 frame_header_addr +_+ 7 // >_<
+    fr d-_-b b3 ~> hr_memory_read_u8 frame_header_addr +_+ 8 // >_<
+    cooked ((b0 &> 127) <<> 24) |> (b1 <<> 16) |> (b2 <<> 8) |> b3 >_<
+{owo}
+
+cook h2_write_frame_header |d-_-b buf, d-_-b length, d-_-b type_code, d-_-b flags, d-_-b stream_id| ~> d-_-b {uwu}
+    hr_memory_write_u8 buf / ((length <>> 16) &> 255) // >_<
+    hr_memory_write_u8 buf +_+ 1 / ((length <>> 8) &> 255) // >_<
+    hr_memory_write_u8 buf +_+ 2 / (length &> 255) // >_<
+    hr_memory_write_u8 buf +_+ 3 / (type_code &> 255) // >_<
+    hr_memory_write_u8 buf +_+ 4 / (flags &> 255) // >_<
+    hr_memory_write_u8 buf +_+ 5 / ((stream_id <>> 24) &> 127) // >_<
+    hr_memory_write_u8 buf +_+ 6 / ((stream_id <>> 16) &> 255) // >_<
+    hr_memory_write_u8 buf +_+ 7 / ((stream_id <>> 8) &> 255) // >_<
+    hr_memory_write_u8 buf +_+ 8 / (stream_id &> 255) // >_<
+    cooked 9 >_<
+{owo}
+
+~//~ ── RFC 9113 §3.4 Exact 24-Byte Client Connection Preface Check ──
+~//~ Verifies every single octet of "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".
+cook h2_validate_preface |d-_-b buf, d-_-b len| ~> d-_-b {uwu}
+    vibe (buf <=3 0) ||> (len <3 24) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (hr_memory_read_u8 (buf +_+ 0) //)  !_= 80 {uwu} cooked 0 >_< {owo} ~//~ 'P'
+    vibe (hr_memory_read_u8 (buf +_+ 1) //)  !_= 82 {uwu} cooked 0 >_< {owo} ~//~ 'R'
+    vibe (hr_memory_read_u8 (buf +_+ 2) //)  !_= 73 {uwu} cooked 0 >_< {owo} ~//~ 'I'
+    vibe (hr_memory_read_u8 (buf +_+ 3) //)  !_= 32 {uwu} cooked 0 >_< {owo} ~//~ ' '
+    vibe (hr_memory_read_u8 (buf +_+ 4) //)  !_= 42 {uwu} cooked 0 >_< {owo} ~//~ '*'
+    vibe (hr_memory_read_u8 (buf +_+ 5) //)  !_= 32 {uwu} cooked 0 >_< {owo} ~//~ ' '
+    vibe (hr_memory_read_u8 (buf +_+ 6) //)  !_= 72 {uwu} cooked 0 >_< {owo} ~//~ 'H'
+    vibe (hr_memory_read_u8 (buf +_+ 7) //)  !_= 84 {uwu} cooked 0 >_< {owo} ~//~ 'T'
+    vibe (hr_memory_read_u8 (buf +_+ 8) //)  !_= 84 {uwu} cooked 0 >_< {owo} ~//~ 'T'
+    vibe (hr_memory_read_u8 (buf +_+ 9) //)  !_= 80 {uwu} cooked 0 >_< {owo} ~//~ 'P'
+    vibe (hr_memory_read_u8 (buf +_+ 10) //) !_= 47 {uwu} cooked 0 >_< {owo} ~//~ '/'
+    vibe (hr_memory_read_u8 (buf +_+ 11) //) !_= 50 {uwu} cooked 0 >_< {owo} ~//~ '2'
+    vibe (hr_memory_read_u8 (buf +_+ 12) //) !_= 46 {uwu} cooked 0 >_< {owo} ~//~ '.'
+    vibe (hr_memory_read_u8 (buf +_+ 13) //) !_= 48 {uwu} cooked 0 >_< {owo} ~//~ '0'
+    vibe (hr_memory_read_u8 (buf +_+ 14) //) !_= 13 {uwu} cooked 0 >_< {owo} ~//~ '\r'
+    vibe (hr_memory_read_u8 (buf +_+ 15) //) !_= 10 {uwu} cooked 0 >_< {owo} ~//~ '\n'
+    vibe (hr_memory_read_u8 (buf +_+ 16) //) !_= 13 {uwu} cooked 0 >_< {owo} ~//~ '\r'
+    vibe (hr_memory_read_u8 (buf +_+ 17) //) !_= 10 {uwu} cooked 0 >_< {owo} ~//~ '\n'
+    vibe (hr_memory_read_u8 (buf +_+ 18) //) !_= 83 {uwu} cooked 0 >_< {owo} ~//~ 'S'
+    vibe (hr_memory_read_u8 (buf +_+ 19) //) !_= 77 {uwu} cooked 0 >_< {owo} ~//~ 'M'
+    vibe (hr_memory_read_u8 (buf +_+ 20) //) !_= 13 {uwu} cooked 0 >_< {owo} ~//~ '\r'
+    vibe (hr_memory_read_u8 (buf +_+ 21) //) !_= 10 {uwu} cooked 0 >_< {owo} ~//~ '\n'
+    vibe (hr_memory_read_u8 (buf +_+ 22) //) !_= 13 {uwu} cooked 0 >_< {owo} ~//~ '\r'
+    vibe (hr_memory_read_u8 (buf +_+ 23) //) !_= 10 {uwu} cooked 0 >_< {owo} ~//~ '\n'
+    cooked 1 >_<
+{owo}
+
+~//~ ── Bounded HPACK Variable-Length Integer Decoder (RFC 7541 §5.1) ─
+cook h2_parse_hpack_int_bounded |d-_-b buf, d-_-b offset, d-_-b buf_len, d-_-b prefix_bits| ~> d-_-b {uwu}
+    vibe (prefix_bits <3 1) ||> (prefix_bits </3 8) ||> (offset <3 0) ||> (offset <=/3 buf_len) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b prefix_mask ~> (1 <<> prefix_bits) -_- 1 >_<
+    fr d-_-b first ~> (hr_memory_read_u8 (buf +_+ offset) //) &> prefix_mask >_<
+    vibe first <3 prefix_mask {uwu}
+        cooked first >_<
+    {owo}
+
+    jk d-_-b val ~> prefix_mask >_<
+    jk d-_-b shift ~> 0 >_<
+    jk d-_-b idx ~> offset +_+ 1 >_<
+    doomscroll (idx <3 buf_len) &&> (shift <=3 28) {uwu}
+        fr d-_-b b ~> hr_memory_read_u8 (buf +_+ idx) // >_<
+        fr d-_-b addend ~> (b &> 127) <<> shift >_<
+        vibe addend </3 (H2_MAX_WINDOW_SIZE -_- val) {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+        val ~> val +_+ addend >_<
+        vibe (b &> 128) =_= 0 {uwu}
+            cooked val >_<
+        {owo}
+        shift ~> shift +_+ 7 >_<
+        idx ~> idx +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook h2_parse_hpack_int |d-_-b buf, d-_-b offset, d-_-b prefix_bits| ~> d-_-b {uwu}
+    fr d-_-b res ~> h2_parse_hpack_int_bounded buf / offset / (offset +_+ 6) / prefix_bits // >_<
+    vibe res <3 0 {uwu}
+        cooked 268435455 >_<
+    {owo}
+    cooked res >_<
+{owo}
+
+cook h2_hpack_static_lookup |d-_-b index| ~> d-_-b {uwu}
+    vibe (index <=3 0) ||> (index </3 61) {uwu} cooked (0 -_- 1) >_< {owo}
+    vibe index =_= 2 {uwu} cooked 2001 >_< {owo}
+    vibe index =_= 3 {uwu} cooked 2002 >_< {owo}
+    vibe index =_= 4 {uwu} cooked 2003 >_< {owo}
+    vibe index =_= 8 {uwu} cooked 2004 >_< {owo}
+    vibe index =_= 28 {uwu} cooked 2005 >_< {owo}
+    vibe index =_= 54 {uwu} cooked 2006 >_< {owo}
+    cooked index >_<
+{owo}
+
+cook h2_find_stream |d-_-b conn_base, d-_-b target_stream_id| ~> d-_-b {uwu}
+    vibe target_stream_id <=3 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b streams_base ~> conn_base +_+ H2_STREAMS_OFFSET >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_H2_STREAMS {uwu}
+        fr d-_-b s_addr ~> streams_base +_+ (i *_* H2_STREAM_STRIDE) >_<
+        fr d-_-b s_id ~> hr_memory_read_u32 s_addr // >_<
+        fr d-_-b s_st ~> hr_memory_read_u32 (s_addr +_+ 4) // >_<
+        vibe (s_id =_= target_stream_id) &&> (s_st !_= H2_STREAM_CLOSED) {uwu}
+            cooked s_addr >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Allocate Client Stream (RFC 9113 §5.1.1: odd ID & strictly > last_stream) ──
+cook h2_alloc_stream |d-_-b conn_base, d-_-b target_stream_id| ~> d-_-b {uwu}
+    vibe (target_stream_id <=3 0) ||> ((target_stream_id &> 1) =_= 0) ||> (target_stream_id </3 H2_MAX_WINDOW_SIZE) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b last_id ~> hr_memory_read_u32 (conn_base +_+ H2_CONN_OFF_LAST_STREAM) // >_<
+    vibe target_stream_id <=3 last_id {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b init_win ~> hr_memory_read_u32 (conn_base +_+ 4) // >_<
+    jk d-_-b eff_win ~> 65535 >_<
+    vibe (init_win </3 0) &&> (init_win <=3 H2_MAX_WINDOW_SIZE) {uwu}
+        eff_win ~> init_win >_<
+    {owo}
+    fr d-_-b streams_base ~> conn_base +_+ H2_STREAMS_OFFSET >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_H2_STREAMS {uwu}
+        fr d-_-b s_addr ~> streams_base +_+ (i *_* H2_STREAM_STRIDE) >_<
+        fr d-_-b s_id ~> hr_memory_read_u32 s_addr // >_<
+        fr d-_-b s_st ~> hr_memory_read_u32 (s_addr +_+ 4) // >_<
+        vibe (s_id =_= 0) ||> (s_st =_= H2_STREAM_CLOSED) {uwu}
+            hr_memory_write_u32 s_addr / target_stream_id // >_<
+            hr_memory_write_u32 s_addr +_+ 4 / H2_STREAM_OPEN // >_<
+            hr_memory_write_u32 s_addr +_+ 8 / 65535 // >_<
+            hr_memory_write_u32 s_addr +_+ 12 / eff_win // >_<
+            hr_memory_write_u32 s_addr +_+ 16 / 0 // >_<
+            hr_memory_write_u32 s_addr +_+ 20 / 0 // >_<
+            hr_memory_write_u32 s_addr +_+ 24 / 0 // >_<
+            hr_memory_write_u32 s_addr +_+ 28 / 0 // >_<
+            hr_memory_write_u32 (conn_base +_+ H2_CONN_OFF_LAST_STREAM) / target_stream_id // >_<
+            fr d-_-b active_cnt ~> hr_memory_read_u32 conn_base +_+ 12 // >_<
+            hr_memory_write_u32 conn_base +_+ 12 / (active_cnt +_+ 1) // >_<
+            cooked s_addr >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook h2_close_stream |d-_-b conn_base, d-_-b stream_addr| ~> d-_-b {uwu}
+    vibe stream_addr =_= 0 {uwu} cooked 0 >_< {owo}
+    vibe (hr_memory_read_u32 (stream_addr +_+ 4) //) =_= H2_STREAM_CLOSED {uwu}
+        hr_memory_write_u32 stream_addr / 0 // >_<
+        cooked 0 >_<
+    {owo}
+    hr_memory_write_u32 stream_addr / 0 // >_<
+    hr_memory_write_u32 (stream_addr +_+ 4) / H2_STREAM_CLOSED // >_<
+    fr d-_-b active_cnt ~> hr_memory_read_u32 (conn_base +_+ 12) // >_<
+    vibe active_cnt </3 0 {uwu}
+        hr_memory_write_u32 (conn_base +_+ 12) / (active_cnt -_- 1) // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── RFC 9113 §6.5 SETTINGS Frame Handler (validates len, IDs & bounds) ─
+cook h2_handle_settings |d-_-b conn_base, d-_-b flags, d-_-b payload_addr, d-_-b payload_len, d-_-b tx_buf| ~> d-_-b {uwu}
+    vibe (flags &> H2_FLAG_ACK) !_= 0 {uwu}
+        ~//~ RFC 9113 §6.5: SETTINGS ACK with non-zero length is FRAME_SIZE_ERROR
+        vibe payload_len !_= 0 {uwu}
+            cooked (0 -_- 6) >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+    vibe (payload_len <3 0) ||> ((payload_len %_% 6) !_= 0) {uwu}
+        cooked (0 -_- 6) >_<
+    {owo}
+
+    jk d-_-b offset ~> 0 >_<
+    doomscroll offset +_+ 6 <=3 payload_len {uwu}
+        fr d-_-b setting_id ~> ((hr_memory_read_u8 (payload_addr +_+ offset) //) <<> 8) |> (hr_memory_read_u8 (payload_addr +_+ offset +_+ 1) //) >_<
+        fr d-_-b setting_val ~> (((hr_memory_read_u8 (payload_addr +_+ offset +_+ 2) //) <<> 24) |> ((hr_memory_read_u8 (payload_addr +_+ offset +_+ 3) //) <<> 16) |> ((hr_memory_read_u8 (payload_addr +_+ offset +_+ 4) //) <<> 8) |> (hr_memory_read_u8 (payload_addr +_+ offset +_+ 5) //)) &> 4294967295 >_<
+        vibe (setting_id =_= 2) &&> (setting_val </3 1) {uwu}
+            cooked (0 -_- 1) >_< ~//~ PROTOCOL_ERROR: ENABLE_PUSH must be 0 or 1
+        {owo}
+        vibe setting_id =_= 4 {uwu}
+            ~//~ SETTINGS_INITIAL_WINDOW_SIZE must be <= 2^31 - 1 (FLOW_CONTROL_ERROR)
+            vibe setting_val </3 H2_MAX_WINDOW_SIZE {uwu}
+                cooked (0 -_- 3) >_<
+            {owo}
+            hr_memory_write_u32 (conn_base +_+ 4) / setting_val // >_<
+        {owo}
+        vibe setting_id =_= 5 {uwu}
+            ~//~ SETTINGS_MAX_FRAME_SIZE must be in [16384 .. 16777215]
+            vibe (setting_val <3 H2_DEFAULT_MAX_FRAME_SIZE) ||> (setting_val </3 H2_ABS_MAX_FRAME_SIZE) {uwu}
+                cooked (0 -_- 1) >_<
+            {owo}
+            hr_memory_write_u32 (conn_base +_+ H2_CONN_OFF_MAX_FRAME) / setting_val // >_<
+        {owo}
+        offset ~> offset +_+ 6 >_<
+    {owo}
+
+    cooked h2_write_frame_header tx_buf / 0 / H2_FRAME_SETTINGS / H2_FLAG_ACK / 0 // >_<
+{owo}
+
+cook h2_handle_ping |d-_-b flags, d-_-b payload_addr, d-_-b tx_buf| ~> d-_-b {uwu}
+    vibe (flags &> H2_FLAG_ACK) !_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    h2_write_frame_header tx_buf / 8 / H2_FRAME_PING / H2_FLAG_ACK / 0 // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 8 {uwu}
+        hr_memory_write_u8 (tx_buf +_+ 9 +_+ i) / (hr_memory_read_u8 (payload_addr +_+ i) //) // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 17 >_<
+{owo}
+
+~//~ ── RFC 9113 §6.9 WINDOW_UPDATE (rejects increment==0 & >2^31-1 overflow) ─
+cook h2_handle_window_update |d-_-b conn_base, d-_-b stream_id, d-_-b payload_addr| ~> d-_-b {uwu}
+    fr d-_-b b0 ~> hr_memory_read_u8 payload_addr // >_<
+    fr d-_-b b1 ~> hr_memory_read_u8 payload_addr +_+ 1 // >_<
+    fr d-_-b b2 ~> hr_memory_read_u8 payload_addr +_+ 2 // >_<
+    fr d-_-b b3 ~> hr_memory_read_u8 payload_addr +_+ 3 // >_<
+    fr d-_-b increment ~> ((b0 &> 127) <<> 24) |> (b1 <<> 16) |> (b2 <<> 8) |> b3 >_<
+    vibe increment <=3 0 {uwu}
+        cooked (0 -_- 1) >_< ~//~ PROTOCOL_ERROR: zero window increment
+    {owo}
+
+    vibe stream_id =_= 0 {uwu}
+        fr d-_-b cur_win ~> hr_memory_read_u32 (conn_base +_+ 8) // >_<
+        vibe (cur_win <3 0) ||> (increment </3 (H2_MAX_WINDOW_SIZE -_- cur_win)) {uwu}
+            cooked (0 -_- 3) >_< ~//~ FLOW_CONTROL_ERROR: 31-bit window overflow
+        {owo}
+        hr_memory_write_u32 (conn_base +_+ 8) / (cur_win +_+ increment) // >_<
+        cooked 0 >_<
+    {owo}
+
+    vibe (stream_id <3 0) ||> ((stream_id &> 1) =_= 0) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b s_addr ~> h2_find_stream conn_base / stream_id // >_<
+    vibe s_addr =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b s_win ~> hr_memory_read_u32 (s_addr +_+ 12) // >_<
+    vibe (s_win <3 0) ||> (increment </3 (H2_MAX_WINDOW_SIZE -_- s_win)) {uwu}
+        cooked (0 -_- 3) >_<
+    {owo}
+    hr_memory_write_u32 (s_addr +_+ 12) / (s_win +_+ increment) // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── RFC 9113 §6.2 HEADERS Frame Handler (validates stream ID, padding & priority) ─
+cook h2_handle_headers_frame |d-_-b conn_base, d-_-b stream_id, d-_-b flags, d-_-b payload_addr, d-_-b payload_len, d-_-b tx_buf| ~> d-_-b {uwu}
+    vibe (stream_id <=3 0) ||> ((stream_id &> 1) =_= 0) ||> (payload_len <3 0) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    ~//~ Validate PADDED & PRIORITY lengths per RFC 9113 §6.2
+    jk d-_-b hdr_off ~> 0 >_<
+    jk d-_-b pad_len ~> 0 >_<
+    vibe (flags &> H2_FLAG_PADDED) !_= 0 {uwu}
+        vibe payload_len <3 1 {uwu} cooked (0 -_- 1) >_< {owo}
+        pad_len ~> hr_memory_read_u8 payload_addr // >_<
+        hdr_off ~> 1 >_<
+        vibe pad_len <=/3 payload_len {uwu}
+            cooked (0 -_- 1) >_< ~//~ PROTOCOL_ERROR: pad_len >= frame length
+        {owo}
+    {owo}
+    vibe (flags &> H2_FLAG_PRIORITY) !_= 0 {uwu}
+        hdr_off ~> hdr_off +_+ 5 >_<
+    {owo}
+    vibe (hdr_off +_+ pad_len) </3 payload_len {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    jk d-_-b s_addr ~> h2_find_stream conn_base / stream_id // >_<
+    vibe s_addr =_= 0 {uwu}
+        s_addr ~> h2_alloc_stream conn_base / stream_id // >_<
+    {owo}
+    vibe s_addr =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    vibe (flags &> H2_FLAG_END_STREAM) !_= 0 {uwu}
+        hr_memory_write_u32 (s_addr +_+ 4) / H2_STREAM_HALF_CLOSED_REMOTE // >_<
+    {owo}
+
+    jk d-_-b tx_pos ~> 0 >_<
+    h2_write_frame_header tx_buf / 1 / H2_FRAME_HEADERS / H2_FLAG_END_HEADERS / stream_id // >_<
+    hr_memory_write_u8 (tx_buf +_+ 9) / 136 // >_<
+    tx_pos ~> 10 >_<
+
+    h2_write_frame_header (tx_buf +_+ tx_pos) / 11 / H2_FRAME_DATA / H2_FLAG_END_STREAM / stream_id // >_<
+    tx_pos ~> tx_pos +_+ 9 >_<
+    hr_memory_write_u8 (tx_buf +_+ tx_pos) / 72 // >_<
+    hr_memory_write_u8 (tx_buf +_+ tx_pos +_+ 1) / 82 // >_<
+    hr_memory_write_u8 (tx_buf +_+ tx_pos +_+ 2) / 45 // >_<
+    hr_memory_write_u8 (tx_buf +_+ tx_pos +_+ 3) / 79 // >_<
+    hr_memory_write_u8 (tx_buf +_+ tx_pos +_+ 4) / 83 // >_<
+    hr_memory_write_u8 (tx_buf +_+ tx_pos +_+ 5) / 47 // >_<
+    hr_memory_write_u8 (tx_buf +_+ tx_pos +_+ 6) / 72 // >_<
+    hr_memory_write_u8 (tx_buf +_+ tx_pos +_+ 7) / 101 // >_<
+    hr_memory_write_u8 (tx_buf +_+ tx_pos +_+ 8) / 108 // >_<
+    hr_memory_write_u8 (tx_buf +_+ tx_pos +_+ 9) / 108 // >_<
+    hr_memory_write_u8 (tx_buf +_+ tx_pos +_+ 10) / 111 // >_<
+    tx_pos ~> tx_pos +_+ 11 >_<
+
+    h2_close_stream conn_base / s_addr // >_<
+    cooked tx_pos >_<
+{owo}
+
+~//~ ── Process HTTP/2 Connection & Frame Dispatcher ─────────────────
+cook h2_process_connection |d-_-b conn_idx, d-_-b rx_buf, d-_-b rx_len, d-_-b tx_buf_out| ~> d-_-b {uwu}
+    vibe (conn_idx <3 0) ||> (conn_idx <=/3 MAX_H2_CONNS) ||> (rx_buf <=3 0) ||> (tx_buf_out <=3 0) ||> (rx_len <=3 0) {uwu}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b conn_base ~> MEM_H2_CONN_TABLE +_+ (conn_idx *_* H2_CONN_SIZE) >_<
+    fr d-_-b state ~> hr_memory_read_u32 conn_base // >_<
+    jk d-_-b rx_pos ~> 0 >_<
+    jk d-_-b tx_total ~> 0 >_<
+
+    vibe state =_= H2_STATE_PREFACE_WAIT {uwu}
+        vibe (h2_validate_preface rx_buf / rx_len //) !_= 1 {uwu}
+            cooked 0 >_<
+        {owo}
+        hr_memory_write_u32 conn_base / H2_STATE_OPEN // >_<
+        hr_memory_write_u32 (conn_base +_+ 4) / 65535 // >_<
+        hr_memory_write_u32 (conn_base +_+ 8) / 65535 // >_<
+        hr_memory_write_u32 (conn_base +_+ 12) / 0 // >_<
+        hr_memory_write_u32 (conn_base +_+ H2_CONN_OFF_LAST_STREAM) / 0 // >_<
+        hr_memory_write_u32 (conn_base +_+ H2_CONN_OFF_MAX_FRAME) / H2_DEFAULT_MAX_FRAME_SIZE // >_<
+        rx_pos ~> 24 >_<
+
+        h2_write_frame_header tx_buf_out / 6 / H2_FRAME_SETTINGS / 0 / 0 // >_<
+        hr_memory_write_u8 (tx_buf_out +_+ 9) / 0 // >_<
+        hr_memory_write_u8 (tx_buf_out +_+ 10) / 3 // >_<
+        hr_memory_write_u8 (tx_buf_out +_+ 11) / 0 // >_<
+        hr_memory_write_u8 (tx_buf_out +_+ 12) / 0 // >_<
+        hr_memory_write_u8 (tx_buf_out +_+ 13) / 0 // >_<
+        hr_memory_write_u8 (tx_buf_out +_+ 14) / 24 // >_<
+        tx_total ~> 15 >_<
+    {owo} hold state !_= H2_STATE_OPEN {uwu}
+        cooked 0 >_<
+    {owo}
+
+    doomscroll (rx_pos +_+ 9) <=3 rx_len {uwu}
+        fr d-_-b f_len ~> h2_read_frame_len (rx_buf +_+ rx_pos) // >_<
+        fr d-_-b f_type ~> h2_read_frame_type (rx_buf +_+ rx_pos) // >_<
+        fr d-_-b f_flags ~> h2_read_frame_flags (rx_buf +_+ rx_pos) // >_<
+        fr d-_-b f_stream ~> h2_read_frame_stream_id (rx_buf +_+ rx_pos) // >_<
+
+        ~//~ Enforce SETTINGS_MAX_FRAME_SIZE upper bound (default 16,384B)
+        vibe (f_len <3 0) ||> (f_len </3 H2_DEFAULT_MAX_FRAME_SIZE) {uwu}
+            hr_memory_write_u32 conn_base / H2_STATE_PREFACE_WAIT // >_<
+            cooked 0 >_<
+        {owo}
+        vibe f_len </3 (rx_len -_- (rx_pos +_+ 9)) {uwu}
+            cooked tx_total >_<
+        {owo}
+
+        fr d-_-b payload ~> rx_buf +_+ rx_pos +_+ 9 >_<
+
+        vibe f_type =_= H2_FRAME_SETTINGS {uwu}
+            vibe (f_stream !_= 0) ||> (tx_total </3 4000) {uwu}
+                cooked 0 >_<
+            {owo}
+            fr d-_-b set_rc ~> h2_handle_settings conn_base / f_flags / payload / f_len / (tx_buf_out +_+ tx_total) // >_<
+            vibe set_rc <3 0 {uwu} cooked 0 >_< {owo}
+            tx_total ~> tx_total +_+ set_rc >_<
+        {owo}
+        vibe f_type =_= H2_FRAME_PING {uwu}
+            vibe (f_stream !_= 0) ||> (f_len !_= 8) ||> (tx_total </3 4000) {uwu}
+                cooked 0 >_<
+            {owo}
+            tx_total ~> tx_total +_+ (h2_handle_ping f_flags / payload / (tx_buf_out +_+ tx_total) //) >_<
+        {owo}
+        vibe f_type =_= H2_FRAME_WINDOW_UPDATE {uwu}
+            vibe f_len !_= 4 {uwu} cooked 0 >_< {owo}
+            vibe (h2_handle_window_update conn_base / f_stream / payload //) <3 0 {uwu}
+                cooked 0 >_<
+            {owo}
+        {owo}
+        vibe f_type =_= H2_FRAME_HEADERS {uwu}
+            vibe tx_total </3 4000 {uwu} cooked tx_total >_< {owo}
+            fr d-_-b hdr_rc ~> h2_handle_headers_frame conn_base / f_stream / f_flags / payload / f_len / (tx_buf_out +_+ tx_total) // >_<
+            vibe hdr_rc <3 0 {uwu} cooked 0 >_< {owo}
+            tx_total ~> tx_total +_+ hdr_rc >_<
+        {owo}
+        vibe f_type =_= H2_FRAME_DATA {uwu}
+            vibe f_stream <=3 0 {uwu} cooked 0 >_< {owo}
+            vibe (f_flags &> H2_FLAG_PADDED) !_= 0 {uwu}
+                vibe (f_len <3 1) ||> ((hr_memory_read_u8 payload //) <=/3 f_len) {uwu}
+                    cooked 0 >_<
+                {owo}
+            {owo}
+        {owo}
+
+        rx_pos ~> rx_pos +_+ 9 +_+ f_len >_<
+    {owo}
+
+    cooked tx_total >_<
+{owo}

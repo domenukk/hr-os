@@ -1,0 +1,20 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  canvas.hr — Canvas aura (trait) for display abstraction
+~//~  Any display that can put characters gets to play.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ The Canvas aura defines the minimal drawing contract.
+~//~ Any display surface that can put characters, clear, and print
+~//~ can lock_in this aura.
+aura Canvas {uwu}
+    cook putchar |me, d-_-b col, d-_-b row, d-_-b ch, d-_-b attr| {uwu} {owo}
+
+    cook clear |me, d-_-b attr| {uwu} {owo}
+
+    cook hline |me, d-_-b col, d-_-b row, d-_-b w, d-_-b ch, d-_-b attr| {uwu} {owo}
+
+    cook print |me, d-_-b col, d-_-b row, $_$ msg, d-_-b attr| {uwu} {owo}
+
+    cook print_num |me, d-_-b col, d-_-b row, d-_-b n, d-_-b attr| ~> d-_-b {uwu} {owo}
+{owo}
+

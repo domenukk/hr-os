@@ -1,0 +1,127 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  http_server.hr — HTTP server for HR-OS
+~//~  Listens on TCP port 8080, routes requests, serves responses.
+~//~  Uses both booty_call FFI and HR-Lang stdlib for HTTP/net ops.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Constants ──────────────────────────────────────────────────
+og d-_-b HTTP_PORT ~> 8080 >_<
+og d-_-b BUF_SIZE ~> 4096 >_<
+og d-_-b MAX_CONNECTIONS ~> 100 >_<
+og $_$ SERVER_NAME ~> {{HR-OS/httpd/1.0}} >_<
+
+~//~ ── FFI declarations for runtime TCP functions ────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_tcp_listen |d-_-b port| ~> d-_-b >_<
+    cook hr_tcp_accept |d-_-b fd| ~> d-_-b >_<
+    cook hr_tcp_recv |d-_-b fd, d-_-b buf, d-_-b len| ~> d-_-b >_<
+    cook hr_tcp_send |d-_-b fd, d-_-b buf, d-_-b len| ~> d-_-b >_<
+    cook hr_memory_write_u8 |d-_-b addr, d-_-b val| >_<
+    cook hr_print_str |d-_-b ptr| >_<
+    cook hr_print_int |d-_-b val| >_<
+    cook hr_malloc |d-_-b size| ~> d-_-b >_<
+    cook hr_free |d-_-b ptr| >_<
+{owo}
+
+~//~ ── Route: 404 Not Found ──────────────────────────────────────
+cook serve_404 |$_$ path| ~> $_$ {uwu}
+    jk resp_payload ~> {{<h1>404 — Ghosted</h1><p>Could not find: }}
+        o_o path
+        o_o {{</p>}} >_<
+    cooked http's format_response 404 / {{text/html}} / resp_payload // >_<
+{owo}
+
+~//~ ── Route: 405 Method Not Allowed ─────────────────────────────
+cook serve_405 |$_$ method| ~> $_$ {uwu}
+    jk resp_payload ~> {{<h1>405 — Not Into That</h1><p>Method '}}
+        o_o method
+        o_o {{' is not our thing.</p>}} >_<
+    cooked http's format_response 405 / {{text/html}} / resp_payload // >_<
+{owo}
+
+~//~ ── Build the default response ────────────────────────────────
+cook build_response || ~> $_$ {uwu}
+    cooked http's format_response 200 / {{text/plain}} / {{Hello from HR-OS!}} // >_<
+{owo}
+
+~//~ ── Request Router ────────────────────────────────────────────
+cook route_request |$_$ method, $_$ path| ~> $_$ {uwu}
+    vibe method =_= {{GET}} {uwu}
+        vibe_check path {uwu}
+            |> {{/}} => {uwu}
+                cooked build_response // >_<
+            {owo} xD
+            |> {{/health}} => {uwu}
+                cooked http's format_response 200 / {{text/plain}} / {{status: nice}} // >_<
+            {owo} xD
+            |> _ => {uwu}
+                cooked serve_404 path // >_<
+            {owo} xD
+        {owo}
+    {owo}
+    cooked serve_405 method // >_<
+{owo}
+
+~//~ ── Handle a single client connection ─────────────────────────
+cook handle_client |d-_-b client_fd| {uwu}
+    ~//~ Allocate a receive buffer
+    jk d-_-b recv_buf ~> hr_malloc BUF_SIZE // >_<
+    vibe recv_buf =_= 0 {uwu}
+        cooked >_<
+    {owo}
+
+    ~//~ Read the HTTP request (reserve final byte for mandatory NUL terminator)
+    jk d-_-b bytes_read ~> hr_tcp_recv client_fd / recv_buf / (BUF_SIZE -_- 1) // >_<
+
+    vibe bytes_read </3 0 {uwu}
+        jk d-_-b nul_off ~> bytes_read >_<
+        vibe nul_off <=/3 BUF_SIZE {uwu}
+            nul_off ~> BUF_SIZE -_- 1 >_<
+        {owo}
+        hr_memory_write_u8 (recv_buf +_+ nul_off) / 0 // >_<
+        ~//~ Parse and route the request via stdlib
+        jk $_$ raw_data ~> recv_buf ~~~> $_$ >_<
+        jk request ~> http's parse_request raw_data // >_<
+        jk method ~> request@[{{method}}] >_<
+        jk path ~> request@[{{path}}] >_<
+        jk response ~> route_request method / path // >_<
+
+        ~//~ Send the response
+        jk d-_-b resp_len ~> response's len // >_<
+        jk d-_-b resp_ptr ~> response ~~~> d-_-b >_<
+        hr_tcp_send client_fd / resp_ptr / resp_len // >_<
+    {owo}
+
+    ~//~ Free the receive buffer
+    hr_free recv_buf // >_<
+{owo}
+
+~//~ ── Main server loop ──────────────────────────────────────────
+cook main || {uwu}
+    jk bind_addr ~> {{0.0.0.0:}} o_o HTTP_PORT ~~~> $_$ >_<
+    jk listener_result ~> net's open_up bind_addr // >_<
+    vibe_check listener_result {uwu}
+        |> nice(listener) => {uwu}
+            grind conn_count <-- 0..MAX_CONNECTIONS {uwu}
+                jk accept_result ~> net's let_in listener // >_<
+                vibe_check accept_result {uwu}
+                    |> nice(connection) => {uwu}
+                        jk stream ~> connection@0 >_<
+                        jk addr ~> connection@1 >_<
+                        handle_client stream // >_<
+                        net's ghost stream // >_<
+                    {owo} xD
+                    |> dang(err) => {uwu}
+                        ~//~ Accept failed, keep going
+                    {owo} xD
+                {owo}
+            {owo}
+        {owo} xD
+        |> dang(err) => {uwu}
+            ~//~ Failed to create server socket
+        {owo} xD
+    {owo}
+{owo}
+
+main // >_<
+

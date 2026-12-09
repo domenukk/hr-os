@@ -1,0 +1,80 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  arch/aarch64/timer.hr — ARM Generic Timer driver
+~//~  Uses the virtual timer (CNTV) on QEMU virt machine.
+~//~  Timer IRQ is PPI 27 (routed through GIC).
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Timer state: stored in memory ──────────────────────────────
+~//~ We store tick count and reload value in a known memory region.
+~//~ Using an offset from the BSS area:
+~//~   MEM_AARCH64_TIMER_BASE + 0: tick count (u32)
+~//~   MEM_AARCH64_TIMER_BASE + 4: reload value (u32)
+~//~   MEM_AARCH64_TIMER_BASE + 8: timer frequency from CNTFRQ (u32)
+og d-_-b MEM_AARCH64_TIMER_BASE ~> 2113536 >_<
+
+~//~ ── Timer control register bits ────────────────────────────────
+og d-_-b CNTV_CTL_ENABLE  ~> 1 >_<
+og d-_-b CNTV_CTL_IMASK   ~> 2 >_<
+
+~//~ ── FFI for system register access ─────────────────────────────
+~//~ These are provided by the Rust runtime (aarch64 MSR/MRS wrappers).
+jailbreak {{rust}} {uwu}
+    ~//~ Read the timer frequency (CNTFRQ_EL0)
+    cook hr_aarch64_timer_get_freq || ~> d-_-b >_<
+    ~//~ Write the timer value (CNTV_TVAL_EL0)
+    cook hr_aarch64_timer_set_tval |d-_-b tval| >_<
+    ~//~ Write the timer control register (CNTV_CTL_EL0)
+    cook hr_aarch64_timer_set_ctl |d-_-b ctl| >_<
+    ~//~ Read the timer control register (CNTV_CTL_EL0)
+    cook hr_aarch64_timer_get_ctl || ~> d-_-b >_<
+{owo}
+
+~//~ ── Initialize the ARM Generic Timer ───────────────────────────
+~//~ Sets up the virtual timer to fire at the given frequency (Hz).
+~//~ Typical value: 100 (100 Hz = 10ms tick).
+cook aarch64_timer_init |d-_-b freq_hz| {uwu}
+    ~//~ Read the hardware timer frequency
+    fr d-_-b cntfrq ~> hr_aarch64_timer_get_freq // >_<
+    hr_memory_write_u32 MEM_AARCH64_TIMER_BASE +_+ 8 / cntfrq // >_<
+
+    ~//~ Calculate reload value: cntfrq / freq_hz
+    jk d-_-b freq ~> freq_hz >_<
+    vibe freq <=3 0 {uwu}
+        freq ~> 100 >_<
+    {owo}
+    fr d-_-b reload ~> cntfrq /_/ freq >_<
+    hr_memory_write_u32 MEM_AARCH64_TIMER_BASE +_+ 4 / reload // >_<
+
+    ~//~ Initialize tick count to 0
+    hr_memory_write_u32 MEM_AARCH64_TIMER_BASE / 0 // >_<
+
+    ~//~ Set the timer value and enable
+    hr_aarch64_timer_set_tval reload // >_<
+    hr_aarch64_timer_set_ctl CNTV_CTL_ENABLE // >_<
+{owo}
+
+~//~ ── Timer interrupt handler ────────────────────────────────────
+~//~ Called from aarch64_irq_dispatch when IRQ 27 fires.
+~//~ Increments the tick count and reconfigures the timer for
+~//~ the next period.
+cook aarch64_timer_handler || {uwu}
+    ~//~ Increment tick count
+    fr d-_-b ticks ~> hr_memory_read_u32 MEM_AARCH64_TIMER_BASE // >_<
+    hr_memory_write_u32 MEM_AARCH64_TIMER_BASE / ticks +_+ 1 // >_<
+
+    ~//~ Reload the timer for the next period
+    fr d-_-b reload ~> hr_memory_read_u32 MEM_AARCH64_TIMER_BASE +_+ 4 // >_<
+    hr_aarch64_timer_set_tval reload // >_<
+{owo}
+
+~//~ ── Get current tick count ─────────────────────────────────────
+~//~ Returns the number of timer interrupts since boot.
+cook aarch64_timer_get_ticks || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_AARCH64_TIMER_BASE // >_<
+{owo}
+
+~//~ ── Get timer frequency ────────────────────────────────────────
+~//~ Returns the hardware counter frequency (CNTFRQ_EL0 value).
+cook aarch64_timer_get_freq || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_AARCH64_TIMER_BASE +_+ 8 // >_<
+{owo}

@@ -1,0 +1,294 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  ir.hr — Intermediate Representation and AST Lowering
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── IR Kinds ────────────────────────────────────────────────────
+fr d-_-b IR_CONST ~> 1 >_<
+fr d-_-b IR_LOAD_VAR ~> 2 >_<
+fr d-_-b IR_STORE_VAR ~> 3 >_<
+fr d-_-b IR_BINOP ~> 4 >_<
+fr d-_-b IR_CALL ~> 5 >_<
+fr d-_-b IR_LABEL ~> 6 >_<
+fr d-_-b IR_JUMP ~> 7 >_<
+fr d-_-b IR_JUMP_IF_ZERO ~> 8 >_<
+fr d-_-b IR_RETURN ~> 9 >_<
+fr d-_-b IR_MEMBER_LOAD ~> 10 >_<
+fr d-_-b IR_MEMBER_STORE ~> 11 >_<
+fr d-_-b IR_SYSCALL ~> 12 >_<
+
+
+~//~ ── IR Instruction Struct ───────────────────────────────────────
+drip IrInst {uwu}
+    d-_-b kind       >_<
+    d-_-b dest       >_<  ~//~ virtual register index (vN)
+    d-_-b left       >_<  ~//~ source virtual register
+    d-_-b right      >_<  ~//~ source virtual register
+    d-_-b imm_val    >_<  ~//~ immediate integer value
+    $_$ imm_str      >_<  ~//~ immediate string value (for labels/vars)
+    $_$ name         >_<  ~//~ identifier name
+    d-_-b args_start >_<  ~//~ start index in global ir_args
+    d-_-b args_count >_<  ~//~ number of arguments
+{owo}
+
+~//~ ── IR Arena Pool ───────────────────────────────────────────────
+jk [IrInst] ir_pool ~> [IrInst {| kind: 0, dest: 0, left: 0, right: 0, imm_val: 0, imm_str: {{{}}}, name: {{{}}}, args_start: 0, args_count: 0 |}] >_<
+withdraw ir_pool // >_<
+
+jk [d-_-b] ir_args ~> [0] >_<
+withdraw ir_args // >_<
+
+
+cook ir_new |d-_-b kind, d-_-b dest, d-_-b left, d-_-b right, d-_-b imm_val, $_$ imm_str, $_$ name, d-_-b args_start, d-_-b args_count| ~> d-_-b {uwu}
+    jk d-_-b id ~> #ir_pool >_<
+    yeet ir_pool / IrInst {| kind: kind, dest: dest, left: left, right: right, imm_val: imm_val, imm_str: imm_str, name: name, args_start: args_start, args_count: args_count |} // >_<
+    cooked id >_<
+{owo}
+
+~//~ ── Virtual Register & Label Generators ────────────────────────
+jk d-_-b next_reg ~> 0 >_<
+jk d-_-b next_label ~> 0 >_<
+
+cook reg_new || ~> d-_-b {uwu}
+    jk d-_-b r ~> next_reg >_<
+    next_reg ~> next_reg +_+ 1 >_<
+    cooked r >_<
+{owo}
+
+cook label_new || ~> $_$ {uwu}
+    jk $_$ l ~> ({{{L}}} o_o (next_label ~~~> $_$)) >_<
+    next_label ~> next_label +_+ 1 >_<
+    cooked l >_<
+{owo}
+
+~//~ ── AST Lowering Engine ─────────────────────────────────────────
+
+cook lower_expr |d-_-b expr_id| ~> d-_-b {uwu}
+    vibe expr_id =_= (0 -_- 1) {uwu}
+        cooked 0 -_- 1 >_<
+    {owo}
+    
+    jk AstExpr expr ~> expr_pool @ expr_id >_<
+    jk d-_-b dest ~> reg_new // >_<
+    
+    ~//~ 1. Literal Integer
+    vibe expr's kind =_= AST_EXPR_INT {uwu}
+        ir_new IR_CONST / dest / (0 -_- 1) / (0 -_- 1) / expr's int_val / {{{}}} / {{{}}} / 0 / 0 // >_<
+        cooked dest >_<
+    {owo}
+    
+    ~//~ 2. Literal String
+    vibe expr's kind =_= AST_EXPR_STR {uwu}
+        ir_new IR_CONST / dest / (0 -_- 1) / (0 -_- 1) / 0 / expr's str_val / {{{}}} / 0 / 0 // >_<
+        cooked dest >_<
+    {owo}
+    
+    ~//~ 3. Literal Boolean
+    vibe expr's kind =_= AST_EXPR_BOOL {uwu}
+        ir_new IR_CONST / dest / (0 -_- 1) / (0 -_- 1) / expr's int_val / {{{}}} / {{{}}} / 0 / 0 // >_<
+        cooked dest >_<
+    {owo}
+    
+    ~//~ 4. Variable Access
+    vibe expr's kind =_= AST_EXPR_VAR {uwu}
+        ir_new IR_LOAD_VAR / dest / (0 -_- 1) / (0 -_- 1) / 0 / {{{}}} / expr's str_val / 0 / 0 // >_<
+        cooked dest >_<
+    {owo}
+    
+    ~//~ 5. Binary Operation with Constant Folding
+    vibe expr's kind =_= AST_EXPR_BINOP {uwu}
+        jk AstExpr left_ast ~> expr_pool @ (expr's left) >_<
+        jk AstExpr right_ast ~> expr_pool @ (expr's right) >_<
+        vibe left_ast's kind =_= AST_EXPR_INT &&> right_ast's kind =_= AST_EXPR_INT {uwu}
+            jk d-_-b lv ~> left_ast's int_val >_<
+            jk d-_-b rv ~> right_ast's int_val >_<
+            jk vibes folded ~> nah >_<
+            jk d-_-b folded_val ~> 0 >_<
+            vibe expr's op =_= 10 {uwu} folded_val ~> lv +_+ rv >_< folded ~> love >_< {owo}
+            vibe expr's op =_= 11 {uwu} folded_val ~> lv -_- rv >_< folded ~> love >_< {owo}
+            vibe expr's op =_= 12 {uwu} folded_val ~> lv *_* rv >_< folded ~> love >_< {owo}
+            vibe expr's op =_= 13 &&> rv !_= 0 {uwu} folded_val ~> lv /_/ rv >_< folded ~> love >_< {owo}
+            vibe folded {uwu}
+                ir_new IR_CONST / dest / (0 -_- 1) / (0 -_- 1) / folded_val / {{{}}} / {{{}}} / 0 / 0 // >_<
+                cooked dest >_<
+            {owo}
+        {owo}
+        jk d-_-b left_reg ~> lower_expr expr's left // >_<
+        jk d-_-b right_reg ~> lower_expr expr's right // >_<
+        ir_new IR_BINOP / dest / left_reg / right_reg / expr's op / {{{}}} / {{{}}} / 0 / 0 // >_<
+        cooked dest >_<
+    {owo}
+    
+    ~//~ 6. Function Call
+    vibe expr's kind =_= AST_EXPR_CALL {uwu}
+        jk AstExpr callee ~> expr_pool @ (expr's left) >_<
+        jk $_$ func_name ~> callee's str_val >_<
+        
+        jk d-_-b args_start ~> #ir_args >_<
+        jk d-_-b i ~> 0 >_<
+        jk d-_-b num_args ~> expr's args_count >_<
+        doomscroll i <3 num_args {uwu}
+            jk d-_-b arg_id ~> ast_args @ (expr's args_start +_+ i) >_<
+            jk d-_-b arg_reg ~> lower_expr arg_id // >_<
+            yeet ir_args / arg_reg // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+        jk d-_-b args_count ~> #ir_args -_- args_start >_<
+        
+        vibe func_name =_= {{{syscall}}} {uwu}
+            ir_new IR_SYSCALL / dest / (0 -_- 1) / (0 -_- 1) / 0 / {{{}}} / {{{}}} / args_start / args_count // >_<
+        {owo}
+        vibe !> (func_name =_= {{{syscall}}}) {uwu}
+            ir_new IR_CALL / dest / (0 -_- 1) / (0 -_- 1) / 0 / {{{}}} / func_name / args_start / args_count // >_<
+        {owo}
+        
+        cooked dest >_<
+    {owo}
+    
+    ~//~ 7. Member Access (object's member)
+    vibe expr's kind =_= AST_EXPR_MEMBER {uwu}
+        jk d-_-b obj_reg ~> lower_expr expr's left // >_<
+        ir_new IR_MEMBER_LOAD / dest / obj_reg / (0 -_- 1) / 0 / {{{}}} / expr's str_val / 0 / 0 // >_<
+        cooked dest >_<
+    {owo}
+    
+    ~//~ 8. Withdraw (pop)
+    vibe expr's kind =_= AST_EXPR_WITHDRAW {uwu}
+        jk d-_-b coll_reg ~> lower_expr expr's left // >_<
+        jk d-_-b w_start ~> #ir_args >_<
+        yeet ir_args / coll_reg // >_<
+        ir_new IR_CALL / dest / (0 -_- 1) / (0 -_- 1) / 0 / {{{}}} / {{{withdraw}}} / w_start / 1 // >_<
+        cooked dest >_<
+    {owo}
+    
+    cooked 0 -_- 1 >_<
+{owo}
+
+~//~ ── Statement Lowering ──────────────────────────────────────────
+
+cook lower_stmt |d-_-b stmt_id| {uwu}
+    vibe stmt_id =_= (0 -_- 1) {uwu}
+        cooked >_<
+    {owo}
+    
+    jk AstStmt stmt ~> stmt_pool @ stmt_id >_<
+    
+    ~//~ 1. Variable Declaration: jk type name ~> expr >_<
+    vibe stmt's kind =_= AST_STMT_VAR_DECL {uwu}
+        jk d-_-b val_reg ~> lower_expr stmt's expr_id // >_<
+        vibe val_reg =_= (0 -_- 1) {uwu}
+            ~//~ Uninitialized, load default const 0
+            val_reg ~> reg_new // >_<
+            ir_new IR_CONST / val_reg / (0 -_- 1) / (0 -_- 1) / 0 / {{{}}} / {{{}}} / 0 / 0 // >_<
+        {owo}
+        ir_new IR_STORE_VAR / (0 -_- 1) / val_reg / (0 -_- 1) / 0 / {{{}}} / stmt's name / 0 / 0 // >_<
+    {owo}
+    
+    ~//~ 2. Assignment: LHS ~> RHS >_<
+    vibe stmt's kind =_= AST_STMT_ASSIGN {uwu}
+        jk d-_-b rhs_reg ~> lower_expr stmt's expr_id // >_<
+        jk AstExpr lhs ~> expr_pool @ (stmt's cond_id) >_<
+
+        
+        ~//~ If LHS is a member access: obj's member ~> RHS
+        vibe lhs' kind =_= AST_EXPR_MEMBER {uwu}
+            jk d-_-b obj_reg ~> lower_expr lhs' left // >_<
+            ir_new IR_MEMBER_STORE / (0 -_- 1) / obj_reg / rhs_reg / 0 / {{{}}} / lhs' str_val / 0 / 0 // >_<
+        {owo}
+        
+        ~//~ If LHS is a simple variable: x ~> RHS
+        vibe lhs' kind =_= AST_EXPR_VAR {uwu}
+            ir_new IR_STORE_VAR / (0 -_- 1) / rhs_reg / (0 -_- 1) / 0 / {{{}}} / lhs' str_val / 0 / 0 // >_<
+        {owo}
+    {owo}
+    
+    ~//~ 3. Return Statement: cooked expr >_<
+    vibe stmt's kind =_= AST_STMT_RETURN {uwu}
+        jk d-_-b ret_reg ~> lower_expr stmt's expr_id // >_<
+        ir_new IR_RETURN / (0 -_- 1) / ret_reg / (0 -_- 1) / 0 / {{{}}} / {{{}}} / 0 / 0 // >_<
+    {owo}
+    
+    ~//~ 4. Expression Statement: expr >_<
+    vibe stmt's kind =_= AST_STMT_EXPR {uwu}
+        lower_expr stmt's expr_id // >_<
+    {owo}
+    
+    ~//~ 5. Conditional: vibe cond {uwu} body {owo} vanilla {uwu} else_body {owo}
+    vibe stmt's kind =_= AST_STMT_VIBE {uwu}
+        jk d-_-b cond_reg ~> lower_expr stmt's cond_id // >_<
+        jk $_$ else_label ~> label_new // >_<
+        jk $_$ end_label ~> label_new // >_<
+        
+        ir_new IR_JUMP_IF_ZERO / (0 -_- 1) / cond_reg / (0 -_- 1) / 0 / {{{}}} / else_label / 0 / 0 // >_<
+        
+        ~//~ Lower 'then' body
+        jk d-_-b i ~> 0 >_<
+        jk d-_-b then_len ~> # stmt's body >_<
+        doomscroll i <3 then_len {uwu}
+            jk d-_-b s_id ~> stmt's body @ i >_<
+            lower_stmt s_id // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+        
+        ir_new IR_JUMP / (0 -_- 1) / (0 -_- 1) / (0 -_- 1) / 0 / {{{}}} / end_label / 0 / 0 // >_<
+        ir_new IR_LABEL / (0 -_- 1) / (0 -_- 1) / (0 -_- 1) / 0 / {{{}}} / else_label / 0 / 0 // >_<
+        
+        ~//~ Lower 'else' body
+        i ~> 0 >_<
+        jk d-_-b else_len ~> # stmt's else_body >_<
+        doomscroll i <3 else_len {uwu}
+            jk d-_-b s_id ~> stmt's else_body @ i >_<
+            lower_stmt s_id // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+        
+        ir_new IR_LABEL / (0 -_- 1) / (0 -_- 1) / (0 -_- 1) / 0 / {{{}}} / end_label / 0 / 0 // >_<
+    {owo}
+    
+    ~//~ 6. Loop: brainrot cond {uwu} body {owo}
+    vibe stmt's kind =_= AST_STMT_BRAINROT {uwu}
+        jk $_$ start_label ~> label_new // >_<
+        jk $_$ end_label ~> label_new // >_<
+        
+        ir_new IR_LABEL / (0 -_- 1) / (0 -_- 1) / (0 -_- 1) / 0 / {{{}}} / start_label / 0 / 0 // >_<
+        jk d-_-b cond_reg ~> lower_expr stmt's cond_id // >_<
+        ir_new IR_JUMP_IF_ZERO / (0 -_- 1) / cond_reg / (0 -_- 1) / 0 / {{{}}} / end_label / 0 / 0 // >_<
+        
+        ~//~ Lower body
+        jk d-_-b i ~> 0 >_<
+        jk d-_-b body_len ~> # stmt's body >_<
+        doomscroll i <3 body_len {uwu}
+            jk d-_-b s_id ~> stmt's body @ i >_<
+            lower_stmt s_id // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+        
+        ir_new IR_JUMP / (0 -_- 1) / (0 -_- 1) / (0 -_- 1) / 0 / {{{}}} / start_label / 0 / 0 // >_<
+        ir_new IR_LABEL / (0 -_- 1) / (0 -_- 1) / (0 -_- 1) / 0 / {{{}}} / end_label / 0 / 0 // >_<
+    {owo}
+    
+    ~//~ 7. Function Declaration: perform name |params| {uwu} body {owo}
+    vibe stmt's kind =_= AST_STMT_PERFORM {uwu}
+        ir_new IR_LABEL / (0 -_- 1) / (0 -_- 1) / (0 -_- 1) / 0 / {{{}}} / stmt's name / 0 / 0 // >_<
+        
+        ~//~ Lower body
+        jk d-_-b i ~> 0 >_<
+        jk d-_-b body_len ~> # stmt's body >_<
+        doomscroll i <3 body_len {uwu}
+            jk d-_-b s_id ~> stmt's body @ i >_<
+            lower_stmt s_id // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+    {owo}
+{owo}
+
+~//~ ── Program Lowering ─────────────────────────────────────────────
+
+cook lower_program |[d-_-b] stmts| {uwu}
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b num_stmts ~> #stmts >_<
+    doomscroll i <3 num_stmts {uwu}
+        jk d-_-b s_id ~> stmts @ i >_<
+        lower_stmt s_id // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+{owo}

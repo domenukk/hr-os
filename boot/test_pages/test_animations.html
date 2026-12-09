@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>HR-OS E2E Test: CSS Keyframes &amp; rAF Animations</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #030712;
+      color: #f3f4f6;
+      font-family: sans-serif;
+      padding: 24px;
+    }
+    .header {
+      border-bottom: 2px solid #ec4899;
+      padding-bottom: 10px;
+      margin-bottom: 20px;
+    }
+    h1 {
+      color: #f43f5e;
+      font-size: 22px;
+      margin-bottom: 4px;
+    }
+    .token {
+      color: #9ca3af;
+      font-size: 13px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 20px;
+      max-width: 760px;
+    }
+    .card {
+      background: #111827;
+      border: 1px solid #1f2937;
+      border-radius: 8px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 220px;
+    }
+    .card-title {
+      align-self: flex-start;
+      color: #93c5fd;
+      font-size: 14px;
+      font-weight: bold;
+      margin-bottom: 16px;
+      width: 100%;
+      border-bottom: 1px solid #374151;
+      padding-bottom: 6px;
+    }
+
+    /* 1. Rotating Dual-Color Spinner */
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    .spinner {
+      width: 80px;
+      height: 80px;
+      border: 10px solid #1e293b;
+      border-top: 10px solid #06b6d4;
+      border-right: 10px solid #f43f5e;
+      border-radius: 50%;
+      animation: spin 1.2s linear infinite;
+    }
+
+    /* 2. Pulsing Glow Box */
+    @keyframes pulseGlow {
+      0% {
+        transform: scale(0.85);
+        background-color: #8b5cf6;
+        box-shadow: 0 0 10px #8b5cf6;
+      }
+      50% {
+        transform: scale(1.15);
+        background-color: #ec4899;
+        box-shadow: 0 0 35px #ec4899;
+      }
+      100% {
+        transform: scale(0.85);
+        background-color: #8b5cf6;
+        box-shadow: 0 0 10px #8b5cf6;
+      }
+    }
+    .pulse-box {
+      width: 70px;
+      height: 70px;
+      border-radius: 12px;
+      animation: pulseGlow 1.5s ease-in-out infinite;
+    }
+
+    /* 3. Sliding Continuous Progress Ribbon */
+    @keyframes slideRibbon {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(100%); }
+    }
+    .ribbon-track {
+      width: 100%;
+      height: 30px;
+      background: #1f2937;
+      border-radius: 6px;
+      overflow: hidden;
+      position: relative;
+    }
+    .ribbon-bar {
+      width: 50%;
+      height: 100%;
+      background: linear-gradient(90deg, #10b981, #3b82f6, #f59e0b);
+      animation: slideRibbon 2.0s linear infinite;
+    }
+
+    /* 4. requestAnimationFrame Rotating Arm / Tick Counter */
+    .raf-container {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .raf-indicator {
+      font-size: 28px;
+      font-weight: bold;
+      color: #34d399;
+      margin-bottom: 8px;
+      font-family: monospace;
+    }
+    .raf-track {
+      width: 100%;
+      height: 16px;
+      background: #1f2937;
+      border-radius: 8px;
+      position: relative;
+    }
+    .raf-ball {
+      width: 24px;
+      height: 24px;
+      background: #fbbf24;
+      border-radius: 50%;
+      position: absolute;
+      top: -4px;
+      left: 0px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>HR-OS Servo Testbed: Real-Time CSS &amp; rAF Animations</h1>
+    <div class="token">Token: ANIMATION_VERIFICATION_TOKEN_4492 | Target Frame Cadence: 30-60 FPS</div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="card-title">1. CSS Keyframe Spinner (360° Infinite)</div>
+      <div class="spinner" id="css-spinner"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">2. CSS Scale &amp; Glow Pulse</div>
+      <div class="pulse-box" id="css-pulse"></div>
+    </div>
+
+    <div class="card" style="grid-column: span 2;">
+      <div class="card-title">3. Continuous Sliding Ribbon Animation</div>
+      <div class="ribbon-track">
+        <div class="ribbon-bar"></div>
+      </div>
+    </div>
+
+    <div class="card" style="grid-column: span 2;">
+      <div class="card-title">4. requestAnimationFrame Continuous Translation Loop</div>
+      <div class="raf-container">
+        <div class="raf-indicator" id="raf-frame-count">rAF Frame: 0</div>
+        <div class="raf-track" id="track">
+          <div class="raf-ball" id="ball"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    var rafFrames = 0;
+    var ballElem = document.getElementById('ball');
+    var frameText = document.getElementById('raf-frame-count');
+    var maxOffset = 300;
+
+    function stepAnimation(timestamp) {
+      rafFrames++;
+      if (frameText) {
+        frameText.textContent = "rAF Frame: " + rafFrames;
+      }
+      if (ballElem) {
+        var x = (Math.sin(rafFrames * 0.05) + 1.0) * 0.5 * maxOffset;
+        ballElem.style.left = x + "px";
+      }
+      requestAnimationFrame(stepAnimation);
+    }
+
+    if (window.requestAnimationFrame) {
+      requestAnimationFrame(stepAnimation);
+    } else {
+      setInterval(function() {
+        stepAnimation(Date.now());
+      }, 16);
+    }
+  </script>
+</body>
+</html>

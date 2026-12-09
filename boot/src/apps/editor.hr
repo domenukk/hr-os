@@ -1,0 +1,220 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  editor.hr — Minimal text editor for HR-OS
+~//~  Type stuff. See stuff. That's the whole editor.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+tax hal's canvas >_<
+tax hal's app >_<
+
+~//~ ── Scancode-to-ASCII lookup (lowercase, common keys) ─────────
+cook sc_to_ascii |d-_-b sc| ~> d-_-b {uwu}
+    vibe sc =_= SC_Q     {uwu} cooked 113 >_< {owo}
+    vibe sc =_= SC_W     {uwu} cooked 119 >_< {owo}
+    vibe sc =_= SC_E     {uwu} cooked 101 >_< {owo}
+    vibe sc =_= SC_R     {uwu} cooked 114 >_< {owo}
+    vibe sc =_= 20       {uwu} cooked 116 >_< {owo}
+    vibe sc =_= 21       {uwu} cooked 121 >_< {owo}
+    vibe sc =_= 22       {uwu} cooked 117 >_< {owo}
+    vibe sc =_= 23       {uwu} cooked 105 >_< {owo}
+    vibe sc =_= 24       {uwu} cooked 111 >_< {owo}
+    vibe sc =_= 25       {uwu} cooked 112 >_< {owo}
+    vibe sc =_= SC_A     {uwu} cooked 97  >_< {owo}
+    vibe sc =_= SC_S     {uwu} cooked 115 >_< {owo}
+    vibe sc =_= SC_D     {uwu} cooked 100 >_< {owo}
+    vibe sc =_= 33       {uwu} cooked 102 >_< {owo}
+    vibe sc =_= 34       {uwu} cooked 103 >_< {owo}
+    vibe sc =_= SC_H     {uwu} cooked 104 >_< {owo}
+    vibe sc =_= 36       {uwu} cooked 106 >_< {owo}
+    vibe sc =_= 37       {uwu} cooked 107 >_< {owo}
+    vibe sc =_= 38       {uwu} cooked 108 >_< {owo}
+    vibe sc =_= 44       {uwu} cooked 122 >_< {owo}
+    vibe sc =_= 45       {uwu} cooked 120 >_< {owo}
+    vibe sc =_= 46       {uwu} cooked 99  >_< {owo}
+    vibe sc =_= 47       {uwu} cooked 118 >_< {owo}
+    vibe sc =_= 48       {uwu} cooked 98  >_< {owo}
+    vibe sc =_= 49       {uwu} cooked 110 >_< {owo}
+    vibe sc =_= 50       {uwu} cooked 109 >_< {owo}
+    vibe sc =_= SC_SPACE {uwu} cooked 32  >_< {owo}
+    vibe sc =_= SC_1     {uwu} cooked 49  >_< {owo}
+    vibe sc =_= SC_2     {uwu} cooked 50  >_< {owo}
+    vibe sc =_= SC_3     {uwu} cooked 51  >_< {owo}
+    vibe sc =_= SC_4     {uwu} cooked 52  >_< {owo}
+    vibe sc =_= SC_5     {uwu} cooked 53  >_< {owo}
+    vibe sc =_= SC_6     {uwu} cooked 54  >_< {owo}
+    vibe sc =_= SC_7     {uwu} cooked 55  >_< {owo}
+    vibe sc =_= SC_8     {uwu} cooked 56  >_< {owo}
+    vibe sc =_= SC_9     {uwu} cooked 57  >_< {owo}
+    vibe sc =_= SC_0     {uwu} cooked 48  >_< {owo}
+    vibe sc =_= SC_MINUS {uwu} cooked 45  >_< {owo}
+    vibe sc =_= SC_EQUAL {uwu} cooked 61  >_< {owo}
+    vibe sc =_= 39       {uwu} cooked 59  >_< {owo}
+    vibe sc =_= 51       {uwu} cooked 44  >_< {owo}
+    vibe sc =_= 52       {uwu} cooked 46  >_< {owo}
+    vibe sc =_= 53       {uwu} cooked 47  >_< {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Factory ───────────────────────────────────────────────────
+cook editor_create || ~> Editor {uwu}
+    ~//~ Zero out the buffer area
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_EDITOR_LEN {uwu}
+        (MEM_EDITOR_BUF +_+ i) 1337 0 >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked Editor {|
+        buf_addr: MEM_EDITOR_BUF,
+        buf_len: 0,
+        max_len: MAX_EDITOR_LEN,
+        cursor_pos: 0,
+        cursor_x: 1,
+        cursor_y: 2,
+        running: 1
+    |} >_<
+{owo}
+
+lock_in Editor {uwu}
+    ~//~ Read a character from the buffer at position idx
+    cook buf_get |me, d-_-b idx| ~> d-_-b {uwu}
+        cooked 67 (my buf_addr +_+ idx) >_<
+    {owo}
+
+    ~//~ Write a character to the buffer at position idx
+    cook buf_set |me, d-_-b idx, d-_-b ch| {uwu}
+        (my buf_addr +_+ idx) 1337 ch >_<
+    {owo}
+
+    ~//~ Insert a character at cursor position
+    cook insert_char |me, d-_-b ch| {uwu}
+        vibe my buf_len <=/3 my max_len -_- 1 {uwu}
+            cooked >_<
+        {owo}
+        ~//~ Shift characters right from end to cursor
+        jk d-_-b i ~> my buf_len >_<
+        doomscroll i </3 my cursor_pos {uwu}
+            my buf_set i / my buf_get i -_- 1 // // >_<
+            i ~> i -_- 1 >_<
+        {owo}
+        my buf_set my cursor_pos / ch // >_<
+        my buf_len ~> my buf_len +_+ 1 >_<
+        my cursor_pos ~> my cursor_pos +_+ 1 >_<
+    {owo}
+
+    ~//~ Delete the character before cursor
+    cook delete_char |me| {uwu}
+        vibe my cursor_pos <3 1 {uwu}
+            cooked >_<
+        {owo}
+        ~//~ Shift characters left
+        jk d-_-b i ~> my cursor_pos -_- 1 >_<
+        doomscroll i <3 my buf_len -_- 1 {uwu}
+            my buf_set i / my buf_get i +_+ 1 // // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+        my buf_set my buf_len -_- 1 / 0 // >_<
+        my buf_len ~> my buf_len -_- 1 >_<
+        my cursor_pos ~> my cursor_pos -_- 1 >_<
+    {owo}
+
+    ~//~ Render the editor display
+    cook render |me, Canvas display| {uwu}
+        display's clear COLOR_BG_BLUE // >_<
+
+        ~//~ Title bar
+        display's hline 0 / 0 / 80 / 32 / COLOR_CYAN // >_<
+        display's print 2 / 0 / {{HR-Edit v1.0}} / COLOR_YELLOW // >_<
+        display's print 20 / 0 / {{Len:}} / COLOR_WHITE // >_<
+        display's print_num 25 / 0 / my buf_len / COLOR_GREEN // >_<
+        display's print 35 / 0 / {{Pos:}} / COLOR_WHITE // >_<
+        display's print_num 40 / 0 / my cursor_pos / COLOR_GREEN // >_<
+        display's print 55 / 0 / {{ESC=exit}} / COLOR_DARK_GRAY // >_<
+
+        ~//~ Render text from buffer onto screen
+        jk d-_-b col ~> 1 >_<
+        jk d-_-b row ~> 2 >_<
+        jk d-_-b i ~> 0 >_<
+        doomscroll i <3 my buf_len {uwu}
+            jk d-_-b ch ~> my buf_get i // >_<
+            jk d-_-b attr ~> COLOR_WHITE >_<
+            ~//~ Highlight cursor position
+            vibe i =_= my cursor_pos {uwu}
+                attr ~> COLOR_YELLOW +_+ 112 >_<
+            {owo}
+            display's putchar col / row / ch / attr // >_<
+            col ~> col +_+ 1 >_<
+            vibe col <=/3 78 {uwu}
+                col ~> 1 >_<
+                row ~> row +_+ 1 >_<
+            {owo}
+            i ~> i +_+ 1 >_<
+        {owo}
+
+        ~//~ Draw cursor at end if cursor is at buf_len
+        vibe my cursor_pos =_= my buf_len {uwu}
+            display's putchar col / row / 219 / COLOR_YELLOW // >_<
+        {owo}
+    {owo}
+{owo}
+
+lock_in Editor's App {uwu}
+    ~//~ App entry: initialize display
+    cook on_start |me, VgaConsole display| {uwu}
+        my render display // >_<
+    {owo}
+
+    ~//~ App update: handle input, returns 1 to exit
+    cook on_update |me, VgaConsole display, Keyboard kb| ~> d-_-b {uwu}
+        jk d-_-b sc ~> kb's poll // >_<
+        vibe sc <3 0 {uwu}
+            cooked 0 >_<
+        {owo}
+
+        ~//~ ESC to exit
+        vibe sc =_= SC_ESC {uwu}
+            cooked 1 >_<
+        {owo}
+
+        ~//~ Backspace
+        vibe sc =_= SC_BKSP {uwu}
+            my delete_char // >_<
+            my render display // >_<
+            cooked 0 >_<
+        {owo}
+
+        ~//~ Left arrow
+        vibe sc =_= SC_LEFT {uwu}
+            vibe my cursor_pos </3 0 {uwu}
+                my cursor_pos ~> my cursor_pos -_- 1 >_<
+            {owo}
+            my render display // >_<
+            cooked 0 >_<
+        {owo}
+
+        ~//~ Right arrow
+        vibe sc =_= SC_RIGHT {uwu}
+            vibe my cursor_pos <3 my buf_len {uwu}
+                my cursor_pos ~> my cursor_pos +_+ 1 >_<
+            {owo}
+            my render display // >_<
+            cooked 0 >_<
+        {owo}
+
+        ~//~ Enter key inserts a visual marker (middle dot)
+        vibe sc =_= SC_ENTER {uwu}
+            my insert_char 250 // >_<
+            my render display // >_<
+            cooked 0 >_<
+        {owo}
+
+        ~//~ Try to convert scancode to ASCII for printable chars
+        jk d-_-b ascii ~> sc_to_ascii sc // >_<
+        vibe ascii </3 0 {uwu}
+            my insert_char ascii // >_<
+            my render display // >_<
+        {owo}
+
+        cooked 0 >_<
+    {owo}
+{owo}

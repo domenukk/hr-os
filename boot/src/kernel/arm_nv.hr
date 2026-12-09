@@ -1,0 +1,246 @@
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  boot/src/kernel/arm_nv.hr — Secure ARM Nested Virtualization & Shadow S2PT
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  Implements hardware Stage-2 memory virtualization, shadow page tables,
+~//~  write-protection synchronization, and privilege containment on ARMv8-A.
+~//~ ═══════════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+
+~//~ ── Stage-2 Descriptor Bitmasks ──────────────────────────────────
+og d-_-b S2_DESC_VALID      ~> 1 >_<
+og d-_-b S2_DESC_TABLE_PAGE ~> 2 >_<
+og d-_-b S2_AP_RO           ~> 64 >_<   ~//~ (0b01 << 6)
+og d-_-b S2_AP_RW           ~> 192 >_<  ~//~ (0b11 << 6)
+og d-_-b S2_ATTR_NORMAL_WB  ~> 60 >_<   ~//~ (0b1111 << 2)
+og d-_-b S2_SH_INNER        ~> 768 >_<  ~//~ (0b11 << 8)
+og d-_-b S2_AF              ~> 1024 >_< ~//~ (1 << 10)
+og d-_-b PAGE_SIZE_4K       ~> 4096 >_<
+og d-_-b PAGE_MASK_4K       ~> (0 -_- 4096) >_<
+
+~//~ ── Telemetry & State Offsets in MEM_ARM_NV_STATE ───────────────
+og d-_-b NV_OFF_INIT          ~> 0 >_<
+og d-_-b NV_OFF_RESOLVED      ~> 8 >_<
+og d-_-b NV_OFF_FAST_HITS     ~> 16 >_<
+og d-_-b NV_OFF_FAULTS        ~> 24 >_<
+og d-_-b NV_OFF_WP_TRAPS      ~> 32 >_<
+og d-_-b NV_OFF_TLB_INVALS    ~> 40 >_<
+og d-_-b NV_OFF_SHADOW_PAGES  ~> 48 >_<
+og d-_-b NV_OFF_WP_COUNT      ~> 56 >_<
+og d-_-b NV_OFF_WP_FRAMES     ~> 64 >_<
+
+~//~ ── Errors ───────────────────────────────────────────────────────
+og d-_-b NV_SUCCESS           ~> 0 >_<
+og d-_-b ERR_NV_ISOLATION     ~> (0 -_- 1) >_<
+og d-_-b ERR_NV_ESCALATION    ~> (0 -_- 2) >_<
+og d-_-b ERR_NV_TRANS_FAULT   ~> (0 -_- 3) >_<
+og d-_-b ERR_NV_WP_TRAP       ~> (0 -_- 4) >_<
+og d-_-b ERR_NV_QUOTA         ~> (0 -_- 5) >_<
+
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  Initialization
+~//~ ═══════════════════════════════════════════════════════════════════
+
+cook arm_nv_init || ~> d-_-b {uwu}
+    ~//~ Guard by hr_arch_id(): only initialize on AArch64 (2) or host test runner (0), never bare-metal x86_64 (1)!
+    vibe (hr_arch_id //) =_= 1 {uwu}
+        cooked NV_SUCCESS >_<
+    {owo}
+    fr d-_-b base ~> MEM_ARM_NV_STATE >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 128 {uwu}
+        hr_memory_write_u64 (base +_+ (i *_* 8)) / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    hr_memory_write_u64 (base +_+ NV_OFF_INIT) / 1 // >_<
+    hr_memory_write_u64 (base +_+ NV_OFF_SHADOW_PAGES) / 1 // >_<
+    cooked NV_SUCCESS >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  Write-Protection Synchronization (Theorem 6)
+~//~ ═══════════════════════════════════════════════════════════════════
+
+cook arm_nv_register_l1_table |d-_-b frame_pa| ~> d-_-b {uwu}
+    fr d-_-b base ~> MEM_ARM_NV_STATE >_<
+    fr d-_-b count ~> hr_memory_read_u64 (base +_+ NV_OFF_WP_COUNT) // >_<
+    vibe count <=/3 64 {uwu}
+        cooked ERR_NV_QUOTA >_<
+    {owo}
+
+    fr d-_-b aligned_pa ~> frame_pa &> PAGE_MASK_4K >_<
+    jk d-_-b idx ~> 0 >_<
+    doomscroll idx <3 count {uwu}
+        fr d-_-b existing ~> hr_memory_read_u64 (base +_+ NV_OFF_WP_FRAMES +_+ (idx *_* 8)) // >_<
+        vibe existing =_= aligned_pa {uwu}
+            cooked NV_SUCCESS >_<
+        {owo}
+        idx ~> idx +_+ 1 >_<
+    {owo}
+
+    hr_memory_write_u64 (base +_+ NV_OFF_WP_FRAMES +_+ (count *_* 8)) / aligned_pa // >_<
+    hr_memory_write_u64 (base +_+ NV_OFF_WP_COUNT) / (count +_+ 1) // >_<
+    cooked NV_SUCCESS >_<
+{owo}
+
+cook arm_nv_is_l1_table_protected |d-_-b frame_pa| ~> d-_-b {uwu}
+    vibe frame_pa <3 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b base ~> MEM_ARM_NV_STATE >_<
+    jk d-_-b count ~> hr_memory_read_u64 (base +_+ NV_OFF_WP_COUNT) // >_<
+    vibe count <3 0 {uwu} cooked 0 >_< {owo}
+    vibe count </3 64 {uwu} count ~> 64 >_< {owo}
+    fr d-_-b aligned_pa ~> frame_pa &> PAGE_MASK_4K >_<
+    jk d-_-b idx ~> 0 >_<
+    doomscroll idx <3 count {uwu}
+        fr d-_-b existing ~> hr_memory_read_u64 (base +_+ NV_OFF_WP_FRAMES +_+ (idx *_* 8)) // >_<
+        vibe existing =_= aligned_pa {uwu}
+            cooked 1 >_<
+        {owo}
+        idx ~> idx +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  Stage-2 Table Descriptors and Radix Walkers (unsigned bounds-safe)
+~//~ ═══════════════════════════════════════════════════════════════════
+
+cook arm_nv_get_table_slot |d-_-b root_base, d-_-b ipa| ~> d-_-b {uwu}
+    fr d-_-b l3_idx ~> (ipa <>> 12) &> 511 >_<
+    cooked root_base +_+ (l3_idx *_* 8) >_<
+{owo}
+
+cook arm_nv_map_l0_s2 |d-_-b gpa, d-_-b pa, d-_-b perms| ~> d-_-b {uwu}
+    vibe (gpa <3 0) ||> (pa <3 0) {uwu} cooked ERR_NV_ISOLATION >_< {owo}
+    fr d-_-b slot ~> arm_nv_get_table_slot MEM_ARM_NV_L0_S2_ROOT / gpa // >_<
+    fr d-_-b desc ~> (pa &> PAGE_MASK_4K) |> S2_DESC_VALID |> S2_DESC_TABLE_PAGE |> perms |> S2_ATTR_NORMAL_WB |> S2_SH_INNER |> S2_AF >_<
+    hr_memory_write_u64 slot / desc // >_<
+    cooked NV_SUCCESS >_<
+{owo}
+
+cook arm_nv_map_l1_s2 |d-_-b ipa, d-_-b gpa, d-_-b perms| ~> d-_-b {uwu}
+    vibe (ipa <3 0) ||> (gpa <3 0) {uwu} cooked ERR_NV_ISOLATION >_< {owo}
+    fr d-_-b slot ~> arm_nv_get_table_slot MEM_ARM_NV_L1_S2_ROOT / ipa // >_<
+    fr d-_-b desc ~> (gpa &> PAGE_MASK_4K) |> S2_DESC_VALID |> S2_DESC_TABLE_PAGE |> perms |> S2_ATTR_NORMAL_WB |> S2_SH_INNER |> S2_AF >_<
+    hr_memory_write_u64 slot / desc // >_<
+    cooked NV_SUCCESS >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  Secure Shadow Resolution Engine (Theorems 1, 2, 3)
+~//~ ═══════════════════════════════════════════════════════════════════
+
+cook arm_nv_shadow_resolve |d-_-b ipa| ~> d-_-b {uwu}
+    fr d-_-b base ~> MEM_ARM_NV_STATE >_<
+    fr d-_-b aligned_ipa ~> ipa &> PAGE_MASK_4K >_<
+
+    ~//~ 1. Fast-path check in Shadow S2 Table
+    fr d-_-b shadow_slot ~> arm_nv_get_table_slot MEM_ARM_NV_SHADOW_ROOT / aligned_ipa // >_<
+    fr d-_-b shadow_desc ~> hr_memory_read_u64 shadow_slot // >_<
+    vibe (shadow_desc &> S2_DESC_VALID) =_= S2_DESC_VALID {uwu}
+        fr d-_-b hits ~> hr_memory_read_u64 (base +_+ NV_OFF_FAST_HITS) // >_<
+        hr_memory_write_u64 (base +_+ NV_OFF_FAST_HITS) / (hits +_+ 1) // >_<
+        cooked (shadow_desc &> PAGE_MASK_4K) >_<
+    {owo}
+
+    ~//~ 2. Walk L1 Virtual Stage 2: IPA -> GPA
+    fr d-_-b l1_slot ~> arm_nv_get_table_slot MEM_ARM_NV_L1_S2_ROOT / aligned_ipa // >_<
+    fr d-_-b l1_desc ~> hr_memory_read_u64 l1_slot // >_<
+    vibe (l1_desc &> S2_DESC_VALID) !_= S2_DESC_VALID {uwu}
+        cooked ERR_NV_TRANS_FAULT >_<
+    {owo}
+    fr d-_-b gpa ~> l1_desc &> PAGE_MASK_4K >_<
+    fr d-_-b l1_perms ~> l1_desc &> S2_AP_RW >_<
+
+    ~//~ 3. Walk L0 Stage 2: GPA -> Host PA
+    fr d-_-b l0_slot ~> arm_nv_get_table_slot MEM_ARM_NV_L0_S2_ROOT / gpa // >_<
+    fr d-_-b l0_desc ~> hr_memory_read_u64 l0_slot // >_<
+    vibe (l0_desc &> S2_DESC_VALID) !_= S2_DESC_VALID {uwu}
+        cooked ERR_NV_TRANS_FAULT >_<
+    {owo}
+    fr d-_-b pa ~> l0_desc &> PAGE_MASK_4K >_<
+    fr d-_-b l0_perms ~> l0_desc &> S2_AP_RW >_<
+
+    ~//~ 4. Theorem 1: Spatial Memory Isolation Check
+    vibe pa <3 ARM_NV_L1_BASE_PA {uwu}
+        cooked ERR_NV_ISOLATION >_<
+    {owo}
+    vibe pa <=/3 ARM_NV_L1_LIMIT_PA {uwu}
+        cooked ERR_NV_ISOLATION >_<
+    {owo}
+
+    ~//~ 5. Theorem 1: Hypervisor & Secure Monitor Non-Overlap Check
+    vibe pa <=/3 ARM_NV_L0_HYP_BASE {uwu}
+        vibe pa <3 ARM_NV_L0_HYP_LIMIT {uwu}
+            cooked ERR_NV_ESCALATION >_<
+        {owo}
+    {owo}
+    vibe pa <=/3 ARM_NV_SECURE_MON_BASE {uwu}
+        vibe pa <3 ARM_NV_SECURE_MON_LIMIT {uwu}
+            cooked ERR_NV_ESCALATION >_<
+        {owo}
+    {owo}
+
+    ~//~ 6. Theorem 3: Permission Monotonicity (Intersection)
+    jk d-_-b shadow_perms ~> S2_AP_RO >_<
+    vibe l1_perms =_= S2_AP_RW {uwu}
+        vibe l0_perms =_= S2_AP_RW {uwu}
+            shadow_perms ~> S2_AP_RW >_<
+        {owo}
+    {owo}
+
+    ~//~ 7. Install synthesized mapping into active Shadow Stage 2 table
+    fr d-_-b synth_desc ~> pa |> S2_DESC_VALID |> S2_DESC_TABLE_PAGE |> shadow_perms |> S2_ATTR_NORMAL_WB |> S2_SH_INNER |> S2_AF >_<
+    hr_memory_write_u64 shadow_slot / synth_desc // >_<
+
+    fr d-_-b resolved ~> hr_memory_read_u64 (base +_+ NV_OFF_RESOLVED) // >_<
+    hr_memory_write_u64 (base +_+ NV_OFF_RESOLVED) / (resolved +_+ 1) // >_<
+
+    cooked pa >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════════
+~//~  Fault Dispatch & Invalidation
+~//~ ═══════════════════════════════════════════════════════════════════
+
+cook arm_nv_handle_stage2_abort |d-_-b fault_ipa, d-_-b is_write| ~> d-_-b {uwu}
+    fr d-_-b base ~> MEM_ARM_NV_STATE >_<
+    fr d-_-b faults ~> hr_memory_read_u64 (base +_+ NV_OFF_FAULTS) // >_<
+    hr_memory_write_u64 (base +_+ NV_OFF_FAULTS) / (faults +_+ 1) // >_<
+
+    fr d-_-b aligned_ipa ~> fault_ipa &> PAGE_MASK_4K >_<
+
+    ~//~ If write attempted to write-protected L1 table page frame: Trap & Synchronize!
+    vibe is_write !_= 0 {uwu}
+        fr d-_-b is_prot ~> arm_nv_is_l1_table_protected aligned_ipa // >_<
+        vibe is_prot =_= 1 {uwu}
+            fr d-_-b traps ~> hr_memory_read_u64 (base +_+ NV_OFF_WP_TRAPS) // >_<
+            hr_memory_write_u64 (base +_+ NV_OFF_WP_TRAPS) / (traps +_+ 1) // >_<
+            arm_nv_flush_shadow // >_<
+            cooked ERR_NV_WP_TRAP >_<
+        {owo}
+    {owo}
+
+    cooked arm_nv_shadow_resolve fault_ipa // >_<
+{owo}
+
+cook arm_nv_tlb_inval |d-_-b ipa| ~> d-_-b {uwu}
+    fr d-_-b base ~> MEM_ARM_NV_STATE >_<
+    fr d-_-b invals ~> hr_memory_read_u64 (base +_+ NV_OFF_TLB_INVALS) // >_<
+    hr_memory_write_u64 (base +_+ NV_OFF_TLB_INVALS) / (invals +_+ 1) // >_<
+
+    fr d-_-b slot ~> arm_nv_get_table_slot MEM_ARM_NV_SHADOW_ROOT / (ipa &> PAGE_MASK_4K) // >_<
+    hr_memory_write_u64 slot / 0 // >_<
+    cooked NV_SUCCESS >_<
+{owo}
+
+cook arm_nv_flush_shadow || ~> d-_-b {uwu}
+    fr d-_-b slot_base ~> MEM_ARM_NV_SHADOW_ROOT >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 512 {uwu}
+        hr_memory_write_u64 (slot_base +_+ (i *_* 8)) / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked NV_SUCCESS >_<
+{owo}
+

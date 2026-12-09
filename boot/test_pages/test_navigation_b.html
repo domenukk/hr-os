@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>HR-OS Navigation Chain: Page Bravo</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #064e3b;
+      color: #86efac;
+      font-family: sans-serif;
+      padding: 40px;
+    }
+    .card {
+      background: #14532d;
+      border: 3px solid #22c55e;
+      border-radius: 12px;
+      padding: 32px;
+      max-width: 680px;
+      margin: 0 auto;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+    }
+    h1 {
+      color: #4ade80;
+      font-size: 26px;
+      margin-bottom: 12px;
+    }
+    p {
+      color: #bbf7d0;
+      font-size: 15px;
+      line-height: 1.6;
+      margin-bottom: 20px;
+    }
+    .token-badge {
+      display: inline-block;
+      padding: 6px 12px;
+      background: #15803d;
+      color: white;
+      font-family: monospace;
+      font-weight: bold;
+      border-radius: 6px;
+      margin-bottom: 20px;
+    }
+    .nav-btn {
+      display: inline-block;
+      background: #16a34a;
+      color: #ffffff;
+      text-decoration: none;
+      padding: 12px 24px;
+      font-weight: bold;
+      font-size: 15px;
+      border-radius: 6px;
+      border: 2px solid #86efac;
+      cursor: pointer;
+    }
+    .nav-btn:hover {
+      background: #15803d;
+    }
+    .info-box {
+      margin-top: 24px;
+      background: #052e16;
+      border: 1px solid #166534;
+      padding: 14px;
+      border-radius: 6px;
+      font-family: monospace;
+      font-size: 13px;
+      color: #86efac;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="token-badge">PAGE_B_SIGNATURE_TOKEN_BETA_9902</span>
+    <h1>Page Bravo: Navigation Successful!</h1>
+    <p>In-place page navigation to Page B completed successfully without process termination or heap corruption.</p>
+    <p>Click below or navigate back to <code>test_navigation_a.html</code> to verify multi-hop roundtrip navigation lifecycle.</p>
+    
+    <div style="margin: 24px 0;">
+      <a href="test_navigation_a.html" class="nav-btn" id="link-to-a">&larr; Return to Navigation Page Alpha</a>
+    </div>
+
+    <div class="info-box">
+      <div>Engine State: PERSISTENT_SESSION_CONFIRMED</div>
+      <div>Lifecycle Stage: CONSECUTIVE_TARGET_B</div>
+      <div>Navigation Cycle: COMPLETE</div>
+    </div>
+  </div>
+</body>
+</html>

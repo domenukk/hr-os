@@ -1,0 +1,19 @@
+[package]
+name = "harfbuzz-sys"
+version = "0.6.1"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Pure-Rust rustybuzz-backed HarfBuzz C-ABI implementation for bare-metal HR-OS"
+repository = "https://github.com/domenukk/hr-os"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+rustybuzz = "0.20.1"
+
+[features]
+bundled = []
+
+[workspace]

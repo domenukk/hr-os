@@ -1,0 +1,151 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  userspace/fs/fs_client.hr — Microkernel Filesystem Client SDK
+~//~  Provides a high-level API for usermode processes to communicate
+~//~  with the ExFAT fs_server daemon over IPC ports with capabilities.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Client State (24 bytes at MEM_FS_CLIENT) ────────────────────
+~//~ Layout:
+~//~   offset  0: client_pid   (4 bytes)
+~//~   offset  4: client_port  (4 bytes) — port for receiving replies
+~//~   offset  8: initialized  (4 bytes) — 1 if initialized OK
+~//~   offset 16: client_cap   (8 bytes, u64) — 64-bit capability token
+og d-_-b MEM_FS_CLIENT     ~> 8587800 >_<
+og d-_-b MEM_FS_CLIENT_BUF ~> 8587824 >_<
+og d-_-b FS_CLIENT_READDIR_MIN_BYTES     ~> 64 >_<
+og d-_-b FS_CLIENT_READDIR_DEFAULT_BYTES ~> 24000 >_<
+
+~//~ ── Initialize filesystem client ───────────────────────────────
+~//~ client_pid: calling process PID
+~//~ Returns 0 on success, negative on error.
+cook fs_client_init |d-_-b client_pid| ~> d-_-b {uwu}
+    fr d-_-b port_id ~> port_create client_pid // >_<
+    vibe port_id =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b cap ~> port_get_cap port_id // >_<
+    proc_add_port client_pid / port_id // >_<
+
+    hr_memory_write_u32 MEM_FS_CLIENT / client_pid // >_<
+    hr_memory_write_u32 MEM_FS_CLIENT +_+ 4 / port_id // >_<
+    hr_memory_write_u32 MEM_FS_CLIENT +_+ 8 / 1 // >_<
+    hr_memory_write_u64 MEM_FS_CLIENT +_+ 16 / cap // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Send request and receive reply with 3-attempt cooperative retry backoff ──
+cook fs_client_send_recv |d-_-b msg_type, d-_-b p0, d-_-b p1, d-_-b p2, d-_-b p3| ~> d-_-b {uwu}
+    fr d-_-b is_init ~> hr_memory_read_u32 MEM_FS_CLIENT +_+ 8 // >_<
+    vibe is_init =_= 0 {uwu}
+        fs_client_init 1 // >_<
+    {owo}
+
+    jk d-_-b attempt ~> 0 >_<
+    doomscroll attempt <3 3 {uwu}
+        fr d-_-b srv_port ~> fs_server_get_port // >_<
+        vibe srv_port <=/3 1 {uwu}
+            fr d-_-b c_pid ~> hr_memory_read_u32 MEM_FS_CLIENT // >_<
+            fr d-_-b c_port ~> hr_memory_read_u32 MEM_FS_CLIENT +_+ 4 // >_<
+            fr d-_-b c_cap ~> hr_memory_read_u64 MEM_FS_CLIENT +_+ 16 // >_<
+            fr d-_-b srv_pid ~> hr_memory_read_u32 (MEM_FS_SERVER +_+ 16) // >_<
+            vibe (srv_pid </3 0) &&> (srv_pid !_= c_pid) {uwu}
+                vibe (port_lookup_cap_for_pid c_port / srv_pid / 2 //) =_= 0 {uwu}
+                    port_grant_rights c_port / c_pid / 0 / srv_pid / 2 // >_<
+                {owo}
+            {owo}
+            fr d-_-b send_cap ~> port_lookup_cap_for_pid srv_port / c_pid / 2 // >_<
+
+            fr d-_-b send_res ~> port_send srv_port / c_pid / send_cap / msg_type / p0 / p1 / p2 / p3 // >_<
+            vibe send_res !_= (0 -_- 1) {uwu}
+                fs_server_poll // >_<
+                fr d-_-b recv_res ~> port_recv c_port / c_pid / c_cap / MEM_FS_CLIENT_BUF / (MEM_FS_CLIENT_BUF +_+ 4) / (MEM_FS_CLIENT_BUF +_+ 8) / (MEM_FS_CLIENT_BUF +_+ 12) / (MEM_FS_CLIENT_BUF +_+ 16) // >_<
+                vibe recv_res </3 0 {uwu}
+                    fr d-_-b result ~> hr_memory_read_u32 (MEM_FS_CLIENT_BUF +_+ 4) // >_<
+                    cooked result >_<
+                {owo}
+            {owo}
+        {owo}
+
+        scheduler_yield // >_<
+        attempt ~> attempt +_+ 1 >_<
+    {owo}
+
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Open file via microkernel fs_server IPC ────────────────────
+cook fs_client_open |d-_-b path_ptr| ~> d-_-b {uwu}
+    cooked fs_client_send_recv FS_MSG_OPEN / path_ptr / 0 / 0 / 0 // >_<
+{owo}
+
+~//~ ── Read file via microkernel fs_server IPC ────────────────────
+cook fs_client_read |d-_-b fd, d-_-b buf_ptr, d-_-b count| ~> d-_-b {uwu}
+    cooked fs_client_send_recv FS_MSG_READ / fd / buf_ptr / count / 0 // >_<
+{owo}
+
+~//~ ── Write file via microkernel fs_server IPC ───────────────────
+cook fs_client_write |d-_-b fd, d-_-b buf_ptr, d-_-b count| ~> d-_-b {uwu}
+    cooked fs_client_send_recv FS_MSG_WRITE / fd / buf_ptr / count / 0 // >_<
+{owo}
+
+~//~ ── Close file via microkernel fs_server IPC ───────────────────
+cook fs_client_close |d-_-b fd| ~> d-_-b {uwu}
+    cooked fs_client_send_recv FS_MSG_CLOSE / fd / 0 / 0 / 0 // >_<
+{owo}
+
+~//~ ── Query file metadata (stat) by path via IPC ─────────────────
+cook fs_client_stat |d-_-b path_ptr| ~> d-_-b {uwu}
+    cooked fs_client_send_recv FS_MSG_STAT / path_ptr / 0 / 0 / 0 // >_<
+{owo}
+
+~//~ ── Query open file metadata (fstat) by fd via IPC ─────────────
+cook fs_client_fstat |d-_-b fd| ~> d-_-b {uwu}
+    cooked fs_client_send_recv FS_MSG_FSTAT / fd / 0 / 0 / 0 // >_<
+{owo}
+
+~//~ ── Seek file offset via IPC ───────────────────────────────────
+cook fs_client_seek |d-_-b fd, d-_-b offset, d-_-b whence| ~> d-_-b {uwu}
+    cooked fs_client_send_recv FS_MSG_SEEK / fd / offset / whence / 0 // >_<
+{owo}
+
+~//~ ── Flush writeback buffer cache to disk via IPC ───────────────
+cook fs_client_sync || ~> d-_-b {uwu}
+    cooked fs_client_send_recv FS_MSG_SYNC / 0 / 0 / 0 / 0 // >_<
+{owo}
+
+~//~ ── Delete file via microkernel fs_server IPC ──────────────────
+cook fs_client_delete |d-_-b path_ptr| ~> d-_-b {uwu}
+    cooked fs_client_send_recv FS_MSG_DELETE / path_ptr / 0 / 0 / 0 // >_<
+{owo}
+
+~//~ ── Truncate file via microkernel fs_server IPC ─────────────────
+cook fs_client_truncate |d-_-b path_ptr, d-_-b new_size| ~> d-_-b {uwu}
+    cooked fs_client_send_recv FS_MSG_TRUNCATE / path_ptr / new_size / 0 / 0 // >_<
+{owo}
+
+~//~ ── Create directory via microkernel fs_server IPC ─────────────
+cook fs_client_mkdir |d-_-b path_ptr| ~> d-_-b {uwu}
+    cooked fs_client_send_recv FS_MSG_MKDIR / path_ptr / 0 / 0 / 0 // >_<
+{owo}
+
+~//~ ── Read directory entries via microkernel fs_server IPC (bounded) ──
+cook fs_client_readdir_bounded |d-_-b path_ptr, d-_-b buf_ptr, d-_-b max_bytes| ~> d-_-b {uwu}
+    vibe max_bytes <3 FS_CLIENT_READDIR_MIN_BYTES {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    cooked fs_client_send_recv FS_MSG_READDIR / path_ptr / buf_ptr / max_bytes / 0 // >_<
+{owo}
+
+~//~ ── Read directory entries via microkernel fs_server IPC ───────
+cook fs_client_readdir |d-_-b path_ptr, d-_-b buf_ptr| ~> d-_-b {uwu}
+    cooked fs_client_readdir_bounded path_ptr / buf_ptr / FS_CLIENT_READDIR_DEFAULT_BYTES // >_<
+{owo}
+
+~//~ ── Query Buffer Cache telemetry via IPC ───────────────────────
+cook fs_client_cache_stats |d-_-b stats_out_buf| ~> d-_-b {uwu}
+    fr d-_-b res ~> fs_client_send_recv FS_MSG_CACHE_STATS / stats_out_buf / 0 / 0 / 0 // >_<
+    vibe stats_out_buf !_= 0 {uwu}
+        hr_memcpy stats_out_buf / MEM_EXFAT_BCACHE_STATS / 24 // >_<
+    {owo}
+    cooked exfat_bcache_get_read_hits // >_<
+{owo}

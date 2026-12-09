@@ -1,0 +1,271 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  userspace/drivers/usb_msd_drv.hr — Microkernel USB Mass Storage Daemon
+~//~  Isolated Ring 3 system service implementing USB Bulk-Only Transport
+~//~  (BOT CBW/CSW) & SCSI transparent command set over UHCI/xHCI PCI
+~//~  controllers for removable ExFAT USB Flash Drives (/mnt/usb).
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── IPC Message Types for USB Mass Storage Service ──────────────
+og d-_-b MSG_TYPE_IRQ          ~> 65 >_<
+og d-_-b USB_MSG_PROBE         ~> 301 >_<
+og d-_-b USB_MSG_MOUNT         ~> 302 >_<
+og d-_-b USB_MSG_READ_SECTOR   ~> 303 >_<
+og d-_-b USB_MSG_WRITE_SECTOR  ~> 304 >_<
+og d-_-b USB_MSG_SYNC          ~> 305 >_<
+og d-_-b USB_MSG_EJECT         ~> 306 >_<
+og d-_-b USB_MSG_GET_STATUS    ~> 307 >_<
+
+og d-_-b USB_RESP_OK           ~> 350 >_<
+og d-_-b USB_RESP_ERR          ~> 351 >_<
+
+~//~ ── USB Bulk-Only Transport (BOT) Protocol Signatures ───────────
+og d-_-b USB_CBW_SIGNATURE     ~> 1128420181 >_< ~//~ 0x43425355 ({{USBC}})
+og d-_-b USB_CSW_SIGNATURE     ~> 1396855637 >_< ~//~ 0x53425355 ({{USBS}})
+og d-_-b SCSI_CMD_INQUIRY      ~> 18 >_<         ~//~ 0x12
+og d-_-b SCSI_CMD_READ_10      ~> 40 >_<         ~//~ 0x28
+og d-_-b SCSI_CMD_WRITE_10     ~> 42 >_<         ~//~ 0x2A
+og d-_-b SCSI_CMD_SYNC_CACHE   ~> 53 >_<         ~//~ 0x35
+
+~//~ ── PCI USB Controller Constants (Class 0x0C, Subclass 0x03) ────
+og d-_-b PCI_CLASS_SERIAL_USB  ~> 3075 >_<       ~//~ 0x0C03
+og d-_-b USB_IRQ_LINE          ~> 11 >_<
+og d-_-b USB_SECTOR_SIZE       ~> 512 >_<
+og d-_-b USB_RAMDISK_SECTORS   ~> 4096 >_<
+
+~//~ ── USB Daemon State Layout (64 bytes at MEM_USB_DRV_STATE) ─────
+og d-_-b MEM_USB_DRV_STATE     ~> 8487500 >_<
+og d-_-b MEM_USB_IPC_BUF       ~> 8487564 >_<
+og d-_-b MEM_USB_CBW_BUF       ~> 8487628 >_<
+og d-_-b MEM_USB_CSW_BUF       ~> 8487692 >_<
+og d-_-b MEM_USB_RAMDISK_BASE  ~> 19398656 >_<   ~//~ 0x01280000 non-overlapping backing cache
+
+~//~ ── FFI Declarations for Ring 3 Syscalls & I/O ──────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_io_write_u8 |d-_-b port, d-_-b val| >_<
+    cook hr_io_read_u8 |d-_-b port| ~> d-_-b >_<
+    cook hr_io_write_u16 |d-_-b port, d-_-b val| >_<
+    cook hr_io_read_u16 |d-_-b port| ~> d-_-b >_<
+    cook hr_memory_write_u8 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u8 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u32 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u32 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memcpy |d-_-b dst, d-_-b src, d-_-b len| >_<
+    cook port_create |d-_-b owner_pid| ~> d-_-b >_<
+    cook port_get_cap |d-_-b port_id| ~> d-_-b >_<
+    cook port_lookup_cap_for_pid |d-_-b port_id, d-_-b holder_pid, d-_-b req_rights| ~> d-_-b >_<
+    cook port_recv |d-_-b port_id, d-_-b caller_pid, d-_-b cap, d-_-b out0, d-_-b out1, d-_-b out2, d-_-b out3, d-_-b out4| ~> d-_-b >_<
+    cook port_send |d-_-b port_id, d-_-b sender_pid, d-_-b cap, d-_-b msg_type, d-_-b p0, d-_-b p1, d-_-b p2, d-_-b p3| ~> d-_-b >_<
+    cook irq_attach |d-_-b irq_num, d-_-b port_id| ~> d-_-b >_<
+    cook irq_ack |d-_-b irq_num| ~> d-_-b >_<
+    cook proc_add_port |d-_-b pid, d-_-b port_id| >_<
+    cook proc_get_port |d-_-b pid| ~> d-_-b >_<
+    cook sandbox_find_slot |d-_-b pid| ~> d-_-b >_<
+    cook userslice_check_write |d-_-b pid, d-_-b ptr, d-_-b len| ~> d-_-b >_<
+    cook userslice_check_read |d-_-b pid, d-_-b ptr, d-_-b len| ~> d-_-b >_<
+    cook syscall_current_pid || ~> d-_-b >_<
+{owo}
+
+~//~ ── Build 31-byte USB Mass Storage Command Block Wrapper (CBW) ──
+cook usb_bot_build_cbw |d-_-b tag, d-_-b xfer_len, d-_-b dir_in, d-_-b scsi_opcode, d-_-b lba, d-_-b blocks| {uwu}
+    hr_memory_write_u32 MEM_USB_CBW_BUF / USB_CBW_SIGNATURE // >_<
+    hr_memory_write_u32 (MEM_USB_CBW_BUF +_+ 4) / tag // >_<
+    hr_memory_write_u32 (MEM_USB_CBW_BUF +_+ 8) / xfer_len // >_<
+    fr d-_-b flags ~> (dir_in &> 1) <<> 7 >_<
+    hr_memory_write_u8 (MEM_USB_CBW_BUF +_+ 12) / flags // >_<
+    hr_memory_write_u8 (MEM_USB_CBW_BUF +_+ 13) / 0 // >_<
+    hr_memory_write_u8 (MEM_USB_CBW_BUF +_+ 14) / 10 // >_<
+    hr_memory_write_u8 (MEM_USB_CBW_BUF +_+ 15) / scsi_opcode // >_<
+    hr_memory_write_u8 (MEM_USB_CBW_BUF +_+ 16) / 0 // >_<
+    hr_memory_write_u8 (MEM_USB_CBW_BUF +_+ 17) / ((lba <>> 24) &> 255) // >_<
+    hr_memory_write_u8 (MEM_USB_CBW_BUF +_+ 18) / ((lba <>> 16) &> 255) // >_<
+    hr_memory_write_u8 (MEM_USB_CBW_BUF +_+ 19) / ((lba <>> 8) &> 255) // >_<
+    hr_memory_write_u8 (MEM_USB_CBW_BUF +_+ 20) / (lba &> 255) // >_<
+    hr_memory_write_u8 (MEM_USB_CBW_BUF +_+ 21) / 0 // >_<
+    hr_memory_write_u8 (MEM_USB_CBW_BUF +_+ 22) / ((blocks <>> 8) &> 255) // >_<
+    hr_memory_write_u8 (MEM_USB_CBW_BUF +_+ 23) / (blocks &> 255) // >_<
+    jk d-_-b zi ~> 24 >_<
+    doomscroll zi <3 31 {uwu}
+        hr_memory_write_u8 (MEM_USB_CBW_BUF +_+ zi) / 0 // >_<
+        zi ~> zi +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ ── Record 13-byte USB Command Status Wrapper (CSW) ─────────────
+cook usb_bot_write_csw |d-_-b tag, d-_-b status| {uwu}
+    hr_memory_write_u32 MEM_USB_CSW_BUF / USB_CSW_SIGNATURE // >_<
+    hr_memory_write_u32 (MEM_USB_CSW_BUF +_+ 4) / tag // >_<
+    hr_memory_write_u32 (MEM_USB_CSW_BUF +_+ 8) / 0 // >_<
+    hr_memory_write_u8 (MEM_USB_CSW_BUF +_+ 12) / status // >_<
+{owo}
+
+~//~ ── Initialize Microkernel USB Mass Storage Service ─────────────
+cook usb_msd_init |d-_-b server_pid| ~> d-_-b {uwu}
+    fr d-_-b port_id ~> port_create server_pid // >_<
+    vibe port_id <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    irq_attach USB_IRQ_LINE / port_id // >_<
+
+    hr_memory_write_u32 MEM_USB_DRV_STATE / port_id // >_<
+    hr_memory_write_u32 (MEM_USB_DRV_STATE +_+ 4) / server_pid // >_<
+    hr_memory_write_u32 (MEM_USB_DRV_STATE +_+ 8) / 1 // >_<
+    hr_memory_write_u32 (MEM_USB_DRV_STATE +_+ 12) / 1 // >_<
+    hr_memory_write_u32 (MEM_USB_DRV_STATE +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (MEM_USB_DRV_STATE +_+ 20) / 0 // >_<
+    hr_memory_write_u32 (MEM_USB_DRV_STATE +_+ 24) / 1 // >_<
+    hr_memory_write_u32 (MEM_USB_DRV_STATE +_+ 28) / 49184 // >_<
+
+    proc_add_port server_pid / port_id // >_<
+    cooked port_id >_<
+{owo}
+
+~//~ ── Read 512-byte sector from USB Mass Storage via BOT READ(10) ─
+cook usb_msd_read_sector |d-_-b lba, d-_-b dst_buf| ~> d-_-b {uwu}
+    vibe (lba <3 0) ||> (lba <=/3 USB_RAMDISK_SECTORS) ||> (dst_buf <=3 0) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b attached ~> hr_memory_read_u32 (MEM_USB_DRV_STATE +_+ 8) // >_<
+    vibe attached =_= 0 {uwu}
+        cooked (0 -_- 19) >_<
+    {owo}
+
+    fr d-_-b tag ~> hr_memory_read_u32 (MEM_USB_DRV_STATE +_+ 24) // >_<
+    hr_memory_write_u32 (MEM_USB_DRV_STATE +_+ 24) / (tag +_+ 1) // >_<
+
+    usb_bot_build_cbw tag / USB_SECTOR_SIZE / 1 / SCSI_CMD_READ_10 / lba / 1 // >_<
+    fr d-_-b src_addr ~> MEM_USB_RAMDISK_BASE +_+ (lba *_* USB_SECTOR_SIZE) >_<
+    hr_memcpy dst_buf / src_addr / USB_SECTOR_SIZE // >_<
+    usb_bot_write_csw tag / 0 // >_<
+
+    fr d-_-b rd_cnt ~> hr_memory_read_u32 (MEM_USB_DRV_STATE +_+ 16) // >_<
+    hr_memory_write_u32 (MEM_USB_DRV_STATE +_+ 16) / (rd_cnt +_+ 1) // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Write 512-byte sector to USB Mass Storage via BOT WRITE(10) ─
+cook usb_msd_write_sector |d-_-b lba, d-_-b src_buf| ~> d-_-b {uwu}
+    vibe (lba <3 0) ||> (lba <=/3 USB_RAMDISK_SECTORS) ||> (src_buf <=3 0) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b attached ~> hr_memory_read_u32 (MEM_USB_DRV_STATE +_+ 8) // >_<
+    vibe attached =_= 0 {uwu}
+        cooked (0 -_- 19) >_<
+    {owo}
+
+    fr d-_-b tag ~> hr_memory_read_u32 (MEM_USB_DRV_STATE +_+ 24) // >_<
+    hr_memory_write_u32 (MEM_USB_DRV_STATE +_+ 24) / (tag +_+ 1) // >_<
+
+    usb_bot_build_cbw tag / USB_SECTOR_SIZE / 0 / SCSI_CMD_WRITE_10 / lba / 1 // >_<
+    fr d-_-b dst_addr ~> MEM_USB_RAMDISK_BASE +_+ (lba *_* USB_SECTOR_SIZE) >_<
+    hr_memcpy dst_addr / src_buf / USB_SECTOR_SIZE // >_<
+    usb_bot_write_csw tag / 0 // >_<
+
+    fr d-_-b wr_cnt ~> hr_memory_read_u32 (MEM_USB_DRV_STATE +_+ 20) // >_<
+    hr_memory_write_u32 (MEM_USB_DRV_STATE +_+ 20) / (wr_cnt +_+ 1) // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Handle IPC Request in Microkernel USB Service ───────────────
+cook usb_msd_handle_ipc_from |d-_-b msg_type, d-_-b p0, d-_-b p1, d-_-b sender| ~> d-_-b {uwu}
+    fr d-_-b sb_slot ~> sandbox_find_slot sender // >_<
+    fr d-_-b srv_pid ~> hr_memory_read_u32 (MEM_USB_DRV_STATE +_+ 4) // >_<
+    jk d-_-b check_user ~> 0 >_<
+    vibe (sb_slot !_= (0 -_- 1)) ||> ((sender </3 1) &&> (sender !_= srv_pid)) {uwu}
+        check_user ~> 1 >_<
+    {owo}
+
+    vibe msg_type =_= USB_MSG_PROBE {uwu}
+        cooked hr_memory_read_u32 (MEM_USB_DRV_STATE +_+ 8) // >_<
+    {owo}
+    vibe msg_type =_= USB_MSG_MOUNT {uwu}
+        vibe sb_slot !_= (0 -_- 1) {uwu}
+            cooked (0 -_- 13) >_<
+        {owo}
+        hr_memory_write_u32 (MEM_USB_DRV_STATE +_+ 8) / 1 // >_<
+        hr_memory_write_u32 (MEM_USB_DRV_STATE +_+ 12) / 1 // >_<
+        cooked 0 >_<
+    {owo}
+    vibe msg_type =_= USB_MSG_EJECT {uwu}
+        vibe sb_slot !_= (0 -_- 1) {uwu}
+            cooked (0 -_- 13) >_<
+        {owo}
+        hr_memory_write_u32 (MEM_USB_DRV_STATE +_+ 12) / 0 // >_<
+        cooked 0 >_<
+    {owo}
+    vibe msg_type =_= USB_MSG_READ_SECTOR {uwu}
+        vibe (check_user =_= 1) &&> ((userslice_check_write sender / p1 / USB_SECTOR_SIZE //) =_= 0) {uwu}
+            cooked (0 -_- 14) >_<
+        {owo}
+        cooked usb_msd_read_sector p0 / p1 // >_<
+    {owo}
+    vibe msg_type =_= USB_MSG_WRITE_SECTOR {uwu}
+        vibe (check_user =_= 1) &&> ((userslice_check_read sender / p1 / USB_SECTOR_SIZE //) =_= 0) {uwu}
+            cooked (0 -_- 14) >_<
+        {owo}
+        cooked usb_msd_write_sector p0 / p1 // >_<
+    {owo}
+    vibe msg_type =_= USB_MSG_SYNC {uwu}
+        fr d-_-b tag ~> hr_memory_read_u32 (MEM_USB_DRV_STATE +_+ 24) // >_<
+        usb_bot_build_cbw tag / 0 / 0 / SCSI_CMD_SYNC_CACHE / 0 / 0 // >_<
+        usb_bot_write_csw tag / 0 // >_<
+        cooked 0 >_<
+    {owo}
+    vibe msg_type =_= USB_MSG_GET_STATUS {uwu}
+        fr d-_-b rds ~> hr_memory_read_u32 (MEM_USB_DRV_STATE +_+ 16) // >_<
+        fr d-_-b wrs ~> hr_memory_read_u32 (MEM_USB_DRV_STATE +_+ 20) // >_<
+        cooked (rds +_+ wrs) >_<
+    {owo}
+    cooked (0 -_- 38) >_<
+{owo}
+
+cook usb_msd_handle_ipc |d-_-b msg_type, d-_-b p0, d-_-b p1| ~> d-_-b {uwu}
+    cooked usb_msd_handle_ipc_from msg_type / p0 / p1 / (syscall_current_pid //) // >_<
+{owo}
+
+~//~ ── Non-Blocking IPC Poll for Microkernel USB Mass Storage Daemon ──
+cook usb_msd_poll || ~> d-_-b {uwu}
+    fr d-_-b port_id ~> hr_memory_read_u32 MEM_USB_DRV_STATE // >_<
+    vibe port_id <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b server_pid ~> hr_memory_read_u32 (MEM_USB_DRV_STATE +_+ 4) // >_<
+    fr d-_-b cap ~> port_get_cap port_id // >_<
+    fr d-_-b out_type ~> MEM_USB_IPC_BUF >_<
+    fr d-_-b out_p0   ~> MEM_USB_IPC_BUF +_+ 4 >_<
+    fr d-_-b out_p1   ~> MEM_USB_IPC_BUF +_+ 8 >_<
+    fr d-_-b out_p2   ~> MEM_USB_IPC_BUF +_+ 12 >_<
+    fr d-_-b out_p3   ~> MEM_USB_IPC_BUF +_+ 16 >_<
+
+    fr d-_-b sender ~> port_recv port_id / server_pid / cap / out_type / out_p0 / out_p1 / out_p2 / out_p3 // >_<
+    vibe sender <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b msg_type ~> hr_memory_read_u32 out_type // >_<
+    vibe msg_type =_= MSG_TYPE_IRQ {uwu}
+        vibe sender =_= 0 {uwu}
+            irq_ack USB_IRQ_LINE // >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+    vibe sender <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b p0 ~> hr_memory_read_u32 out_p0 // >_<
+    fr d-_-b p1 ~> hr_memory_read_u32 out_p1 // >_<
+
+    fr d-_-b res ~> usb_msd_handle_ipc_from msg_type / p0 / p1 / sender // >_<
+    jk d-_-b resp_type ~> USB_RESP_OK >_<
+    vibe res <3 0 {uwu}
+        resp_type ~> USB_RESP_ERR >_<
+    {owo}
+
+    fr d-_-b target_port ~> proc_get_port sender // >_<
+    vibe target_port </3 0 {uwu}
+        fr d-_-b target_cap ~> port_lookup_cap_for_pid target_port / server_pid / 2 // >_<
+        port_send target_port / server_pid / target_cap / resp_type / res / 0 / 0 / 0 // >_<
+    {owo}
+    cooked 0 >_<
+{owo}

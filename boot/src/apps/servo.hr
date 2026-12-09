@@ -1,0 +1,57 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  servo.hr — Native Servo Desktop UI Delegate for HR-OS
+~//~  Servo is the sole native UI layer and window manager for HR-OS.
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax kernel's constants >_<
+tax types' structs >_<
+tax hal's canvas >_<
+tax hal's app >_<
+
+~//~ ── Factory ───────────────────────────────────────────────────
+cook servo_create || ~> ServoApp {uwu}
+    hr_print_str {{[HR-OS] Servo Native Desktop UI Engine Initialized
+}} // >_<
+    cooked ServoApp {|
+        buf_addr: MEM_SERVO_BUF,
+        buf_len: 0,
+        running: 1
+    |} >_<
+{owo}
+
+lock_in ServoApp {uwu}
+    ~//~ Delegate UI rendering directly to native Servo WebRender engine
+    cook render |me, Canvas display| {uwu}
+        fr $_$ shell_url ~> {{about:desktop}} >_<
+        fr d-_-b fb_addr ~> display's buffer >_<
+        fr d-_-b fb_w ~> display's width >_<
+        fr d-_-b fb_h ~> display's height >_<
+        fr d-_-b fb_pitch ~> display's pitch >_<
+        hr_print_str {{[HR-OS] Servo Native UI rendering desktop shell...
+}} // >_<
+        hr_servo_render_page shell_url / 13 / fb_addr / fb_w / fb_h / fb_pitch // >_<
+    {owo}
+{owo}
+
+lock_in ServoApp's App {uwu}
+    ~//~ App entry: start Servo native UI
+    cook on_start |me, VgaConsole display| {uwu}
+        my render display // >_<
+    {owo}
+
+    ~//~ App update: events handled via Servo native event loop
+    cook on_update |me, VgaConsole display, Keyboard kb| ~> d-_-b {uwu}
+        jk d-_-b sc ~> kb's poll // >_<
+        vibe sc <3 0 {uwu}
+            cooked 0 >_<
+        {owo}
+
+        vibe sc =_= SC_ESC {uwu}
+            cooked 1 >_<
+        {owo}
+
+        cooked 0 >_<
+    {owo}
+{owo}
+
+

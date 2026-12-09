@@ -1,0 +1,351 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/mouse.hr — PS/2 Mouse driver for HR-OS GUI
+~//~  Because every desktop needs a pointer to the drama.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Mouse FFI (provided by runtime_nostd) ──────────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_mouse_init || ~> d-_-b >_<
+    cook hr_mouse_has_event || ~> d-_-b >_<
+    cook hr_mouse_x || ~> d-_-b >_<
+    cook hr_mouse_y || ~> d-_-b >_<
+    cook hr_mouse_buttons || ~> d-_-b >_<
+    cook hr_mouse_consume || ~> d-_-b >_<
+{owo}
+
+~//~ ── Mouse button constants ────────────────────────────────────
+og d-_-b MOUSE_BTN_LEFT   ~> 1 >_<
+og d-_-b MOUSE_BTN_RIGHT  ~> 2 >_<
+og d-_-b MOUSE_BTN_MIDDLE ~> 4 >_<
+
+~//~ ── Cursor dimensions ─────────────────────────────────────────
+og d-_-b CURSOR_W ~> 12 >_<
+og d-_-b CURSOR_H ~> 16 >_<
+
+~//~ ── Memory region for cursor backup ───────────────────────────
+~//~ Stores the pixels under the cursor so we can restore them.
+~//~ 12*16 pixels * 4 bytes = 768 bytes
+og d-_-b CURSOR_BACKUP_OFF ~> 2048 >_<
+
+~//~ ── MouseState drip ───────────────────────────────────────────
+drip MouseState {uwu}
+    d-_-b x >_<
+    d-_-b y >_<
+    d-_-b buttons >_<
+    d-_-b prev_x >_<
+    d-_-b prev_y >_<
+    d-_-b visible >_<
+    d-_-b prev_left >_<
+{owo}
+
+~//~ ── Factory function ──────────────────────────────────────────
+cook mouse_create || ~> MouseState {uwu}
+    jk d-_-b ok ~> hr_mouse_init // >_<
+    cooked MouseState {|
+        x: 400,
+        y: 300,
+        buttons: 0,
+        prev_x: 400,
+        prev_y: 300,
+        visible: 1,
+        prev_left: 0
+    |} >_<
+{owo}
+
+~//~ ── MouseState methods ────────────────────────────────────────
+lock_in MouseState {uwu}
+    ~//~ Update mouse state from hardware
+    cook update |me| {uwu}
+        ~//~ Drain all pending events, latching any left-click in the ring buffer
+        jk d-_-b latched_btns ~> hr_mouse_buttons // >_<
+        doomscroll hr_mouse_has_event // =_= 1 {uwu}
+            fr d-_-b ev ~> hr_mouse_consume // >_<
+            vibe (ev &> MOUSE_BTN_LEFT) !_= 0 {uwu}
+                vibe (latched_btns &> MOUSE_BTN_LEFT) =_= 0 {uwu}
+                    latched_btns ~> latched_btns +_+ MOUSE_BTN_LEFT >_<
+                {owo}
+            {owo}
+        {owo}
+        ~//~ Read absolute position
+        my prev_x ~> my x >_<
+        my prev_y ~> my y >_<
+        my prev_left ~> my buttons &> MOUSE_BTN_LEFT >_<
+        my x ~> hr_mouse_x // >_<
+        my y ~> hr_mouse_y // >_<
+        my buttons ~> latched_btns >_<
+    {owo}
+
+    ~//~ Check if mouse moved since last update
+    cook moved |me| ~> vibes {uwu}
+        cooked my x !_= my prev_x ||> my y !_= my prev_y >_<
+    {owo}
+
+    ~//~ Check if left button is currently pressed
+    cook left_down |me| ~> vibes {uwu}
+        cooked (my buttons &> MOUSE_BTN_LEFT) !_= 0 >_<
+    {owo}
+
+    ~//~ Check if right button is currently pressed
+    cook right_down |me| ~> vibes {uwu}
+        cooked (my buttons &> MOUSE_BTN_RIGHT) !_= 0 >_<
+    {owo}
+
+    ~//~ Check if left button was just clicked (transition from up to down)
+    cook left_clicked |me| ~> vibes {uwu}
+        cooked (my buttons &> MOUSE_BTN_LEFT) !_= 0 &&> my prev_left =_= 0 >_<
+    {owo}
+
+    ~//~ Check if point (px, py) is inside a rectangle
+    cook hit_test |me, d-_-b rx, d-_-b ry, d-_-b rw, d-_-b rh| ~> vibes {uwu}
+        cooked my x <=/3 rx &&> my x <3 rx +_+ rw
+            &&> my y <=/3 ry &&> my y <3 ry +_+ rh >_<
+    {owo}
+
+    ~//~ Save pixels under cursor position to backup buffer
+    cook save_under |me, Framebuffer fb| {uwu}
+        jk d-_-b row ~> 0 >_<
+        doomscroll row <3 CURSOR_H {uwu}
+            jk d-_-b col ~> 0 >_<
+            doomscroll col <3 CURSOR_W {uwu}
+                jk d-_-b px ~> my x +_+ col >_<
+                fr d-_-b py ~> my y +_+ row >_<
+                vibe px <3 800 &&> py <3 600 {uwu}
+                    fr d-_-b pixel ~> fb's read_pixel px / py // >_<
+                    fr d-_-b off ~> hr_gui_mem_base // +_+ CURSOR_BACKUP_OFF +_+ (row *_* CURSOR_W +_+ col) *_* 4 >_<
+                    hr_memory_write_u32 off / pixel // >_<
+                {owo}
+                col ~> col +_+ 1 >_<
+            {owo}
+            row ~> row +_+ 1 >_<
+        {owo}
+    {owo}
+
+    ~//~ Restore pixels from backup buffer at previous position
+    cook restore_under |me, Framebuffer fb| {uwu}
+        jk d-_-b row ~> 0 >_<
+        doomscroll row <3 CURSOR_H {uwu}
+            jk d-_-b col ~> 0 >_<
+            doomscroll col <3 CURSOR_W {uwu}
+                jk d-_-b px ~> my prev_x +_+ col >_<
+                fr d-_-b py ~> my prev_y +_+ row >_<
+                vibe px <3 800 &&> py <3 600 {uwu}
+                    fr d-_-b off ~> hr_gui_mem_base // +_+ CURSOR_BACKUP_OFF +_+ (row *_* CURSOR_W +_+ col) *_* 4 >_<
+                    fr d-_-b pixel ~> hr_memory_read_u32 off // >_<
+                    fb's put_pixel px / py / pixel // >_<
+                {owo}
+                col ~> col +_+ 1 >_<
+            {owo}
+            row ~> row +_+ 1 >_<
+        {owo}
+    {owo}
+
+    ~//~ Draw the mouse cursor (classic arrow shape)
+    cook draw_cursor |me, Framebuffer fb| {uwu}
+        ~//~ Classic arrow cursor bitmap (12x16)
+        ~//~ Row by row, each row is a pair of (mask, color) values
+        ~//~ We use a simple hardcoded arrow shape
+        jk d-_-b row ~> 0 >_<
+        doomscroll row <3 CURSOR_H {uwu}
+            fr d-_-b mask ~> mouse_cursor_mask row // >_<
+            fr d-_-b fill ~> mouse_cursor_fill row // >_<
+            jk d-_-b col ~> 0 >_<
+            doomscroll col <3 CURSOR_W {uwu}
+                fr d-_-b bit ~> 2048 <>> col >_<
+                vibe (mask &> bit) !_= 0 {uwu}
+                    jk d-_-b px ~> my x +_+ col >_<
+                    fr d-_-b py ~> my y +_+ row >_<
+                    vibe px <3 800 &&> py <3 600 {uwu}
+                        vibe (fill &> bit) !_= 0 {uwu}
+                            fb's put_pixel px / py / 16777215 // >_<
+                        {owo} mid {uwu}
+                            fb's put_pixel px / py / 0 // >_<
+                        {owo}
+                    {owo}
+                {owo}
+                col ~> col +_+ 1 >_<
+            {owo}
+            row ~> row +_+ 1 >_<
+        {owo}
+    {owo}
+{owo}
+
+~//~ ── Cursor shape data (classic arrow) ─────────────────────────
+~//~ Each row returns a 12-bit mask (which pixels to draw)
+cook mouse_cursor_mask |d-_-b row| ~> d-_-b {uwu}
+    vibe_check row {uwu}
+        |> 0  => cooked 2048 >_< xD
+        |> 1  => cooked 3072 >_< xD
+        |> 2  => cooked 3584 >_< xD
+        |> 3  => cooked 3840 >_< xD
+        |> 4  => cooked 3968 >_< xD
+        |> 5  => cooked 4032 >_< xD
+        |> 6  => cooked 4064 >_< xD
+        |> 7  => cooked 4080 >_< xD
+        |> 8  => cooked 4088 >_< xD
+        |> 9  => cooked 4092 >_< xD
+        |> 10 => cooked 4032 >_< xD
+        |> 11 => cooked 3504 >_< xD
+        |> 12 => cooked 1488 >_< xD
+        |> 13 => cooked 240 >_< xD
+        |> 14 => cooked 240 >_< xD
+        |> 15 => cooked 96 >_< xD
+        |> _  => cooked 0 >_< xD
+    {owo}
+{owo}
+
+~//~ Each row returns which pixels of the mask should be white (fill)
+~//~ vs black (border)
+cook mouse_cursor_fill |d-_-b row| ~> d-_-b {uwu}
+    vibe_check row {uwu}
+        |> 0  => cooked 0 >_< xD
+        |> 1  => cooked 1024 >_< xD
+        |> 2  => cooked 1536 >_< xD
+        |> 3  => cooked 1792 >_< xD
+        |> 4  => cooked 1920 >_< xD
+        |> 5  => cooked 1984 >_< xD
+        |> 6  => cooked 2016 >_< xD
+        |> 7  => cooked 2032 >_< xD
+        |> 8  => cooked 2040 >_< xD
+        |> 9  => cooked 1984 >_< xD
+        |> 10 => cooked 1824 >_< xD
+        |> 11 => cooked 1296 >_< xD
+        |> 12 => cooked 208 >_< xD
+        |> 13 => cooked 96 >_< xD
+        |> 14 => cooked 96 >_< xD
+        |> 15 => cooked 0 >_< xD
+        |> _  => cooked 0 >_< xD
+    {owo}
+{owo}
+
+~//~ ── DRV-09: Timestamped Ring Buffering, Acceleration Curves & Fiber Waking ──
+og d-_-b MEM_MOUSE_RING_BUF   ~> 8665088 >_<
+og d-_-b MEM_MOUSE_IED_RING   ~> 8666624 >_<
+og d-_-b MEM_MOUSE_RING_STATE ~> 8667136 >_<
+og d-_-b MOUSE_RING_CAP       ~> 64 >_<
+
+og d-_-b MOUSE_OFF_HEAD         ~> 0 >_<
+og d-_-b MOUSE_OFF_TAIL         ~> 4 >_<
+og d-_-b MOUSE_OFF_COUNT        ~> 8 >_<
+og d-_-b MOUSE_OFF_ACCEL_THRESH ~> 12 >_<
+og d-_-b MOUSE_OFF_ACCEL_FACTOR ~> 16 >_<
+og d-_-b MOUSE_OFF_LAST_TICK    ~> 20 >_<
+og d-_-b MOUSE_OFF_FIBER_ID     ~> 24 >_<
+og d-_-b MOUSE_OFF_VECTOR       ~> 28 >_<
+
+~//~ Initialize Mouse Acceleration & Ring Buffer
+cook mouse_init_acceleration |d-_-b thresh, d-_-b factor| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_HEAD) / 0 // >_<
+    hr_memory_write_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_TAIL) / 0 // >_<
+    hr_memory_write_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_COUNT) / 0 // >_<
+    hr_memory_write_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_ACCEL_THRESH) / thresh // >_<
+    hr_memory_write_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_ACCEL_FACTOR) / factor // >_<
+    hr_memory_write_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_LAST_TICK) / 0 // >_<
+    hr_memory_write_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_FIBER_ID) / 0 // >_<
+    hr_memory_write_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_VECTOR) / 44 // >_< ~//~ IRQ12 = Vector 44
+    ied_register 44 / IED_FLAG_RING / MEM_MOUSE_IED_RING / 64 // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ Register Fiber to wake on Mouse interrupt
+cook mouse_register_fiber_wake |d-_-b fiber_id| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_FIBER_ID) / fiber_id // >_<
+    fr d-_-b vec ~> hr_memory_read_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_VECTOR) // >_<
+    vibe vec !_= 0 {uwu}
+        ied_register_fiber_waker fiber_id / vec // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Calculate pointer acceleration curve
+cook mouse_apply_acceleration |d-_-b delta, d-_-b dt, d-_-b thresh, d-_-b factor| ~> d-_-b {uwu}
+    jk d-_-b abs_d ~> delta >_<
+    vibe delta <3 0 {uwu}
+        abs_d ~> 0 -_- delta >_<
+    {owo}
+
+    vibe abs_d <=3 thresh {uwu}
+        cooked delta >_<
+    {owo}
+
+    fr d-_-b accel_d ~> delta *_* factor >_<
+    cooked accel_d >_<
+{owo}
+
+~//~ Push timestamped mouse event into mouse ring buffer
+cook mouse_push_event |d-_-b dx, d-_-b dy, d-_-b buttons, d-_-b timestamp| ~> d-_-b {uwu}
+    fr d-_-b head ~> hr_memory_read_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_HEAD) // >_<
+    fr d-_-b tail ~> hr_memory_read_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_TAIL) // >_<
+    fr d-_-b next_head ~> (head +_+ 1) %_% MOUSE_RING_CAP >_<
+
+    vibe next_head =_= tail {uwu}
+        cooked 0 >_< ~//~ Buffer full
+    {owo}
+
+    fr d-_-b thresh ~> hr_memory_read_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_ACCEL_THRESH) // >_<
+    fr d-_-b factor ~> hr_memory_read_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_ACCEL_FACTOR) // >_<
+
+    fr d-_-b accel_dx ~> mouse_apply_acceleration dx / 1 / thresh / factor // >_<
+    fr d-_-b accel_dy ~> mouse_apply_acceleration dy / 1 / thresh / factor // >_<
+
+    fr d-_-b entry_addr ~> MEM_MOUSE_RING_BUF +_+ (head *_* 24) >_<
+    hr_memory_write_u32 entry_addr / accel_dx // >_<
+    hr_memory_write_u32 (entry_addr +_+ 4) / accel_dy // >_<
+    hr_memory_write_u32 (entry_addr +_+ 8) / buttons // >_<
+    hr_memory_write_u32 (entry_addr +_+ 12) / timestamp // >_<
+    hr_memory_write_u32 (entry_addr +_+ 16) / dx // >_<
+    hr_memory_write_u32 (entry_addr +_+ 20) / dy // >_<
+
+    hr_memory_write_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_HEAD) / next_head // >_<
+    fr d-_-b count ~> hr_memory_read_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_COUNT) // >_<
+    hr_memory_write_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_COUNT) / count +_+ 1 // >_<
+
+    ~//~ Also push into Universal Input Multiplexer
+    input_mux_push_event 2 / 2 / accel_dx / accel_dy / timestamp // >_<
+
+    ~//~ Trigger IED vector & non-blocking fiber wake
+    fr d-_-b vec ~> hr_memory_read_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_VECTOR) // >_<
+    vibe vec !_= 0 {uwu}
+        ied_trigger vec / buttons // >_<
+    {owo}
+
+    cooked 1 >_<
+{owo}
+
+~//~ Pop timestamped mouse event into out_buf (accel_dx, accel_dy, buttons, timestamp, raw_dx, raw_dy)
+cook mouse_pop_event |d-_-b out_buf| ~> d-_-b {uwu}
+    fr d-_-b head ~> hr_memory_read_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_HEAD) // >_<
+    fr d-_-b tail ~> hr_memory_read_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_TAIL) // >_<
+
+    vibe head =_= tail {uwu}
+        cooked 0 >_< ~//~ Ring buffer empty
+    {owo}
+
+    fr d-_-b entry_addr ~> MEM_MOUSE_RING_BUF +_+ (tail *_* 24) >_<
+    fr d-_-b accel_dx ~> hr_memory_read_u32 entry_addr // >_<
+    fr d-_-b accel_dy ~> hr_memory_read_u32 (entry_addr +_+ 4) // >_<
+    fr d-_-b buttons ~> hr_memory_read_u32 (entry_addr +_+ 8) // >_<
+    fr d-_-b timestamp ~> hr_memory_read_u32 (entry_addr +_+ 12) // >_<
+    fr d-_-b raw_dx ~> hr_memory_read_u32 (entry_addr +_+ 16) // >_<
+    fr d-_-b raw_dy ~> hr_memory_read_u32 (entry_addr +_+ 20) // >_<
+
+    vibe out_buf !_= 0 {uwu}
+        hr_memory_write_u32 out_buf / accel_dx // >_<
+        hr_memory_write_u32 (out_buf +_+ 4) / accel_dy // >_<
+        hr_memory_write_u32 (out_buf +_+ 8) / buttons // >_<
+        hr_memory_write_u32 (out_buf +_+ 12) / timestamp // >_<
+        hr_memory_write_u32 (out_buf +_+ 16) / raw_dx // >_<
+        hr_memory_write_u32 (out_buf +_+ 20) / raw_dy // >_<
+    {owo}
+
+    fr d-_-b next_tail ~> (tail +_+ 1) %_% MOUSE_RING_CAP >_<
+    hr_memory_write_u32 (MEM_MOUSE_RING_STATE +_+ MOUSE_OFF_TAIL) / next_tail // >_<
+
+    cooked 1 >_<
+{owo}
+
+~//~ Mouse ISR trigger delivery
+cook mouse_irq_handler |d-_-b raw_dx, d-_-b raw_dy, d-_-b buttons| ~> d-_-b {uwu}
+    fr d-_-b ts ~> hr_get_ticks // >_<
+    cooked mouse_push_event raw_dx / raw_dy / buttons / ts // >_<
+{owo}
+

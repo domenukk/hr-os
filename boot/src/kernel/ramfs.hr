@@ -1,0 +1,261 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/ramfs.hr — In-memory filesystem for HR-OS
+~//~  Simple flat filesystem: no subdirectories, one data block per file.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ Inode layout (64 bytes):
+~//~   offset 0:  type       (4 bytes) — INODE_TYPE_UNUSED/FILE/DIR
+~//~   offset 4:  size       (4 bytes) — current file size in bytes
+~//~   offset 8:  data_block (4 bytes) — index into data block array
+~//~   offset 12: name       (32 bytes, null-terminated)
+~//~   offset 44: reserved   (20 bytes)
+
+~//~ ── Compute inode address ─────────────────────────────────────
+og d-_-b RAMFS_USER_LOW_START  ~> 805306368 >_<
+og d-_-b RAMFS_USER_LOW_END    ~> 1610612736 >_<
+og d-_-b RAMFS_USER_HIGH_START ~> 274877906944 >_<
+og d-_-b RAMFS_ERR_EFAULT      ~> (0 -_- 14) >_<
+
+cook ramfs_is_user_buf |d-_-b addr| ~> d-_-b {uwu}
+    vibe (hr_read_cr3 //) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe ((addr <=/3 RAMFS_USER_LOW_START) &&> (addr <3 RAMFS_USER_LOW_END)) ||> (addr <=/3 RAMFS_USER_HIGH_START) {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook inode_addr |d-_-b idx| ~> d-_-b {uwu}
+    cooked MEM_INODE_TABLE +_+ idx *_* INODE_SIZE >_<
+{owo}
+
+~//~ ── Compute data block address ────────────────────────────────
+cook block_addr |d-_-b idx| ~> d-_-b {uwu}
+    cooked MEM_FS_DATA +_+ idx *_* FS_BLOCK_SIZE >_<
+{owo}
+
+~//~ ── Initialize the RAM filesystem ─────────────────────────────
+~//~ Zeroes inode table and sets inode count to 0.
+cook ramfs_init || {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_INODES {uwu}
+        fr d-_-b addr ~> inode_addr i // >_<
+        hr_memory_write_u32 addr / INODE_TYPE_UNUSED // >_<
+        hr_memory_write_u32 addr +_+ 4 / 0 // >_<
+        hr_memory_write_u32 addr +_+ 8 / 0 // >_<
+        hr_memory_write_u8 addr +_+ 12 / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    hr_memory_write_u32 MEM_INODE_COUNT / 0 // >_<
+{owo}
+
+~//~ ── Create a new file ─────────────────────────────────────────
+~//~ Returns inode index on success, or -1 if table is full.
+~//~ Each file is assigned one data block (up to FS_BLOCK_SIZE bytes).
+cook ramfs_create |$_$ name| ~> d-_-b {uwu}
+    ~//~ ── Critical section: protect against interrupt re-entrancy
+    hr_disable_interrupts // >_<
+    fr d-_-b count ~> hr_memory_read_u32 MEM_INODE_COUNT // >_<
+    vibe count <=/3 MAX_INODES {uwu}
+        hr_enable_interrupts // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    ~//~ Find first unused inode
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_INODES {uwu}
+        fr d-_-b addr ~> inode_addr i // >_<
+        fr d-_-b t ~> hr_memory_read_u32 addr // >_<
+        vibe t =_= INODE_TYPE_UNUSED {uwu}
+            ~//~ Found a free slot — initialize it
+            hr_memory_write_u32 addr / INODE_TYPE_FILE // >_<
+            hr_memory_write_u32 addr +_+ 4 / 0 // >_<
+            hr_memory_write_u32 addr +_+ 8 / i // >_<
+            ~//~ Copy name into inode (up to 30 chars)
+            jk d-_-b name_ptr ~> name ~~~> d-_-b >_<
+            fr d-_-b dest ~> addr +_+ 12 >_<
+            jk d-_-b ci ~> 0 >_<
+            jk d-_-b nc ~> hr_memory_read_u8 name_ptr // >_<
+            doomscroll nc !_= 0 {uwu}
+                vibe ci <3 30 {uwu}
+                    hr_memory_write_u8 dest +_+ ci / nc // >_<
+                {owo}
+                ci ~> ci +_+ 1 >_<
+                name_ptr ~> name_ptr +_+ 1 >_<
+                nc ~> hr_memory_read_u8 name_ptr // >_<
+            {owo}
+            vibe ci </3 30 {uwu}
+                ci ~> 30 >_<
+            {owo}
+            hr_memory_write_u8 dest +_+ ci / 0 // >_<
+            hr_memory_write_u32 MEM_INODE_COUNT / count +_+ 1 // >_<
+            hr_enable_interrupts // >_<
+            cooked i >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    hr_enable_interrupts // >_<
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Write data to a file (strict bounds & INODE_TYPE_FILE verification) ──
+cook ramfs_write |d-_-b inode, d-_-b offset, d-_-b buf, d-_-b len| ~> d-_-b {uwu}
+    vibe (inode <3 0) ||> (inode <=/3 MAX_INODES) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe (offset <3 0) ||> (len <3 0) ||> (offset </3 FS_BLOCK_SIZE) ||> (len </3 (FS_BLOCK_SIZE -_- offset)) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b addr ~> inode_addr inode // >_<
+    fr d-_-b itype ~> hr_memory_read_u32 addr // >_<
+    vibe itype =_= INODE_TYPE_DIR {uwu}
+        cooked ERR_EISDIR >_<
+    {owo}
+    vibe itype !_= INODE_TYPE_FILE {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe len =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b blk ~> hr_memory_read_u32 (addr +_+ 8) // >_<
+    vibe (blk <3 0) ||> (blk <=/3 MAX_INODES) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b data ~> block_addr blk // >_<
+    vibe (ramfs_is_user_buf buf //) =_= 1 {uwu}
+        vibe (hr_copy_from_user (data +_+ offset) / buf / len //) <3 0 {uwu}
+            cooked RAMFS_ERR_EFAULT >_<
+        {owo}
+    {owo} mid {uwu}
+        jk d-_-b i ~> 0 >_<
+        doomscroll i <3 len {uwu}
+            fr d-_-b b ~> hr_memory_read_u8 (buf +_+ i) // >_<
+            hr_memory_write_u8 (data +_+ offset +_+ i) / b // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+    {owo}
+    fr d-_-b cur_size ~> hr_memory_read_u32 (addr +_+ 4) // >_<
+    fr d-_-b new_end ~> offset +_+ len >_<
+    vibe new_end </3 cur_size {uwu}
+        hr_memory_write_u32 (addr +_+ 4) / new_end // >_<
+    {owo}
+    cooked len >_<
+{owo}
+
+~//~ ── Read data from a file (strict bounds & INODE_TYPE_FILE verification) ──
+cook ramfs_read |d-_-b inode, d-_-b offset, d-_-b buf, d-_-b len| ~> d-_-b {uwu}
+    vibe (inode <3 0) ||> (inode <=/3 MAX_INODES) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe (offset <3 0) ||> (len <3 0) ||> (offset </3 FS_BLOCK_SIZE) ||> (len </3 (FS_BLOCK_SIZE -_- offset)) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b addr ~> inode_addr inode // >_<
+    fr d-_-b itype ~> hr_memory_read_u32 addr // >_<
+    vibe itype =_= INODE_TYPE_DIR {uwu}
+        cooked ERR_EISDIR >_<
+    {owo}
+    vibe itype !_= INODE_TYPE_FILE {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe len =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b file_size ~> hr_memory_read_u32 (addr +_+ 4) // >_<
+    vibe file_size <3 0 {uwu}
+        file_size ~> 0 >_<
+    {owo}
+    vibe file_size </3 FS_BLOCK_SIZE {uwu}
+        file_size ~> FS_BLOCK_SIZE >_<
+    {owo}
+    vibe offset <=/3 file_size {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b available ~> file_size -_- offset >_<
+    jk d-_-b to_read ~> len >_<
+    vibe to_read </3 available {uwu}
+        to_read ~> available >_<
+    {owo}
+    fr d-_-b blk ~> hr_memory_read_u32 (addr +_+ 8) // >_<
+    vibe (blk <3 0) ||> (blk <=/3 MAX_INODES) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b data ~> block_addr blk // >_<
+    vibe (ramfs_is_user_buf buf //) =_= 1 {uwu}
+        vibe (hr_copy_to_user buf / (data +_+ offset) / to_read //) <3 0 {uwu}
+            cooked RAMFS_ERR_EFAULT >_<
+        {owo}
+    {owo} mid {uwu}
+        jk d-_-b i ~> 0 >_<
+        doomscroll i <3 to_read {uwu}
+            fr d-_-b b ~> hr_memory_read_u8 (data +_+ offset +_+ i) // >_<
+            hr_memory_write_u8 (buf +_+ i) / b // >_<
+            i ~> i +_+ 1 >_<
+        {owo}
+    {owo}
+    cooked to_read >_<
+{owo}
+
+~//~ ── Look up a file by name (bounded to 31-byte inode name, SMAP/PAN-safe) ──
+cook ramfs_lookup |d-_-b name| ~> d-_-b {uwu}
+    vibe name <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b from_user ~> ramfs_is_user_buf name // >_<
+    fr d-_-b ubyte_scratch ~> (inode_addr 0 //) +_+ 44 +_+ ((hr_get_current_pid //) &> 15) >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_INODES {uwu}
+        fr d-_-b addr ~> inode_addr i // >_<
+        fr d-_-b t ~> hr_memory_read_u32 addr // >_<
+        vibe t !_= INODE_TYPE_UNUSED {uwu}
+            fr d-_-b stored ~> addr +_+ 12 >_<
+            jk d-_-b ci ~> 0 >_<
+            jk d-_-b matched ~> 1 >_<
+            doomscroll (matched =_= 1) &&> (ci <3 31) {uwu}
+                jk d-_-b nc ~> 0 >_<
+                vibe from_user =_= 1 {uwu}
+                    vibe (hr_copy_from_user ubyte_scratch / (name +_+ ci) / 1 //) <3 0 {uwu}
+                        cooked (0 -_- 1) >_<
+                    {owo}
+                    nc ~> hr_memory_read_u8 ubyte_scratch // >_<
+                {owo} mid {uwu}
+                    nc ~> hr_memory_read_u8 (name +_+ ci) // >_<
+                {owo}
+                fr d-_-b sc ~> hr_memory_read_u8 (stored +_+ ci) // >_<
+                vibe nc !_= sc {uwu}
+                    matched ~> 0 >_<
+                {owo} hold nc =_= 0 {uwu}
+                    cooked i >_<
+                {owo} mid {uwu}
+                    ci ~> ci +_+ 1 >_<
+                {owo}
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Get file size ─────────────────────────────────────────────
+cook ramfs_size |d-_-b inode| ~> d-_-b {uwu}
+    vibe inode <3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe inode <=/3 MAX_INODES {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b addr ~> inode_addr inode // >_<
+    cooked hr_memory_read_u32 addr +_+ 4 // >_<
+{owo}
+
+~//~ ── Get file type (for stat) ──────────────────────────────────
+cook ramfs_stat |d-_-b inode| ~> d-_-b {uwu}
+    vibe inode <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe inode <=/3 MAX_INODES {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b addr ~> inode_addr inode // >_<
+    cooked hr_memory_read_u32 addr // >_<
+{owo}

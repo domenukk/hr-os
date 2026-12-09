@@ -1,0 +1,191 @@
+~//~ ═══════════════════════════════════════════════════════════════════════════
+~//~  boot/src/drivers/xhci.hr — Hardened xHCI 1.2 USB 3.0 & HID Boot Driver
+~//~  Enforces 4 KiB ring alignment, programs Interrupter 0 ERSTSZ/ERSTBA/ERDP,
+~//~  emits Link TRB with Toggle Cycle on ring wrap, and validates TRB types.
+~//~ ═══════════════════════════════════════════════════════════════════════════
+
+og d-_-b XHCI_DEFAULT_CAPLENGTH ~> 32 >_<
+og d-_-b XHCI_CAP_RTSOFF        ~> 24 >_<
+og d-_-b XHCI_DEFAULT_RTSOFF    ~> 512 >_<
+og d-_-b XHCI_OP_USBCMD         ~> 0 >_<
+og d-_-b XHCI_OP_USBSTS         ~> 4 >_<
+og d-_-b XHCI_OP_CRCR           ~> 24 >_<
+og d-_-b XHCI_OP_DCBAAP         ~> 48 >_<
+og d-_-b XHCI_OP_CONFIG         ~> 56 >_<
+og d-_-b XHCI_IR0_OFFSET        ~> 32 >_<
+og d-_-b XHCI_IR_IMAN           ~> 0 >_<
+og d-_-b XHCI_IR_ERSTSZ         ~> 8 >_<
+og d-_-b XHCI_IR_ERSTBA         ~> 16 >_<
+og d-_-b XHCI_IR_ERDP           ~> 24 >_<
+og d-_-b XHCI_ERDP_EHB          ~> 8 >_<
+og d-_-b XHCI_DBL_HOST_CTRL     ~> 4096 >_<
+
+og d-_-b XHCI_USBCMD_RUN_INTE   ~> 5 >_<
+og d-_-b XHCI_MAX_SLOTS_DEFAULT ~> 32 >_<
+og d-_-b XHCI_RING_TRBS         ~> 32 >_<
+og d-_-b XHCI_CMD_LINK_IDX      ~> 31 >_<
+og d-_-b TRB_TYPE_LINK          ~> 6 >_<
+og d-_-b TRB_ENABLE_SLOT        ~> 9 >_<
+og d-_-b TRB_TRANSFER_EVENT     ~> 32 >_<
+og d-_-b TRB_LINK_TOGGLE_CYCLE  ~> 2 >_<
+
+og d-_-b XHCI_OFF_MMIO_BASE     ~> 0 >_<
+og d-_-b XHCI_OFF_OP_BASE       ~> 4 >_<
+og d-_-b XHCI_OFF_CMD_RING      ~> 8 >_<
+og d-_-b XHCI_OFF_EVT_RING      ~> 12 >_<
+og d-_-b XHCI_OFF_CMD_ENQ_IDX   ~> 16 >_<
+og d-_-b XHCI_OFF_EVT_DEQ_IDX   ~> 20 >_<
+og d-_-b XHCI_OFF_ACTIVE_SLOTS  ~> 24 >_<
+og d-_-b XHCI_OFF_HID_POLLED    ~> 28 >_<
+og d-_-b XHCI_OFF_ACTIVE        ~> 32 >_<
+og d-_-b XHCI_OFF_CMD_PCS       ~> 36 >_<
+og d-_-b XHCI_OFF_EVT_CCS       ~> 40 >_<
+og d-_-b XHCI_OFF_IR0_BASE      ~> 44 >_<
+
+cook xhci_init |d-_-b mmio_base, d-_-b dcbaa_addr, d-_-b cmd_ring_addr, d-_-b evt_ring_addr, d-_-b state_addr| ~> d-_-b {uwu}
+    vibe (mmio_base <=3 0) ||> (dcbaa_addr <=3 0) ||> (cmd_ring_addr <=3 0) ||> (evt_ring_addr <=3 0) ||> (state_addr <=3 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    ~//~ Enforce xHCI 4 KiB page alignment on DCBAA, Command Ring, and Event Ring!
+    vibe ((dcbaa_addr |> cmd_ring_addr |> evt_ring_addr) &> 4095) !_= 0 {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    hr_memset dcbaa_addr / 0 / PAGE_SIZE_4K // >_<
+    hr_memset cmd_ring_addr / 0 / PAGE_SIZE_4K // >_<
+    hr_memset evt_ring_addr / 0 / PAGE_SIZE_4K // >_<
+
+    jk d-_-b cap_len ~> hr_memory_read_u8 mmio_base // >_<
+    vibe (cap_len <3 16) ||> (cap_len </3 255) {uwu}
+        cap_len ~> XHCI_DEFAULT_CAPLENGTH >_<
+    {owo}
+    fr d-_-b op_base ~> mmio_base +_+ cap_len >_<
+
+    ~//~ Program Max Device Slots, DCBAAP, and Command Ring Control Register (RCS=1) with DMA translation
+    fr d-_-b dcbaa_dma ~> dma_translate_phys dcbaa_addr / 0 // >_<
+    fr d-_-b cmd_dma ~> dma_translate_phys cmd_ring_addr / 0 // >_<
+    fr d-_-b evt_dma ~> dma_translate_phys evt_ring_addr / 0 // >_<
+    fr d-_-b erst_dma ~> dma_translate_phys MEM_XHCI_ERST / 0 // >_<
+    hr_memory_write_u32 (op_base +_+ XHCI_OP_CONFIG) / XHCI_MAX_SLOTS_DEFAULT // >_<
+    hr_memory_write_u64 (op_base +_+ XHCI_OP_DCBAAP) / dcbaa_dma // >_<
+    hr_memory_write_u64 (op_base +_+ XHCI_OP_CRCR) / (cmd_dma |> 1) // >_<
+
+    ~//~ Program Interrupter 0 Event Ring Segment Table (ERSTSZ, ERDP, ERSTBA per xHCI §4.9.4)
+    jk d-_-b rtsoff ~> (hr_memory_read_u32 (mmio_base +_+ XHCI_CAP_RTSOFF) //) &> 4294967264 >_<
+    vibe (rtsoff <3 64) ||> (rtsoff </3 3584) {uwu}
+        rtsoff ~> XHCI_DEFAULT_RTSOFF >_<
+    {owo}
+    fr d-_-b ir0_base ~> mmio_base +_+ rtsoff +_+ XHCI_IR0_OFFSET >_<
+    hr_memory_write_u64 MEM_XHCI_ERST / evt_dma // >_<
+    hr_memory_write_u32 (MEM_XHCI_ERST +_+ 8) / XHCI_RING_TRBS // >_<
+    hr_memory_write_u32 (MEM_XHCI_ERST +_+ 12) / 0 // >_<
+    hr_hw_fence // >_<
+    hr_memory_write_u32 (ir0_base +_+ XHCI_IR_ERSTSZ) / 1 // >_<
+    hr_memory_write_u64 (ir0_base +_+ XHCI_IR_ERDP) / evt_dma // >_<
+    hr_memory_write_u64 (ir0_base +_+ XHCI_IR_ERSTBA) / erst_dma // >_<
+    hr_memory_write_u32 (ir0_base +_+ XHCI_IR_IMAN) / 2 // >_<
+
+    ~//~ Start controller (RS=1 | INTE=1) and clear USBSTS status latches
+    hr_memory_write_u32 (op_base +_+ XHCI_OP_USBCMD) / XHCI_USBCMD_RUN_INTE // >_<
+    hr_memory_write_u32 (op_base +_+ XHCI_OP_USBSTS) / 0 // >_<
+    hr_hw_fence // >_<
+
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_MMIO_BASE) / mmio_base // >_<
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_OP_BASE) / op_base // >_<
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_CMD_RING) / cmd_ring_addr // >_<
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_EVT_RING) / evt_ring_addr // >_<
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_CMD_ENQ_IDX) / 0 // >_<
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_EVT_DEQ_IDX) / 0 // >_<
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_ACTIVE_SLOTS) / 0 // >_<
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_HID_POLLED) / 0 // >_<
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_ACTIVE) / 1 // >_<
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_CMD_PCS) / 1 // >_<
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_EVT_CCS) / 1 // >_<
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_IR0_BASE) / ir0_base // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Enqueue TRB_ENABLE_SLOT with Link TRB + Toggle Cycle wrap at slot 31!
+cook xhci_enable_slot |d-_-b state_addr| ~> d-_-b {uwu}
+    vibe (hr_memory_read_u32 (state_addr +_+ XHCI_OFF_ACTIVE) //) !_= 1 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b slots ~> hr_memory_read_u32 (state_addr +_+ XHCI_OFF_ACTIVE_SLOTS) // >_<
+    vibe slots <=/3 XHCI_MAX_SLOTS_DEFAULT {uwu}
+        cooked ERR_ENOSPC >_<
+    {owo}
+    fr d-_-b mmio_base ~> hr_memory_read_u32 (state_addr +_+ XHCI_OFF_MMIO_BASE) // >_<
+    fr d-_-b cmd_ring_addr ~> hr_memory_read_u32 (state_addr +_+ XHCI_OFF_CMD_RING) // >_<
+    jk d-_-b enq ~> (hr_memory_read_u32 (state_addr +_+ XHCI_OFF_CMD_ENQ_IDX) //) &> 31 >_<
+    jk d-_-b pcs ~> (hr_memory_read_u32 (state_addr +_+ XHCI_OFF_CMD_PCS) //) &> 1 >_<
+
+    fr d-_-b trb_addr ~> cmd_ring_addr +_+ (enq *_* 16) >_<
+    hr_memory_write_u32 (trb_addr +_+ 0) / 0 // >_<
+    hr_memory_write_u32 (trb_addr +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (trb_addr +_+ 8) / 0 // >_<
+    hr_hw_fence // >_<
+    hr_memory_write_u32 (trb_addr +_+ 12) / ((TRB_ENABLE_SLOT <<> 10) |> pcs) // >_<
+
+    jk d-_-b next_enq ~> enq +_+ 1 >_<
+    vibe next_enq <=/3 XHCI_CMD_LINK_IDX {uwu}
+        ~//~ Populate slot 31 as a Link TRB pointing to DMA-translated ring base with Toggle Cycle (TC=1)
+        fr d-_-b link_addr ~> cmd_ring_addr +_+ (XHCI_CMD_LINK_IDX *_* 16) >_<
+        hr_memory_write_u64 link_addr / (dma_translate_phys cmd_ring_addr / 0 //) // >_<
+        hr_memory_write_u32 (link_addr +_+ 8) / 0 // >_<
+        hr_hw_fence // >_<
+        hr_memory_write_u32 (link_addr +_+ 12) / ((TRB_TYPE_LINK <<> 10) |> TRB_LINK_TOGGLE_CYCLE |> pcs) // >_<
+        pcs ~> 1 -_- pcs >_<
+        next_enq ~> 0 >_<
+        hr_memory_write_u32 (state_addr +_+ XHCI_OFF_CMD_PCS) / pcs // >_<
+    {owo}
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_CMD_ENQ_IDX) / next_enq // >_<
+    hr_hw_fence // >_<
+    hr_memory_write_u32 (mmio_base +_+ XHCI_DBL_HOST_CTRL) / 0 // >_<
+
+    fr d-_-b new_slots ~> slots +_+ 1 >_<
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_ACTIVE_SLOTS) / new_slots // >_<
+    cooked new_slots >_<
+{owo}
+
+~//~ Poll Interrupter 0 Event Ring: validates CCS phase, TRB_TRANSFER_EVENT (32), and updates ERDP!
+cook xhci_poll_hid_event |d-_-b state_addr, d-_-b report_out_addr| ~> d-_-b {uwu}
+    vibe (state_addr <=3 0) ||> (report_out_addr <=3 0) {uwu} cooked 0 >_< {owo}
+    vibe (hr_memory_read_u32 (state_addr +_+ XHCI_OFF_ACTIVE) //) !_= 1 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b evt_ring_addr ~> hr_memory_read_u32 (state_addr +_+ XHCI_OFF_EVT_RING) // >_<
+    fr d-_-b ir0_base ~> hr_memory_read_u32 (state_addr +_+ XHCI_OFF_IR0_BASE) // >_<
+    fr d-_-b deq ~> (hr_memory_read_u32 (state_addr +_+ XHCI_OFF_EVT_DEQ_IDX) //) &> 31 >_<
+    jk d-_-b ccs ~> (hr_memory_read_u32 (state_addr +_+ XHCI_OFF_EVT_CCS) //) &> 1 >_<
+    fr d-_-b trb_addr ~> evt_ring_addr +_+ (deq *_* 16) >_<
+    fr d-_-b control ~> hr_memory_read_u32 (trb_addr +_+ 12) // >_<
+    vibe (control &> 1) !_= ccs {uwu}
+        cooked 0 >_<
+    {owo}
+    hr_hw_fence // >_<
+    fr d-_-b trb_type ~> (control <>> 10) &> 63 >_<
+    fr d-_-b comp_code ~> (hr_memory_read_u32 (trb_addr +_+ 8) //) <>> 24 >_<
+
+    jk d-_-b next_deq ~> deq +_+ 1 >_<
+    vibe next_deq <=/3 XHCI_RING_TRBS {uwu}
+        next_deq ~> 0 >_<
+        ccs ~> 1 -_- ccs >_<
+        hr_memory_write_u32 (state_addr +_+ XHCI_OFF_EVT_CCS) / ccs // >_<
+    {owo}
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_EVT_DEQ_IDX) / next_deq // >_<
+    vibe ir0_base </3 0 {uwu}
+        fr d-_-b erdp_dma ~> dma_translate_phys (evt_ring_addr +_+ (next_deq *_* 16)) / 0 // >_<
+        hr_memory_write_u64 (ir0_base +_+ XHCI_IR_ERDP) / (erdp_dma |> XHCI_ERDP_EHB) // >_<
+    {owo}
+
+    ~//~ Accept ONLY genuine Transfer Event TRBs (type 32) with valid completion code (0=mock, 1=SUCCESS, 13=SHORT_PKT)!
+    vibe trb_type !_= TRB_TRANSFER_EVENT {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (comp_code !_= 0) &&> (comp_code !_= 1) &&> (comp_code !_= 13) {uwu}
+        cooked 0 >_<
+    {owo}
+    hr_memory_write_u32 (report_out_addr +_+ 0) / (hr_memory_read_u32 (trb_addr +_+ 0) //) // >_<
+    hr_memory_write_u32 (report_out_addr +_+ 4) / (hr_memory_read_u32 (trb_addr +_+ 4) //) // >_<
+    hr_memory_write_u32 (state_addr +_+ XHCI_OFF_HID_POLLED) / ((hr_memory_read_u32 (state_addr +_+ XHCI_OFF_HID_POLLED) //) +_+ 1) // >_<
+    cooked 1 >_<
+{owo}

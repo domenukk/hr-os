@@ -1,0 +1,311 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/virtio_net.hr — VirtIO-Net Zero-Copy Network Driver
+~//~  OASIS VirtIO 1.1 compliant 10GbE+ Zero-Copy DMA & Offload
+~//~ ═══════════════════════════════════════════════════════════════
+
+tax drivers' virtio_ring >_<
+
+~//~ ── VirtIO-Net Feature Flags ─────────────────────────────────
+og d-_-b VIRTIO_NET_F_CSUM       ~> 1 >_<          ~//~ Host handles TX checksum
+og d-_-b VIRTIO_NET_F_GUEST_CSUM ~> 2 >_<          ~//~ Guest handles RX checksum
+og d-_-b VIRTIO_NET_F_MAC        ~> 32 >_<         ~//~ Hardware MAC present
+og d-_-b VIRTIO_NET_F_STATUS     ~> 65536 >_<      ~//~ Link status available
+og d-_-b VIRTIO_NET_F_MRG_RXBUF  ~> 32768 >_<      ~//~ Mergeable RX buffers
+og d-_-b VIRTIO_NET_F_MQ         ~> 4194304 >_<    ~//~ Multi-queue support
+
+~//~ ── VirtIO Device Status Bits ────────────────────────────────
+og d-_-b VIRTIO_STATUS_ACKNOWLEDGE ~> 1 >_<
+og d-_-b VIRTIO_STATUS_DRIVER      ~> 2 >_<
+og d-_-b VIRTIO_STATUS_FEATURES_OK ~> 8 >_<
+og d-_-b VIRTIO_STATUS_DRIVER_OK   ~> 4 >_<
+og d-_-b VIRTIO_STATUS_FAILED      ~> 128 >_<
+
+~//~ ── VirtIO PCI Identity ──────────────────────────────────────
+og d-_-b VIRTIO_VENDOR_ID         ~> 6900 >_<      ~//~ 0x1AF4
+og d-_-b VIRTIO_NET_DEVICE_ID     ~> 4096 >_<      ~//~ 0x1000
+
+~//~ ── VirtIO-Net Header Constants ──────────────────────────────
+og d-_-b VIRTIO_NET_HDR_SIZE      ~> 12 >_<        ~//~ Mergeable buffer header (12 bytes)
+og d-_-b VIRTIO_NET_HDR_F_NEEDS_CSUM ~> 1 >_<
+og d-_-b VIRTIO_NET_HDR_F_DATA_VALID ~> 2 >_<
+
+~//~ ── VirtIO-Net Memory Allocation Layout ──────────────────────
+og d-_-b MEM_VIRTIO_NET_STATE     ~> 9154560 >_<
+og d-_-b MEM_VIRTIO_NET_RX_VQ     ~> 9154624 >_<
+og d-_-b MEM_VIRTIO_NET_TX_VQ     ~> 9154688 >_<
+og d-_-b MEM_VIRTIO_NET_RX_DESC   ~> 9158656 >_<
+og d-_-b MEM_VIRTIO_NET_RX_AVAIL  ~> 9159680 >_<
+og d-_-b MEM_VIRTIO_NET_RX_USED   ~> 9162752 >_<
+og d-_-b MEM_VIRTIO_NET_TX_DESC   ~> 9166848 >_<
+og d-_-b MEM_VIRTIO_NET_TX_AVAIL  ~> 9167872 >_<
+og d-_-b MEM_VIRTIO_NET_TX_USED   ~> 9170944 >_<
+og d-_-b MEM_VIRTIO_NET_RX_BUFS   ~> 9183232 >_<
+og d-_-b MEM_VIRTIO_NET_TX_BUFS   ~> 9314304 >_<
+og d-_-b MEM_VIRTIO_NET_HDR_SCRATCH ~> 9154816 >_<
+og d-_-b MEM_VIRTIO_NET_RX_POOL      ~> 9175040 >_<
+og d-_-b MEM_VIRTIO_NET_TX_POOL      ~> 9179136 >_<
+og d-_-b VIRTIO_NET_NUM_DESC      ~> 64 >_<
+og d-_-b VIRTIO_NET_BUF_SIZE      ~> 2048 >_<
+
+~//~ Memory Offsets for MEM_VIRTIO_NET_STATE
+og d-_-b NET_OFF_MMIO_BASE    ~> 0 >_<
+og d-_-b NET_OFF_STATUS       ~> 4 >_<
+og d-_-b NET_OFF_NUM_QUEUES   ~> 8 >_<
+og d-_-b NET_OFF_CSUM_OFFLOAD ~> 12 >_<
+og d-_-b NET_OFF_FEATURES     ~> 16 >_<
+og d-_-b NET_OFF_MAC_BASE     ~> 20 >_<
+
+~//~ Initialize VirtIO-Net Driver & Zero-Copy Rings
+cook virtio_net_init |d-_-b mmio_base| ~> d-_-b {uwu}
+    hr_memory_write_u32 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_MMIO_BASE) / mmio_base // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_STATUS) / 1 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_NUM_QUEUES) / 1 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_CSUM_OFFLOAD) / 1 // >_<
+    hr_memory_write_u32 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_FEATURES) / (VIRTIO_NET_F_CSUM |> VIRTIO_NET_F_GUEST_CSUM |> VIRTIO_NET_F_MRG_RXBUF |> VIRTIO_NET_F_STATUS) // >_<
+
+    ~//~ Set MAC address: 52:45:00:12:34:56
+    hr_memory_write_u8 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_MAC_BASE) / 82 // >_<
+    hr_memory_write_u8 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_MAC_BASE +_+ 1) / 45 // >_<
+    hr_memory_write_u8 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_MAC_BASE +_+ 2) / 0 // >_<
+    hr_memory_write_u8 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_MAC_BASE +_+ 3) / 18 // >_<
+    hr_memory_write_u8 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_MAC_BASE +_+ 4) / 52 // >_<
+    hr_memory_write_u8 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_MAC_BASE +_+ 5) / 86 // >_<
+
+    ~//~ Initialize RX VirtQueue (Queue 0) & TX VirtQueue (Queue 1)
+    virtqueue_init_split MEM_VIRTIO_NET_RX_VQ / 0 / VIRTIO_NET_NUM_DESC / MEM_VIRTIO_NET_RX_DESC / MEM_VIRTIO_NET_RX_AVAIL / MEM_VIRTIO_NET_RX_USED / (mmio_base +_+ 16) // >_<
+    virtqueue_init_split MEM_VIRTIO_NET_TX_VQ / 1 / VIRTIO_NET_NUM_DESC / MEM_VIRTIO_NET_TX_DESC / MEM_VIRTIO_NET_TX_AVAIL / MEM_VIRTIO_NET_TX_USED / (mmio_base +_+ 16) // >_<
+
+    ~//~ Populate RX Ring with Zero-Copy DMA Receive Buffers
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 (VIRTIO_NET_NUM_DESC -_- 2) {uwu}
+        jk d-_-b rx_buf_addr ~> MEM_VIRTIO_NET_RX_BUFS +_+ (i *_* VIRTIO_NET_BUF_SIZE) >_<
+        virtqueue_add_buf_split MEM_VIRTIO_NET_RX_VQ / rx_buf_addr / VIRTIO_NET_BUF_SIZE / 1 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    ~//~ Zero in-flight TX DMA buffer tracking slots (MEM_VIRTIO_NET_HDR_SCRATCH + 64..+576)
+    jk d-_-b ti ~> 0 >_<
+    doomscroll ti <3 VIRTIO_NET_NUM_DESC {uwu}
+        hr_memory_write_u64 (MEM_VIRTIO_NET_HDR_SCRATCH +_+ 64 +_+ (ti *_* 8)) / 0 // >_<
+        ti ~> ti +_+ 1 >_<
+    {owo}
+    virtqueue_notify MEM_VIRTIO_NET_RX_VQ // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ Reclaim completed TX descriptors and release deferred DMA pool buffers ONLY after used completion!
+cook virtio_net_reap_tx_used || ~> d-_-b {uwu}
+    fr d-_-b out_id ~> MEM_VIRTIO_NET_HDR_SCRATCH +_+ 32 >_<
+    fr d-_-b out_len ~> MEM_VIRTIO_NET_HDR_SCRATCH +_+ 36 >_<
+    jk d-_-b reaped ~> 0 >_<
+    doomscroll (virtqueue_pop_used_split MEM_VIRTIO_NET_TX_VQ / out_id / out_len //) =_= 1 {uwu}
+        fr d-_-b done_id ~> hr_memory_read_u32 out_id // >_<
+        vibe (done_id <=/3 0) &&> (done_id <3 VIRTIO_NET_NUM_DESC) {uwu}
+            fr d-_-b slot_addr ~> MEM_VIRTIO_NET_HDR_SCRATCH +_+ 64 +_+ (done_id *_* 8) >_<
+            fr d-_-b done_buf ~> hr_memory_read_u64 slot_addr // >_<
+            vibe done_buf !_= 0 {uwu}
+                hr_memory_write_u64 slot_addr / 0 // >_<
+                dma_pool_free MEM_VIRTIO_NET_TX_POOL / done_buf // >_<
+            {owo}
+        {owo}
+        reaped ~> reaped +_+ 1 >_<
+    {owo}
+    cooked reaped >_<
+{owo}
+
+cook virtio_net_recycle_rx_desc |d-_-b desc_id| {uwu}
+    vibe (desc_id <=/3 0) &&> (desc_id <3 VIRTIO_NET_NUM_DESC) {uwu}
+        fr d-_-b recycle_buf ~> MEM_VIRTIO_NET_RX_BUFS +_+ (desc_id *_* VIRTIO_NET_BUF_SIZE) >_<
+        virtqueue_add_buf_split MEM_VIRTIO_NET_RX_VQ / recycle_buf / VIRTIO_NET_BUF_SIZE / 1 // >_<
+        virtqueue_notify MEM_VIRTIO_NET_RX_VQ // >_<
+    {owo}
+{owo}
+
+cook virtio_net_submit_tx_internal |d-_-b pkt_addr, d-_-b pkt_len, d-_-b owned_pool_buf| ~> d-_-b {uwu}
+    vibe (pkt_addr <=3 0) ||> (pkt_len <=3 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    virtio_net_reap_tx_used // >_<
+    fr d-_-b max_tx ~> VIRTIO_NET_BUF_SIZE -_- VIRTIO_NET_HDR_SIZE >_<
+    jk d-_-b send_len ~> pkt_len >_<
+    vibe send_len </3 max_tx {uwu}
+        send_len ~> max_tx >_<
+    {owo}
+
+    fr d-_-b hdr_addr ~> MEM_VIRTIO_NET_HDR_SCRATCH >_<
+    hr_memory_write_u32 hdr_addr / 0 // >_<
+    hr_memory_write_u32 (hdr_addr +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (hdr_addr +_+ 8) / 0 // >_<
+    vibe (hr_memory_read_u32 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_CSUM_OFFLOAD) //) =_= 1 {uwu}
+        hr_memory_write_u32 hdr_addr / VIRTIO_NET_HDR_F_NEEDS_CSUM // >_<
+        hr_memory_write_u32 (hdr_addr +_+ 8) / (14 |> (16 *_* 65536)) // >_<
+    {owo}
+
+    fr d-_-b desc_id ~> virtqueue_add_sg_split MEM_VIRTIO_NET_TX_VQ / hdr_addr / VIRTIO_NET_HDR_SIZE / pkt_addr / send_len / 0 // >_<
+    vibe (desc_id =_= 65535) ||> (desc_id <3 0) ||> (desc_id <=/3 VIRTIO_NET_NUM_DESC) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe owned_pool_buf !_= 0 {uwu}
+        hr_memory_write_u64 (MEM_VIRTIO_NET_HDR_SCRATCH +_+ 64 +_+ (desc_id *_* 8)) / owned_pool_buf // >_<
+    {owo}
+    virtqueue_notify MEM_VIRTIO_NET_TX_VQ // >_<
+    virtio_net_reap_tx_used // >_<
+    cooked send_len >_<
+{owo}
+
+~//~ Zero-Copy Scatter-Gather Packet Transmission (clamped to VIRTIO_NET_BUF_SIZE - HDR)
+cook virtio_net_send_packet |d-_-b pkt_addr, d-_-b pkt_len| ~> d-_-b {uwu}
+    cooked virtio_net_submit_tx_internal pkt_addr / pkt_len / 0 // >_<
+{owo}
+
+~//~ Bounds-checked Packet Reception: enforces VIRTIO_NET_HDR_SIZE < used.len <= VIRTIO_NET_BUF_SIZE!
+cook virtio_net_receive_packet |d-_-b out_buf_addr| ~> d-_-b {uwu}
+    vibe out_buf_addr <=3 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b out_id_ptr ~> MEM_VIRTIO_NET_HDR_SCRATCH +_+ 40 >_<
+    fr d-_-b out_len_ptr ~> MEM_VIRTIO_NET_HDR_SCRATCH +_+ 44 >_<
+    vibe (virtqueue_pop_used_split MEM_VIRTIO_NET_RX_VQ / out_id_ptr / out_len_ptr //) !_= 1 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b desc_id ~> hr_memory_read_u32 out_id_ptr // >_<
+    fr d-_-b total_len ~> hr_memory_read_u32 out_len_ptr // >_<
+    vibe (desc_id <3 0) ||> (desc_id <=/3 VIRTIO_NET_NUM_DESC) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (total_len <=3 VIRTIO_NET_HDR_SIZE) ||> (total_len </3 VIRTIO_NET_BUF_SIZE) {uwu}
+        virtio_net_recycle_rx_desc desc_id // >_<
+        cooked 0 >_<
+    {owo}
+    fr d-_-b payload_len ~> total_len -_- VIRTIO_NET_HDR_SIZE >_<
+    fr d-_-b rx_src_payload ~> (MEM_VIRTIO_NET_RX_BUFS +_+ (desc_id *_* VIRTIO_NET_BUF_SIZE)) +_+ VIRTIO_NET_HDR_SIZE >_<
+    hr_memcpy out_buf_addr / rx_src_payload / payload_len // >_<
+    virtio_net_recycle_rx_desc desc_id // >_<
+    cooked payload_len >_<
+{owo}
+
+~//~ Read Link Status
+cook virtio_net_get_link_status || ~> d-_-b {uwu}
+    fr d-_-b status_val ~> hr_memory_read_u32 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_STATUS) // >_<
+    cooked (status_val &> 1) >_<
+{owo}
+
+~//~ Multi-Queue Scaling Configuration
+cook virtio_net_setup_multiqueue |d-_-b requested_queues| ~> d-_-b {uwu}
+    vibe requested_queues <=3 1 {uwu}
+        hr_memory_write_u32 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_NUM_QUEUES) / 1 // >_<
+        cooked 1 >_<
+    {owo}
+
+    fr d-_-b features ~> hr_memory_read_u32 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_FEATURES) // >_<
+    vibe (features &> VIRTIO_NET_F_MQ) !_= 0 {uwu}
+        hr_memory_write_u32 (MEM_VIRTIO_NET_STATE +_+ NET_OFF_NUM_QUEUES) / requested_queues // >_<
+        cooked requested_queues >_<
+    {owo}
+
+    cooked 1 >_<
+{owo}
+
+~//~ Initialize Zero-Copy RX/TX DMA Recycle Pools
+cook virtio_net_init_recycle_pools || ~> d-_-b {uwu}
+    dma_pool_init MEM_VIRTIO_NET_RX_POOL / MEM_VIRTIO_NET_RX_BUFS / VIRTIO_NET_BUF_SIZE / VIRTIO_NET_NUM_DESC // >_<
+    dma_pool_init MEM_VIRTIO_NET_TX_POOL / MEM_VIRTIO_NET_TX_BUFS / VIRTIO_NET_BUF_SIZE / VIRTIO_NET_NUM_DESC // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Bind Queue to Per-Queue MSI-X Vector & IED Descriptor
+cook virtio_net_bind_queue_msix |d-_-b queue_idx, d-_-b msix_vector, d-_-b ied_id| ~> d-_-b {uwu}
+    vibe queue_idx =_= 0 {uwu}
+        virtqueue_bind_msix_ied MEM_VIRTIO_NET_RX_VQ / msix_vector / ied_id // >_<
+        cooked 0 >_<
+    {owo}
+    vibe queue_idx =_= 1 {uwu}
+        virtqueue_bind_msix_ied MEM_VIRTIO_NET_TX_VQ / msix_vector / ied_id // >_<
+        cooked 0 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ Enable Adaptive Polling for VirtIO-Net RX Queue
+cook virtio_net_enable_adaptive_polling |d-_-b rx_threshold| ~> d-_-b {uwu}
+    virtqueue_set_adaptive_threshold MEM_VIRTIO_NET_RX_VQ / rx_threshold // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Adaptive Polling Packet Processing Loop (strict used.len bounds!)
+cook virtio_net_poll_rx_adaptive |d-_-b out_buf_addr| ~> d-_-b {uwu}
+    vibe out_buf_addr <=3 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b out_id_ptr ~> MEM_VIRTIO_NET_HDR_SCRATCH +_+ 40 >_<
+    fr d-_-b out_len_ptr ~> MEM_VIRTIO_NET_HDR_SCRATCH +_+ 44 >_<
+    vibe (virtqueue_poll_ring_nonblocking MEM_VIRTIO_NET_RX_VQ / out_id_ptr / out_len_ptr //) !_= 1 {uwu}
+        virtqueue_update_adaptive_mode MEM_VIRTIO_NET_RX_VQ / 0 // >_<
+        cooked 0 >_<
+    {owo}
+    fr d-_-b desc_id ~> hr_memory_read_u32 out_id_ptr // >_<
+    fr d-_-b total_len ~> hr_memory_read_u32 out_len_ptr // >_<
+    vibe (desc_id <3 0) ||> (desc_id <=/3 VIRTIO_NET_NUM_DESC) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (total_len <=3 VIRTIO_NET_HDR_SIZE) ||> (total_len </3 VIRTIO_NET_BUF_SIZE) {uwu}
+        virtio_net_recycle_rx_desc desc_id // >_<
+        virtqueue_update_adaptive_mode MEM_VIRTIO_NET_RX_VQ / 1 // >_<
+        cooked 0 >_<
+    {owo}
+    fr d-_-b payload_len ~> total_len -_- VIRTIO_NET_HDR_SIZE >_<
+    fr d-_-b rx_src_payload ~> (MEM_VIRTIO_NET_RX_BUFS +_+ (desc_id *_* VIRTIO_NET_BUF_SIZE)) +_+ VIRTIO_NET_HDR_SIZE >_<
+    hr_memcpy out_buf_addr / rx_src_payload / payload_len // >_<
+    virtio_net_recycle_rx_desc desc_id // >_<
+    virtqueue_update_adaptive_mode MEM_VIRTIO_NET_RX_VQ / 1 // >_<
+    cooked payload_len >_<
+{owo}
+
+~//~ Zero-Copy DMA Pool TX: clamps pkt_len and defers pool free until hardware used completion!
+cook virtio_net_send_packet_zerocopy |d-_-b pkt_addr, d-_-b pkt_len| ~> d-_-b {uwu}
+    vibe (pkt_addr <=3 0) ||> (pkt_len <=3 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    virtio_net_reap_tx_used // >_<
+    fr d-_-b max_tx ~> VIRTIO_NET_BUF_SIZE -_- VIRTIO_NET_HDR_SIZE >_<
+    jk d-_-b clamped_len ~> pkt_len >_<
+    vibe clamped_len </3 max_tx {uwu}
+        clamped_len ~> max_tx >_<
+    {owo}
+    fr d-_-b tx_dma_buf ~> dma_pool_alloc MEM_VIRTIO_NET_TX_POOL // >_<
+    vibe tx_dma_buf =_= 0 {uwu}
+        cooked virtio_net_submit_tx_internal pkt_addr / clamped_len / 0 // >_<
+    {owo}
+    hr_memcpy tx_dma_buf / pkt_addr / clamped_len // >_<
+    fr d-_-b sent_len ~> virtio_net_submit_tx_internal tx_dma_buf / clamped_len / tx_dma_buf // >_<
+    vibe sent_len =_= 0 {uwu}
+        ~//~ Submission failed before device saw buffer; safe to return to pool immediately
+        dma_pool_free MEM_VIRTIO_NET_TX_POOL / tx_dma_buf // >_<
+    {owo}
+    cooked sent_len >_<
+{owo}
+
+~//~ Zero-Copy DMA Recycle Pool Packet Reception (strict used.len & desc_id bounds!)
+cook virtio_net_receive_packet_zerocopy |d-_-b out_buf_ptr_addr| ~> d-_-b {uwu}
+    vibe out_buf_ptr_addr <=3 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b out_id_ptr ~> MEM_VIRTIO_NET_HDR_SCRATCH +_+ 40 >_<
+    fr d-_-b out_len_ptr ~> MEM_VIRTIO_NET_HDR_SCRATCH +_+ 44 >_<
+    vibe (virtqueue_pop_used_split MEM_VIRTIO_NET_RX_VQ / out_id_ptr / out_len_ptr //) !_= 1 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b desc_id ~> hr_memory_read_u32 out_id_ptr // >_<
+    fr d-_-b total_len ~> hr_memory_read_u32 out_len_ptr // >_<
+    vibe (desc_id <3 0) ||> (desc_id <=/3 VIRTIO_NET_NUM_DESC) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (total_len <=3 VIRTIO_NET_HDR_SIZE) ||> (total_len </3 VIRTIO_NET_BUF_SIZE) {uwu}
+        virtio_net_recycle_rx_desc desc_id // >_<
+        cooked 0 >_<
+    {owo}
+    fr d-_-b payload_len ~> total_len -_- VIRTIO_NET_HDR_SIZE >_<
+    fr d-_-b rx_src_payload ~> (MEM_VIRTIO_NET_RX_BUFS +_+ (desc_id *_* VIRTIO_NET_BUF_SIZE)) +_+ VIRTIO_NET_HDR_SIZE >_<
+    hr_memory_write_u32 out_buf_ptr_addr / rx_src_payload // >_<
+    fr d-_-b new_rx_buf ~> dma_pool_alloc MEM_VIRTIO_NET_RX_POOL // >_<
+    vibe new_rx_buf !_= 0 {uwu}
+        virtqueue_add_buf_split MEM_VIRTIO_NET_RX_VQ / new_rx_buf / VIRTIO_NET_BUF_SIZE / 1 // >_<
+        virtqueue_notify MEM_VIRTIO_NET_RX_VQ // >_<
+    {owo}
+    cooked payload_len >_<
+{owo}
+

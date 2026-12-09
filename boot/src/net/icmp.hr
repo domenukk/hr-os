@@ -1,0 +1,189 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  net/icmp.hr — ICMP protocol handler for HR-OS
+~//~  Handles ping (echo request/reply) with proper struct parsing.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ No imports needed — all dependencies (constants, ffi, e1000)
+~//~ are imported at the root level (main.hr) before this module.
+
+~//~ ── ICMP type constants ─────────────────────────────────────────
+og d-_-b ICMP_TYPE_ECHO_REPLY   ~> 0 >_<
+og d-_-b ICMP_TYPE_DEST_UNREACH ~> 3 >_<
+og d-_-b ICMP_TYPE_ECHO_REQ     ~> 8 >_<
+og d-_-b ICMP_TYPE_TIME_EXCEED  ~> 11 >_<
+
+~//~ ── Parse ICMP header fields ────────────────────────────────────
+
+cook icmp_get_type |d-_-b icmp_buf| ~> d-_-b {uwu}
+    cooked hr_memory_read_u8 icmp_buf // >_<
+{owo}
+
+cook icmp_get_code |d-_-b icmp_buf| ~> d-_-b {uwu}
+    fr d-_-b addr ~> icmp_buf +_+ 1 >_<
+    cooked hr_memory_read_u8 addr // >_<
+{owo}
+
+cook icmp_get_checksum |d-_-b icmp_buf| ~> d-_-b {uwu}
+    fr d-_-b hi_addr ~> icmp_buf +_+ 2 >_<
+    fr d-_-b hi ~> hr_memory_read_u8 hi_addr // >_<
+    fr d-_-b lo_addr ~> icmp_buf +_+ 3 >_<
+    fr d-_-b lo ~> hr_memory_read_u8 lo_addr // >_<
+    cooked (hi <<> 8) |> lo >_<
+{owo}
+
+cook icmp_get_identifier |d-_-b icmp_buf| ~> d-_-b {uwu}
+    fr d-_-b hi_addr ~> icmp_buf +_+ 4 >_<
+    fr d-_-b hi ~> hr_memory_read_u8 hi_addr // >_<
+    fr d-_-b lo_addr ~> icmp_buf +_+ 5 >_<
+    fr d-_-b lo ~> hr_memory_read_u8 lo_addr // >_<
+    cooked (hi <<> 8) |> lo >_<
+{owo}
+
+cook icmp_get_sequence |d-_-b icmp_buf| ~> d-_-b {uwu}
+    fr d-_-b hi_addr ~> icmp_buf +_+ 6 >_<
+    fr d-_-b hi ~> hr_memory_read_u8 hi_addr // >_<
+    fr d-_-b lo_addr ~> icmp_buf +_+ 7 >_<
+    fr d-_-b lo ~> hr_memory_read_u8 lo_addr // >_<
+    cooked (hi <<> 8) |> lo >_<
+{owo}
+
+~//~ ── Send ICMP echo reply ──────────────────────────────────────
+cook icmp_send_reply |d-_-b pkt, d-_-b icmp_buf, d-_-b icmp_len, SerialPort serial| {uwu}
+    vibe (icmp_len <3 8) ||> (icmp_len </3 1480) {uwu}
+        cooked >_<
+    {owo}
+    serial's println {{[ICMP] Echo Request -> sending Echo Reply}} // >_<
+
+    fr d-_-b ip_buf ~> pkt +_+ ETH_HEADER_SIZE >_<
+    fr d-_-b sip0 ~> ip_get_src ip_buf / 0 // >_<
+    fr d-_-b sip1 ~> ip_get_src ip_buf / 1 // >_<
+    fr d-_-b sip2 ~> ip_get_src ip_buf / 2 // >_<
+    fr d-_-b sip3 ~> ip_get_src ip_buf / 3 // >_<
+
+    ~//~ Build reply in scratch buffer
+    jk d-_-b reply ~> NET_PKT_SCRATCH +_+ 1024 >_<
+
+    ~//~ Read source MAC for Ethernet reply
+    fr d-_-b rm0 ~> eth_get_src_mac pkt / 0 // >_<
+    fr d-_-b rm1 ~> eth_get_src_mac pkt / 1 // >_<
+    fr d-_-b rm2 ~> eth_get_src_mac pkt / 2 // >_<
+    fr d-_-b rm3 ~> eth_get_src_mac pkt / 3 // >_<
+    fr d-_-b rm4 ~> eth_get_src_mac pkt / 4 // >_<
+    fr d-_-b rm5 ~> eth_get_src_mac pkt / 5 // >_<
+
+    ~//~ Write Ethernet header
+    eth_write_header reply / rm0 / rm1 / rm2 / rm3 / rm4 / rm5 / ETH_TYPE_IPV4 // >_<
+
+    ~//~ Write IPv4 header with ICMP protocol
+    fr d-_-b ip_start ~> reply +_+ ETH_HEADER_SIZE >_<
+    ip_write_header ip_start / IP_PROTO_ICMP / icmp_len / sip0 / sip1 / sip2 / sip3 // >_<
+
+    ~//~ Write ICMP header — type 0 (echo reply), code 0
+    fr d-_-b icmp_start ~> ip_start +_+ IP_HEADER_SIZE >_<
+    hr_memory_write_u8 icmp_start / ICMP_TYPE_ECHO_REPLY // >_<
+    fr d-_-b ic1 ~> icmp_start +_+ 1 >_<
+    hr_memory_write_u8 ic1 / 0 // >_<
+
+    ~//~ Checksum placeholder = 0
+    fr d-_-b ic2 ~> icmp_start +_+ 2 >_<
+    hr_memory_write_u8 ic2 / 0 // >_<
+    fr d-_-b ic3 ~> icmp_start +_+ 3 >_<
+    hr_memory_write_u8 ic3 / 0 // >_<
+
+    ~//~ Copy identifier, sequence, and payload data from request
+    jk d-_-b copy_idx ~> 4 >_<
+    doomscroll copy_idx <3 icmp_len {uwu}
+        fr d-_-b src_addr ~> icmp_buf +_+ copy_idx >_<
+        fr d-_-b byte_val ~> hr_memory_read_u8 src_addr // >_<
+        fr d-_-b dst_addr ~> icmp_start +_+ copy_idx >_<
+        hr_memory_write_u8 dst_addr / byte_val // >_<
+        copy_idx ~> copy_idx +_+ 1 >_<
+    {owo}
+
+    ~//~ Compute ICMP checksum
+    fr d-_-b cksum ~> ip_checksum icmp_start / icmp_len // >_<
+    fr d-_-b ick_hi ~> (cksum <>> 8) &> 255 >_<
+    fr d-_-b ick_lo ~> cksum &> 255 >_<
+    hr_memory_write_u8 ic2 / ick_hi // >_<
+    hr_memory_write_u8 ic3 / ick_lo // >_<
+
+    ~//~ Log sequence number
+    fr d-_-b seq ~> icmp_get_sequence icmp_buf // >_<
+    serial's print {{[ICMP] Reply seq=}} // >_<
+    serial's print_num seq // >_<
+    serial's println {{ sent}} // >_<
+
+    ~//~ Send the packet
+    fr d-_-b total ~> ETH_HEADER_SIZE +_+ IP_HEADER_SIZE +_+ icmp_len >_<
+    e1000_send reply / total // >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  ICMP DISPATCH — main entry point from the network stack
+~//~ ═══════════════════════════════════════════════════════════════
+
+cook icmp_handle |d-_-b pkt, d-_-b pkt_len, SerialPort serial| {uwu}
+    vibe pkt_len <3 (ETH_HEADER_SIZE +_+ IP_HEADER_SIZE +_+ 4) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b ip_buf ~> pkt +_+ ETH_HEADER_SIZE >_<
+    fr d-_-b ver_ihl ~> hr_memory_read_u8 ip_buf // >_<
+    fr d-_-b ip_ver ~> (ver_ihl <>> 4) &> 15 >_<
+    fr d-_-b ip_hdr_len ~> (ver_ihl &> 15) *_* 4 >_<
+    fr d-_-b ip_total ~> ip_get_total_len ip_buf // >_<
+    vibe (ip_ver !_= 4) ||> (ip_hdr_len <3 IP_HEADER_SIZE) ||> (ip_total <3 (ip_hdr_len +_+ 4)) ||> ((ETH_HEADER_SIZE +_+ ip_total) </3 pkt_len) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b icmp_buf ~> ip_buf +_+ ip_hdr_len >_<
+    fr d-_-b icmp_len ~> ip_total -_- ip_hdr_len >_<
+    vibe icmp_len </3 1480 {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b rx_ck ~> icmp_get_checksum icmp_buf // >_<
+    vibe (rx_ck !_= 0) &&> ((ip_checksum icmp_buf / icmp_len //) !_= 0) {uwu}
+        cooked >_<
+    {owo}
+
+    fr d-_-b msg_type ~> icmp_get_type icmp_buf // >_<
+
+    vibe msg_type =_= ICMP_TYPE_ECHO_REQ {uwu}
+        fr d-_-b sip0 ~> ip_get_src ip_buf / 0 // >_<
+        ~//~ Anti-Smurf: refuse to reply to zero or multicast/broadcast source IPs
+        vibe (icmp_len <3 8) ||> (sip0 =_= 0) ||> (sip0 <=/3 224) {uwu}
+            cooked >_<
+        {owo}
+        icmp_send_reply pkt / icmp_buf / icmp_len / serial // >_<
+        cooked >_<
+    {owo}
+
+    vibe msg_type =_= ICMP_TYPE_ECHO_REPLY {uwu}
+        vibe icmp_len <3 8 {uwu}
+            cooked >_<
+        {owo}
+        fr d-_-b seq ~> icmp_get_sequence icmp_buf // >_<
+        fr d-_-b ident ~> icmp_get_identifier icmp_buf // >_<
+        serial's print {{[ICMP] Echo Reply received, seq=}} // >_<
+        serial's print_num seq // >_<
+        serial's print {{ id=}} // >_<
+        serial's print_num ident // >_<
+        serial's newline // >_<
+        cooked >_<
+    {owo}
+
+    vibe msg_type =_= ICMP_TYPE_DEST_UNREACH {uwu}
+        fr d-_-b code ~> icmp_get_code icmp_buf // >_<
+        serial's print {{[ICMP] Destination Unreachable, code=}} // >_<
+        serial's print_num code // >_<
+        serial's newline // >_<
+        cooked >_<
+    {owo}
+
+    vibe msg_type =_= ICMP_TYPE_TIME_EXCEED {uwu}
+        serial's println {{[ICMP] Time Exceeded}} // >_<
+        cooked >_<
+    {owo}
+
+    serial's print {{[ICMP] Unknown type: }} // >_<
+    serial's print_num msg_type // >_<
+    serial's newline // >_<
+{owo}

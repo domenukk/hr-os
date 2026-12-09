@@ -1,0 +1,899 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  FS-03: Write-Ahead Logging (WAL / Journaling) Engine
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b EXFAT_WAL_MAX_SECTORS   ~> 128 >_<
+og d-_-b EXFAT_WAL_MAX_ENTRIES   ~> 124 >_<
+og d-_-b EXFAT_WAL_MAX_LBA       ~> 2147483647 >_<
+og d-_-b EXFAT_WAL_OFF_FLAGS     ~> 20 >_<
+og d-_-b EXFAT_WAL_OFF_HDR_CRC   ~> 24 >_<
+og d-_-b EXFAT_WAL_OFF_STRICT    ~> 28 >_<
+og d-_-b EXFAT_WAL_FLAG_CRC32    ~> 1 >_<
+og d-_-b EXFAT_WAL_CRC32_POLY    ~> 3988292384 >_< ~//~ 0xEDB88320 (IEEE 802.3 reflected)
+
+~//~ ── Feed one byte into IEEE 802.3 CRC32 accumulator ─────────────
+cook exfat_wal_crc32_byte |d-_-b crc_in, d-_-b byte_val| ~> d-_-b {uwu}
+    jk d-_-b crc ~> (crc_in ^> (byte_val &> 255)) &> 4294967295 >_<
+    jk d-_-b bit ~> 0 >_<
+    doomscroll bit <3 8 {uwu}
+        vibe (crc &> 1) !_= 0 {uwu}
+            crc ~> ((crc <>> 1) ^> EXFAT_WAL_CRC32_POLY) &> 4294967295 >_<
+        {owo} mid {uwu}
+            crc ~> (crc <>> 1) &> 4294967295 >_<
+        {owo}
+        bit ~> bit +_+ 1 >_<
+    {owo}
+    cooked crc >_<
+{owo}
+
+cook exfat_wal_crc32_u32 |d-_-b crc_in, d-_-b val| ~> d-_-b {uwu}
+    jk d-_-b c ~> exfat_wal_crc32_byte crc_in / (val &> 255) // >_<
+    c ~> exfat_wal_crc32_byte c / ((val <>> 8) &> 255) // >_<
+    c ~> exfat_wal_crc32_byte c / ((val <>> 16) &> 255) // >_<
+    cooked exfat_wal_crc32_byte c / ((val <>> 24) &> 255) // >_<
+{owo}
+
+~//~ ── Compute IEEE 802.3 CRC32 over WAL entry header + payload (non-zero canonical) ────
+cook exfat_wal_entry_crc32 |d-_-b lba, d-_-b scnt, d-_-b dlen, d-_-b payload_addr| ~> d-_-b {uwu}
+    jk d-_-b crc ~> 4294967295 >_<
+    crc ~> exfat_wal_crc32_u32 crc / lba // >_<
+    crc ~> exfat_wal_crc32_u32 crc / scnt // >_<
+    crc ~> exfat_wal_crc32_u32 crc / dlen // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 dlen {uwu}
+        crc ~> exfat_wal_crc32_byte crc / (hr_memory_read_u8 (payload_addr +_+ i) //) // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    fr d-_-b crc_res ~> (crc ^> 4294967295) &> 4294967295 >_<
+    vibe crc_res =_= 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked crc_res >_<
+{owo}
+
+cook exfat_wal_header_crc32 |d-_-b tx_id, d-_-b entry_count, d-_-b end_off| ~> d-_-b {uwu}
+    jk d-_-b crc ~> 4294967295 >_<
+    crc ~> exfat_wal_crc32_u32 crc / EXFAT_WAL_MAGIC // >_<
+    crc ~> exfat_wal_crc32_u32 crc / tx_id // >_<
+    crc ~> exfat_wal_crc32_u32 crc / entry_count // >_<
+    crc ~> exfat_wal_crc32_u32 crc / end_off // >_<
+    fr d-_-b crc_res ~> (crc ^> 4294967295) &> 4294967295 >_<
+    vibe crc_res =_= 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked crc_res >_<
+{owo}
+
+~//~ ── Configure reserved on-disk WAL region for crash-persistent commit ──
+cook exfat_wal_set_disk_region |d-_-b base_lba, d-_-b sector_count| ~> d-_-b {uwu}
+    vibe (base_lba <=3 0) ||> (sector_count <3 2) ||> (sector_count </3 EXFAT_WAL_MAX_SECTORS) {uwu}
+        hr_memory_write_u32 (MEM_EXFAT_META +_+ 64) / 0 // >_<
+        hr_memory_write_u32 (MEM_EXFAT_META +_+ 68) / 0 // >_<
+        cooked (0 -_- 22) >_<
+    {owo}
+    hr_memory_write_u32 (MEM_EXFAT_META +_+ 64) / base_lba // >_<
+    hr_memory_write_u32 (MEM_EXFAT_META +_+ 68) / sector_count // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Flush sealed WAL buffer to reserved on-disk journal sectors (payload then header) ──
+cook exfat_wal_flush_disk |d-_-b end_off| ~> d-_-b {uwu}
+    fr d-_-b wal_lba ~> hr_memory_read_u32 (MEM_EXFAT_META +_+ 64) // >_<
+    fr d-_-b wal_cap ~> hr_memory_read_u32 (MEM_EXFAT_META +_+ 68) // >_<
+    vibe (wal_lba <=3 0) ||> (wal_cap <3 2) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b total_secs ~> (end_off +_+ EXFAT_SECTOR_SIZE -_- 1) /_/ EXFAT_SECTOR_SIZE >_<
+    vibe (total_secs <=3 0) ||> (total_secs </3 wal_cap) {uwu}
+        cooked (0 -_- 28) >_<
+    {owo}
+    vibe total_secs </3 1 {uwu}
+        fr d-_-b body_rc ~> blk_write_sectors (wal_lba +_+ 1) / (MEM_EXFAT_WAL +_+ EXFAT_SECTOR_SIZE) / (total_secs -_- 1) // >_<
+        vibe body_rc <3 0 {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+    {owo}
+    fr d-_-b hdr_rc ~> blk_write_sector wal_lba / MEM_EXFAT_WAL // >_<
+    vibe hdr_rc <3 0 {uwu}
+        cooked (0 -_- 5) >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook exfat_wal_clear_disk_header || {uwu}
+    fr d-_-b wal_lba ~> hr_memory_read_u32 (MEM_EXFAT_META +_+ 64) // >_<
+    fr d-_-b wal_cap ~> hr_memory_read_u32 (MEM_EXFAT_META +_+ 68) // >_<
+    vibe (wal_lba </3 0) &&> (wal_cap <=/3 2) {uwu}
+        blk_write_sector wal_lba / MEM_EXFAT_WAL // >_<
+    {owo}
+{owo}
+
+cook exfat_wal_load_disk_if_present || ~> d-_-b {uwu}
+    fr d-_-b wal_lba ~> hr_memory_read_u32 (MEM_EXFAT_META +_+ 64) // >_<
+    fr d-_-b wal_cap ~> hr_memory_read_u32 (MEM_EXFAT_META +_+ 68) // >_<
+    vibe (wal_lba <=3 0) ||> (wal_cap <3 2) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (blk_read_sector wal_lba / MEM_EXFAT_WAL //) !_= 0 {uwu}
+        cooked (0 -_- 5) >_<
+    {owo}
+    vibe (hr_memory_read_u32 MEM_EXFAT_WAL //) !_= EXFAT_WAL_MAGIC {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b end_off ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 16) // >_<
+    fr d-_-b total_secs ~> (end_off +_+ EXFAT_SECTOR_SIZE -_- 1) /_/ EXFAT_SECTOR_SIZE >_<
+    vibe (end_off <3 EXFAT_WAL_HEADER_SIZE) ||> (end_off </3 EXFAT_WAL_SIZE) ||> (total_secs </3 wal_cap) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe total_secs </3 1 {uwu}
+        vibe (blk_read_sectors (wal_lba +_+ 1) / (MEM_EXFAT_WAL +_+ EXFAT_SECTOR_SIZE) / (total_secs -_- 1) //) !_= 0 {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+    {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ ── Reset WAL header to clean idle state (and checkpoint on-disk header) ──
+cook exfat_wal_reset_idle || {uwu}
+    hr_memory_write_u32 (MEM_EXFAT_WAL +_+ 4) / EXFAT_WAL_STATE_IDLE // >_<
+    hr_memory_write_u32 (MEM_EXFAT_WAL +_+ 12) / 0 // >_<
+    hr_memory_write_u32 (MEM_EXFAT_WAL +_+ 16) / EXFAT_WAL_HEADER_SIZE // >_<
+    hr_memory_write_u32 (MEM_EXFAT_WAL +_+ EXFAT_WAL_OFF_FLAGS) / 0 // >_<
+    hr_memory_write_u32 (MEM_EXFAT_WAL +_+ EXFAT_WAL_OFF_HDR_CRC) / 0 // >_<
+    exfat_wal_clear_disk_header // >_<
+{owo}
+
+~//~ ── Invalidate corrupted WAL header and abort replay ────────────
+cook exfat_wal_invalidate || ~> d-_-b {uwu}
+    hr_memory_write_u32 MEM_EXFAT_WAL / 0 // >_<
+    exfat_wal_reset_idle // >_<
+    cooked (0 -_- 5) >_<
+{owo}
+
+~//~ ── Dry-run validate bounds and mandatory CRC32 of all journal entries ────
+cook exfat_wal_validate_entries |d-_-b entry_count| ~> d-_-b {uwu}
+    vibe (entry_count <3 0) ||> (entry_count </3 EXFAT_WAL_MAX_ENTRIES) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b hdr_end_off ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 16) // >_<
+    jk d-_-b cur_off ~> EXFAT_WAL_HEADER_SIZE >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 entry_count {uwu}
+        vibe (cur_off <3 EXFAT_WAL_HEADER_SIZE) ||> ((cur_off +_+ EXFAT_WAL_ENTRY_HEADER_SIZE) </3 EXFAT_WAL_SIZE) {uwu}
+            cooked (0 -_- 22) >_<
+        {owo}
+        fr d-_-b entry_addr ~> MEM_EXFAT_WAL +_+ cur_off >_<
+        fr d-_-b lba ~> hr_memory_read_u32 entry_addr // >_<
+        fr d-_-b scnt ~> hr_memory_read_u32 (entry_addr +_+ 4) // >_<
+        fr d-_-b dlen ~> hr_memory_read_u32 (entry_addr +_+ 8) // >_<
+        fr d-_-b stored_crc ~> (hr_memory_read_u32 (entry_addr +_+ 12) //) &> 4294967295 >_<
+        vibe (lba <3 0) ||> (lba </3 EXFAT_WAL_MAX_LBA) ||> (scnt <=3 0) ||> (scnt </3 EXFAT_WAL_MAX_SECTORS) {uwu}
+            cooked (0 -_- 22) >_<
+        {owo}
+        vibe (dlen !_= (scnt *_* EXFAT_SECTOR_SIZE)) ||> ((cur_off +_+ EXFAT_WAL_ENTRY_HEADER_SIZE +_+ dlen) </3 EXFAT_WAL_SIZE) {uwu}
+            cooked (0 -_- 22) >_<
+        {owo}
+        ~//~ Mandatory non-zero IEEE 802.3 CRC32 verification on EVERY WAL entry
+        vibe stored_crc =_= 0 {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+        fr d-_-b payload_addr ~> entry_addr +_+ EXFAT_WAL_ENTRY_HEADER_SIZE >_<
+        fr d-_-b calc_crc ~> exfat_wal_entry_crc32 lba / scnt / dlen / payload_addr // >_<
+        vibe calc_crc !_= stored_crc {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+        cur_off ~> cur_off +_+ EXFAT_WAL_ENTRY_HEADER_SIZE +_+ dlen >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    vibe hdr_end_off !_= cur_off {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Replay pre-validated journal entries to disk ────────────────
+cook exfat_wal_replay_validated |d-_-b entry_count| ~> d-_-b {uwu}
+    jk d-_-b cur_off ~> EXFAT_WAL_HEADER_SIZE >_<
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b replayed ~> 0 >_<
+    doomscroll i <3 entry_count {uwu}
+        vibe (cur_off <3 EXFAT_WAL_HEADER_SIZE) ||> ((cur_off +_+ EXFAT_WAL_ENTRY_HEADER_SIZE) </3 EXFAT_WAL_SIZE) {uwu}
+            cooked exfat_wal_invalidate // >_<
+        {owo}
+        fr d-_-b entry_addr ~> MEM_EXFAT_WAL +_+ cur_off >_<
+        fr d-_-b lba ~> hr_memory_read_u32 entry_addr // >_<
+        fr d-_-b scnt ~> hr_memory_read_u32 (entry_addr +_+ 4) // >_<
+        fr d-_-b dlen ~> hr_memory_read_u32 (entry_addr +_+ 8) // >_<
+        vibe (lba <3 0) ||> (lba </3 EXFAT_WAL_MAX_LBA) ||> (scnt <=3 0) ||> (scnt </3 EXFAT_WAL_MAX_SECTORS) ||> (dlen !_= (scnt *_* EXFAT_SECTOR_SIZE)) ||> ((cur_off +_+ EXFAT_WAL_ENTRY_HEADER_SIZE +_+ dlen) </3 EXFAT_WAL_SIZE) {uwu}
+            cooked exfat_wal_invalidate // >_<
+        {owo}
+        fr d-_-b payload_addr ~> entry_addr +_+ EXFAT_WAL_ENTRY_HEADER_SIZE >_<
+        fr d-_-b wr_rc ~> blk_write_sectors lba / payload_addr / scnt // >_<
+        vibe wr_rc <3 0 {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+        replayed ~> replayed +_+ 1 >_<
+        cur_off ~> cur_off +_+ EXFAT_WAL_ENTRY_HEADER_SIZE +_+ dlen >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked replayed >_<
+{owo}
+
+~//~ ── Begin a Write-Ahead Logging transaction ────────────────────
+cook exfat_journal_begin || ~> d-_-b {uwu}
+    fr d-_-b prev_tx ~> hr_memory_read_u32 MEM_EXFAT_WAL +_+ 8 // >_<
+    fr d-_-b new_tx ~> prev_tx +_+ 1 >_<
+    hr_memory_write_u32 MEM_EXFAT_WAL / EXFAT_WAL_MAGIC // >_<
+    hr_memory_write_u32 MEM_EXFAT_WAL +_+ 4 / EXFAT_WAL_STATE_LOGGING // >_<
+    hr_memory_write_u32 MEM_EXFAT_WAL +_+ 8 / new_tx // >_<
+    hr_memory_write_u32 MEM_EXFAT_WAL +_+ 12 / 0 // >_<
+    hr_memory_write_u32 MEM_EXFAT_WAL +_+ 16 / EXFAT_WAL_HEADER_SIZE // >_<
+    hr_memory_write_u32 (MEM_EXFAT_WAL +_+ EXFAT_WAL_OFF_FLAGS) / EXFAT_WAL_FLAG_CRC32 // >_<
+    hr_memory_write_u32 (MEM_EXFAT_WAL +_+ EXFAT_WAL_OFF_HDR_CRC) / 0 // >_<
+    cooked new_tx >_<
+{owo}
+
+~//~ ── Write a block entry to the active journal (with CRC32) ─────
+cook exfat_journal_write |d-_-b target_lba, d-_-b buf_addr, d-_-b sector_count| ~> d-_-b {uwu}
+    vibe (target_lba <3 0) ||> (target_lba </3 EXFAT_WAL_MAX_LBA) ||> (buf_addr <=3 0) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe (sector_count <=3 0) ||> (sector_count </3 EXFAT_WAL_MAX_SECTORS) {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+    fr d-_-b magic ~> hr_memory_read_u32 MEM_EXFAT_WAL // >_<
+    vibe magic !_= EXFAT_WAL_MAGIC {uwu}
+        exfat_journal_begin // >_<
+    {owo}
+    fr d-_-b state ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 4) // >_<
+    vibe state !_= EXFAT_WAL_STATE_LOGGING {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b cnt ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 12) // >_<
+    vibe (cnt <3 0) ||> (cnt <=/3 EXFAT_WAL_MAX_ENTRIES) {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+    fr d-_-b data_len ~> sector_count *_* EXFAT_SECTOR_SIZE >_<
+    fr d-_-b req_size ~> EXFAT_WAL_ENTRY_HEADER_SIZE +_+ data_len >_<
+    fr d-_-b cur_off ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 16) // >_<
+    vibe (cur_off <3 EXFAT_WAL_HEADER_SIZE) ||> ((cur_off +_+ EXFAT_WAL_ENTRY_HEADER_SIZE) </3 EXFAT_WAL_SIZE) ||> ((cur_off +_+ req_size) </3 EXFAT_WAL_SIZE) {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+
+    fr d-_-b entry_addr ~> MEM_EXFAT_WAL +_+ cur_off >_<
+    fr d-_-b payload_addr ~> entry_addr +_+ EXFAT_WAL_ENTRY_HEADER_SIZE >_<
+    hr_memory_write_u32 entry_addr / target_lba // >_<
+    hr_memory_write_u32 (entry_addr +_+ 4) / sector_count // >_<
+    hr_memory_write_u32 (entry_addr +_+ 8) / data_len // >_<
+    hr_memcpy payload_addr / buf_addr / data_len // >_<
+    fr d-_-b entry_crc ~> exfat_wal_entry_crc32 target_lba / sector_count / data_len / payload_addr // >_<
+    hr_memory_write_u32 (entry_addr +_+ 12) / entry_crc // >_<
+
+    hr_memory_write_u32 (MEM_EXFAT_WAL +_+ 12) / (cnt +_+ 1) // >_<
+    hr_memory_write_u32 (MEM_EXFAT_WAL +_+ 16) / (cur_off +_+ req_size) // >_<
+
+    cooked 0 >_<
+{owo}
+
+~//~ ── Abort an uncommitted STATE_LOGGING transaction cleanly ──────
+cook exfat_journal_abort || ~> d-_-b {uwu}
+    exfat_wal_reset_idle // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Seal WAL header into STATE_COMMITTED with verified CRC32 ───
+cook exfat_journal_seal || ~> d-_-b {uwu}
+    vibe (hr_memory_read_u32 MEM_EXFAT_WAL //) !_= EXFAT_WAL_MAGIC {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b state ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 4) // >_<
+    vibe state =_= EXFAT_WAL_STATE_COMMITTED {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe state !_= EXFAT_WAL_STATE_LOGGING {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b entry_count ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 12) // >_<
+    vibe (exfat_wal_validate_entries entry_count //) <3 0 {uwu}
+        cooked exfat_wal_invalidate // >_<
+    {owo}
+    fr d-_-b tx_id ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 8) // >_<
+    fr d-_-b end_off ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 16) // >_<
+    fr d-_-b hcrc ~> exfat_wal_header_crc32 tx_id / entry_count / end_off // >_<
+    hr_memory_write_u32 (MEM_EXFAT_WAL +_+ EXFAT_WAL_OFF_HDR_CRC) / hcrc // >_<
+    hr_memory_write_u32 (MEM_EXFAT_WAL +_+ 4) / EXFAT_WAL_STATE_COMMITTED // >_<
+    fr d-_-b fl_rc ~> exfat_wal_flush_disk end_off // >_<
+    vibe fl_rc <3 0 {uwu}
+        cooked fl_rc >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Commit active journal transaction (flush WAL to disk, replay, checkpoint) ──
+cook exfat_journal_commit || ~> d-_-b {uwu}
+    fr d-_-b magic ~> hr_memory_read_u32 MEM_EXFAT_WAL // >_<
+    vibe magic !_= EXFAT_WAL_MAGIC {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b state ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 4) // >_<
+    vibe state =_= EXFAT_WAL_STATE_IDLE {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (state !_= EXFAT_WAL_STATE_LOGGING) &&> (state !_= EXFAT_WAL_STATE_COMMITTED) {uwu}
+        cooked exfat_wal_invalidate // >_<
+    {owo}
+
+    fr d-_-b entry_count ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 12) // >_<
+    vibe (exfat_wal_validate_entries entry_count //) <3 0 {uwu}
+        cooked exfat_wal_invalidate // >_<
+    {owo}
+
+    fr d-_-b tx_id ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 8) // >_<
+    fr d-_-b end_off ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 16) // >_<
+    vibe state =_= EXFAT_WAL_STATE_COMMITTED {uwu}
+        fr d-_-b shcrc ~> (hr_memory_read_u32 (MEM_EXFAT_WAL +_+ EXFAT_WAL_OFF_HDR_CRC) //) &> 4294967295 >_<
+        vibe (shcrc =_= 0) ||> ((exfat_wal_header_crc32 tx_id / entry_count / end_off //) !_= shcrc) {uwu}
+            cooked exfat_wal_invalidate // >_<
+        {owo}
+    {owo} mid {uwu}
+        hr_memory_write_u32 (MEM_EXFAT_WAL +_+ EXFAT_WAL_OFF_HDR_CRC) / (exfat_wal_header_crc32 tx_id / entry_count / end_off //) // >_<
+        hr_memory_write_u32 (MEM_EXFAT_WAL +_+ 4) / EXFAT_WAL_STATE_COMMITTED // >_<
+    {owo}
+
+    fr d-_-b fl_rc ~> exfat_wal_flush_disk end_off // >_<
+    vibe fl_rc <3 0 {uwu}
+        cooked fl_rc >_<
+    {owo}
+
+    fr d-_-b replayed ~> exfat_wal_replay_validated entry_count // >_<
+    vibe replayed <3 0 {uwu}
+        cooked replayed >_<
+    {owo}
+
+    exfat_wal_reset_idle // >_<
+    exfat_lru_invalidate // >_<
+
+    cooked 0 >_<
+{owo}
+
+~//~ ── Crash recovery: replays ONLY CRC32-verified STATE_COMMITTED transactions ──
+cook exfat_journal_recover_committed || ~> d-_-b {uwu}
+    vibe (hr_memory_read_u32 MEM_EXFAT_WAL //) !_= EXFAT_WAL_MAGIC {uwu}
+        fr d-_-b disk_ld ~> exfat_wal_load_disk_if_present // >_<
+        vibe disk_ld <3 0 {uwu}
+            cooked exfat_wal_invalidate // >_<
+        {owo}
+        vibe disk_ld =_= 0 {uwu}
+            cooked 0 >_<
+        {owo}
+    {owo}
+    fr d-_-b state ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 4) // >_<
+    vibe state =_= EXFAT_WAL_STATE_IDLE {uwu}
+        fr d-_-b disk_ld2 ~> exfat_wal_load_disk_if_present // >_<
+        vibe disk_ld2 <3 0 {uwu}
+            cooked exfat_wal_invalidate // >_<
+        {owo}
+        fr d-_-b state2 ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 4) // >_<
+        vibe (disk_ld2 =_= 0) ||> (state2 =_= EXFAT_WAL_STATE_IDLE) {uwu}
+            cooked 0 >_<
+        {owo}
+    {owo}
+    fr d-_-b eff_state ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 4) // >_<
+    ~//~ Never replay uncommitted STATE_LOGGING transactions! If corrupted, return -EIO; else roll back cleanly.
+    vibe eff_state =_= EXFAT_WAL_STATE_LOGGING {uwu}
+        fr d-_-b log_cnt ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 12) // >_<
+        vibe (exfat_wal_validate_entries log_cnt //) <3 0 {uwu}
+            cooked exfat_wal_invalidate // >_<
+        {owo}
+        exfat_wal_reset_idle // >_<
+        cooked 0 >_<
+    {owo}
+    vibe eff_state !_= EXFAT_WAL_STATE_COMMITTED {uwu}
+        cooked exfat_wal_invalidate // >_<
+    {owo}
+    fr d-_-b tx_id ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 8) // >_<
+    fr d-_-b entry_count ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 12) // >_<
+    fr d-_-b end_off ~> hr_memory_read_u32 (MEM_EXFAT_WAL +_+ 16) // >_<
+    fr d-_-b stored_hcrc ~> (hr_memory_read_u32 (MEM_EXFAT_WAL +_+ EXFAT_WAL_OFF_HDR_CRC) //) &> 4294967295 >_<
+    ~//~ Mandatory non-zero header CRC32 verification
+    vibe (stored_hcrc =_= 0) ||> ((exfat_wal_header_crc32 tx_id / entry_count / end_off //) !_= stored_hcrc) {uwu}
+        cooked exfat_wal_invalidate // >_<
+    {owo}
+    vibe (exfat_wal_validate_entries entry_count //) <3 0 {uwu}
+        cooked exfat_wal_invalidate // >_<
+    {owo}
+    vibe entry_count =_= 0 {uwu}
+        exfat_wal_reset_idle // >_<
+        cooked 0 >_<
+    {owo}
+    fr d-_-b replayed ~> exfat_wal_replay_validated entry_count // >_<
+    vibe replayed <3 0 {uwu}
+        cooked replayed >_<
+    {owo}
+    exfat_wal_reset_idle // >_<
+    exfat_lru_invalidate // >_<
+    cooked replayed >_<
+{owo}
+
+~//~ ── Recover journal transactions (strictly committed + CRC32-verified only) ──
+cook exfat_journal_recover || ~> d-_-b {uwu}
+    cooked exfat_journal_recover_committed // >_<
+{owo}
+
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  ExFAT Microkernel Buffer Cache Engine (O(1) Hash + LRU)
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Compute O(1) hash index for sector ─────────────────────────
+cook exfat_bcache_hash_idx |d-_-b sector| ~> d-_-b {uwu}
+    fr d-_-b s_shift ~> sector <>> 5 >_<
+    fr d-_-b xor_val ~> sector ^> s_shift >_<
+    cooked xor_val &> 63 >_<
+{owo}
+
+~//~ ── Insert slot into O(1) hash bucket ──────────────────────────
+cook exfat_bcache_hash_insert |d-_-b sector, d-_-b slot| ~> d-_-b {uwu}
+    fr d-_-b hidx ~> exfat_bcache_hash_idx sector // >_<
+    fr d-_-b old_head ~> hr_memory_read_u32 MEM_EXFAT_BCACHE_HASH +_+ (hidx *_* 4) // >_<
+    fr d-_-b slot_meta ~> MEM_EXFAT_BCACHE_META +_+ (slot *_* BCACHE_SLOT_META_SIZE) >_<
+    hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_HASH_NEXT / old_head // >_<
+    hr_memory_write_u32 MEM_EXFAT_BCACHE_HASH +_+ (hidx *_* 4) / slot // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Remove slot from O(1) hash bucket ──────────────────────────
+cook exfat_bcache_hash_remove |d-_-b sector| ~> d-_-b {uwu}
+    fr d-_-b hidx ~> exfat_bcache_hash_idx sector // >_<
+    jk d-_-b curr ~> hr_memory_read_u32 MEM_EXFAT_BCACHE_HASH +_+ (hidx *_* 4) // >_<
+    jk d-_-b prev ~> 0 -_- 1 >_<
+    doomscroll curr <=/3 0 &&> curr <3 EXFAT_BCACHE_SLOTS {uwu}
+        fr d-_-b c_meta ~> MEM_EXFAT_BCACHE_META +_+ (curr *_* BCACHE_SLOT_META_SIZE) >_<
+        fr d-_-b c_sec ~> hr_memory_read_u32 c_meta +_+ BCACHE_OFF_SECTOR // >_<
+        fr d-_-b c_next ~> hr_memory_read_u32 c_meta +_+ BCACHE_OFF_HASH_NEXT // >_<
+        vibe c_sec =_= sector {uwu}
+            vibe prev <3 0 ||> prev <=/3 EXFAT_BCACHE_SLOTS ||> prev =_= 4294967295 ||> prev =_= (0 -_- 1) {uwu}
+                hr_memory_write_u32 MEM_EXFAT_BCACHE_HASH +_+ (hidx *_* 4) / c_next // >_<
+            {owo}
+            mid {uwu}
+                fr d-_-b p_meta ~> MEM_EXFAT_BCACHE_META +_+ (prev *_* BCACHE_SLOT_META_SIZE) >_<
+                hr_memory_write_u32 p_meta +_+ BCACHE_OFF_HASH_NEXT / c_next // >_<
+            {owo}
+            hr_memory_write_u32 c_meta +_+ BCACHE_OFF_HASH_NEXT / (0 -_- 1) // >_<
+            cooked 0 >_<
+        {owo}
+        prev ~> curr >_<
+        curr ~> c_next >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Touch LRU doubly-linked list (promote to head) ─────────────
+cook exfat_bcache_lru_touch |d-_-b slot| ~> d-_-b {uwu}
+    vibe slot <3 0 ||> slot <=/3 EXFAT_BCACHE_SLOTS ||> slot =_= 4294967295 ||> slot =_= (0 -_- 1) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b head ~> hr_memory_read_u32 MEM_EXFAT_BCACHE_STATS +_+ 24 // >_<
+    vibe head =_= slot {uwu}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b s_meta ~> MEM_EXFAT_BCACHE_META +_+ (slot *_* BCACHE_SLOT_META_SIZE) >_<
+    fr d-_-b prev ~> hr_memory_read_u32 s_meta +_+ BCACHE_OFF_LRU_PREV // >_<
+    fr d-_-b next ~> hr_memory_read_u32 s_meta +_+ BCACHE_OFF_LRU_NEXT // >_<
+    fr d-_-b tail ~> hr_memory_read_u32 MEM_EXFAT_BCACHE_STATS +_+ 28 // >_<
+
+    ~//~ Unlink slot from current position
+    vibe prev <=/3 0 &&> prev <3 EXFAT_BCACHE_SLOTS {uwu}
+        fr d-_-b p_meta ~> MEM_EXFAT_BCACHE_META +_+ (prev *_* BCACHE_SLOT_META_SIZE) >_<
+        hr_memory_write_u32 p_meta +_+ BCACHE_OFF_LRU_NEXT / next // >_<
+    {owo}
+    vibe next <=/3 0 &&> next <3 EXFAT_BCACHE_SLOTS {uwu}
+        fr d-_-b n_meta ~> MEM_EXFAT_BCACHE_META +_+ (next *_* BCACHE_SLOT_META_SIZE) >_<
+        hr_memory_write_u32 n_meta +_+ BCACHE_OFF_LRU_PREV / prev // >_<
+    {owo}
+    vibe tail =_= slot {uwu}
+        hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 28 / prev // >_<
+    {owo}
+
+    ~//~ Link at head (MRU)
+    hr_memory_write_u32 s_meta +_+ BCACHE_OFF_LRU_PREV / (0 -_- 1) // >_<
+    hr_memory_write_u32 s_meta +_+ BCACHE_OFF_LRU_NEXT / head // >_<
+    vibe head <=/3 0 &&> head <3 EXFAT_BCACHE_SLOTS {uwu}
+        fr d-_-b h_meta ~> MEM_EXFAT_BCACHE_META +_+ (head *_* BCACHE_SLOT_META_SIZE) >_<
+        hr_memory_write_u32 h_meta +_+ BCACHE_OFF_LRU_PREV / slot // >_<
+    {owo}
+    hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 24 / slot // >_<
+
+    ~//~ If list was empty (tail == -1 or invalid), set tail to slot
+    fr d-_-b cur_tail ~> hr_memory_read_u32 MEM_EXFAT_BCACHE_STATS +_+ 28 // >_<
+    vibe cur_tail =_= (0 -_- 1) ||> cur_tail =_= 4294967295 ||> cur_tail <3 0 ||> cur_tail <=/3 EXFAT_BCACHE_SLOTS {uwu}
+        hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 28 / slot // >_<
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+~//~ ── Initialize the buffer cache ────────────────────────────────
+cook exfat_bcache_init || ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 EXFAT_BCACHE_SLOTS {uwu}
+        fr d-_-b slot_meta ~> MEM_EXFAT_BCACHE_META +_+ (i *_* BCACHE_SLOT_META_SIZE) >_<
+        hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_VALID / 0 // >_<         ~//~ valid = 0
+        hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_DIRTY / 0 // >_<         ~//~ dirty = 0
+        hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_SECTOR / 0 // >_<        ~//~ sector = 0
+        hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_LAST_USED / 0 // >_<     ~//~ last_used = 0
+        hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_LRU_PREV / (0 -_- 1) // >_< ~//~ lru_prev = -1
+        hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_LRU_NEXT / (0 -_- 1) // >_< ~//~ lru_next = -1
+        hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_HASH_NEXT / (0 -_- 1) // >_< ~//~ hash_next = -1
+        hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_PREFETCH / 0 // >_<      ~//~ prefetch = 0
+        hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_PIN_COUNT / 0 // >_<     ~//~ pin_count = 0
+        i ~> i +_+ 1 >_<
+    {owo}
+    jk d-_-b h ~> 0 >_<
+    doomscroll h <3 64 {uwu}
+        hr_memory_write_u32 MEM_EXFAT_BCACHE_HASH +_+ (h *_* 4) / (0 -_- 1) // >_<
+        h ~> h +_+ 1 >_<
+    {owo}
+    hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS / 0 // >_<     ~//~ read_hits = 0
+    hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 4 / 0 // >_< ~//~ read_misses = 0
+    hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 8 / 0 // >_< ~//~ write_hits = 0
+    hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 12 / 0 // >_< ~//~ flushes = 0
+    hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 16 / 0 // >_< ~//~ prefetch_hits = 0
+    hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 20 / 0 // >_< ~//~ coalesced_writes = 0
+    hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 24 / (0 -_- 1) // >_< ~//~ lru_head = -1
+    hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 28 / (0 -_- 1) // >_< ~//~ lru_tail = -1
+    hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 32 / 0 // >_< ~//~ tick_counter = 0
+    cooked 0 >_<
+{owo}
+
+~//~ ── Lookup sector in buffer cache ──────────────────────────────
+cook exfat_bcache_lookup |d-_-b sector| ~> d-_-b {uwu}
+    fr d-_-b hidx ~> exfat_bcache_hash_idx sector // >_<
+    jk d-_-b curr ~> hr_memory_read_u32 MEM_EXFAT_BCACHE_HASH +_+ (hidx *_* 4) // >_<
+    doomscroll curr <=/3 0 &&> curr <3 EXFAT_BCACHE_SLOTS {uwu}
+        fr d-_-b c_meta ~> MEM_EXFAT_BCACHE_META +_+ (curr *_* BCACHE_SLOT_META_SIZE) >_<
+        fr d-_-b c_valid ~> hr_memory_read_u32 c_meta +_+ BCACHE_OFF_VALID // >_<
+        fr d-_-b c_sec ~> hr_memory_read_u32 c_meta +_+ BCACHE_OFF_SECTOR // >_<
+        vibe c_valid =_= 1 {uwu}
+            vibe c_sec =_= sector {uwu}
+                exfat_bcache_lru_touch curr // >_<
+                cooked curr >_<
+            {owo}
+        {owo}
+        curr ~> hr_memory_read_u32 c_meta +_+ BCACHE_OFF_HASH_NEXT // >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Discard freshly allocated slot after a failed sector read ───
+cook exfat_bcache_discard_slot |d-_-b slot, d-_-b sector| {uwu}
+    exfat_bcache_hash_remove sector // >_<
+    fr d-_-b meta ~> MEM_EXFAT_BCACHE_META +_+ (slot *_* BCACHE_SLOT_META_SIZE) >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_VALID / 0 // >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_DIRTY / 0 // >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_PREFETCH / 0 // >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_PIN_COUNT / 0 // >_<
+{owo}
+
+~//~ ── Normalize non-zero block I/O return code to negative errno ──
+cook exfat_bcache_io_err |d-_-b rc| ~> d-_-b {uwu}
+    vibe rc <3 0 {uwu}
+        cooked rc >_<
+    {owo}
+    cooked (0 -_- 5) >_<
+{owo}
+
+~//~ ── Allocate slot with pin-aware LRU replacement ───────────────
+cook exfat_bcache_alloc_slot |d-_-b sector| ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 EXFAT_BCACHE_SLOTS {uwu}
+        fr d-_-b slot_meta ~> MEM_EXFAT_BCACHE_META +_+ (i *_* BCACHE_SLOT_META_SIZE) >_<
+        fr d-_-b valid ~> hr_memory_read_u32 slot_meta +_+ BCACHE_OFF_VALID // >_<
+        vibe valid =_= 0 {uwu}
+            hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_VALID / 1 // >_<
+            hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_DIRTY / 0 // >_<
+            hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_SECTOR / sector // >_<
+            hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_PREFETCH / 0 // >_<
+            hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_PIN_COUNT / 0 // >_<
+            exfat_bcache_hash_insert sector / i // >_<
+            exfat_bcache_lru_touch i // >_<
+            cooked i >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    ~//~ All slots full: find unpinned victim starting from lru_tail
+    jk d-_-b victim ~> hr_memory_read_u32 MEM_EXFAT_BCACHE_STATS +_+ 28 // >_<
+    doomscroll victim <=/3 0 &&> victim <3 EXFAT_BCACHE_SLOTS {uwu}
+        fr d-_-b v_meta ~> MEM_EXFAT_BCACHE_META +_+ (victim *_* BCACHE_SLOT_META_SIZE) >_<
+        fr d-_-b v_pin ~> hr_memory_read_u32 v_meta +_+ BCACHE_OFF_PIN_COUNT // >_<
+        vibe v_pin =_= 0 {uwu}
+            dip >_<
+        {owo}
+        victim ~> hr_memory_read_u32 v_meta +_+ BCACHE_OFF_LRU_PREV // >_<
+    {owo}
+
+    ~//~ If all slots are pinned, return failure (-1)
+    vibe victim <3 0 ||> victim <=/3 EXFAT_BCACHE_SLOTS ||> victim =_= 4294967295 ||> victim =_= (0 -_- 1) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b victim_meta ~> MEM_EXFAT_BCACHE_META +_+ (victim *_* BCACHE_SLOT_META_SIZE) >_<
+    fr d-_-b v_dirty ~> hr_memory_read_u32 victim_meta +_+ BCACHE_OFF_DIRTY // >_<
+    vibe v_dirty =_= 1 {uwu}
+        fr d-_-b v_sec ~> hr_memory_read_u32 victim_meta +_+ BCACHE_OFF_SECTOR // >_<
+        fr d-_-b v_data ~> MEM_EXFAT_BCACHE_DATA +_+ (victim *_* 512) >_<
+        vibe (blk_write_sector v_sec / v_data //) !_= 0 {uwu}
+            cooked (0 -_- 1) >_<
+        {owo}
+        hr_memory_write_u32 victim_meta +_+ BCACHE_OFF_DIRTY / 0 // >_<
+        fr d-_-b fl_stat ~> hr_memory_read_u32 MEM_EXFAT_BCACHE_STATS +_+ 12 // >_<
+        hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 12 / fl_stat +_+ 1 // >_<
+    {owo}
+
+    fr d-_-b old_sec ~> hr_memory_read_u32 victim_meta +_+ BCACHE_OFF_SECTOR // >_<
+    exfat_bcache_hash_remove old_sec // >_<
+
+    hr_memory_write_u32 victim_meta +_+ BCACHE_OFF_VALID / 1 // >_<
+    hr_memory_write_u32 victim_meta +_+ BCACHE_OFF_DIRTY / 0 // >_<
+    hr_memory_write_u32 victim_meta +_+ BCACHE_OFF_SECTOR / sector // >_<
+    hr_memory_write_u32 victim_meta +_+ BCACHE_OFF_PREFETCH / 0 // >_<
+    hr_memory_write_u32 victim_meta +_+ BCACHE_OFF_PIN_COUNT / 0 // >_<
+    exfat_bcache_hash_insert sector / victim // >_<
+    exfat_bcache_lru_touch victim // >_<
+    cooked victim >_<
+{owo}
+
+~//~ ── Read sector via buffer cache (with read-ahead prefetch) ─────
+cook exfat_bcache_read_sector |d-_-b sector, d-_-b dest_buf| ~> d-_-b {uwu}
+    fr d-_-b slot ~> exfat_bcache_lookup sector // >_<
+    vibe slot !_= (0 -_- 1) {uwu}
+        fr d-_-b r_hits ~> hr_memory_read_u32 MEM_EXFAT_BCACHE_STATS // >_<
+        hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS / r_hits +_+ 1 // >_<
+        fr d-_-b src_data ~> MEM_EXFAT_BCACHE_DATA +_+ (slot *_* 512) >_<
+        hr_memcpy dest_buf / src_data / 512 // >_<
+        cooked 0 >_<
+    {owo}
+    fr d-_-b r_misses ~> hr_memory_read_u32 MEM_EXFAT_BCACHE_STATS +_+ 4 // >_<
+    hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 4 / r_misses +_+ 1 // >_<
+    fr d-_-b new_slot ~> exfat_bcache_alloc_slot sector // >_<
+    vibe new_slot =_= (0 -_- 1) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b data_buf ~> MEM_EXFAT_BCACHE_DATA +_+ (new_slot *_* 512) >_<
+    fr d-_-b rd_rc ~> blk_read_sector sector / data_buf // >_<
+    vibe rd_rc !_= 0 {uwu}
+        exfat_bcache_discard_slot new_slot / sector // >_<
+        cooked exfat_bcache_io_err rd_rc // >_<
+    {owo}
+    fr d-_-b meta ~> MEM_EXFAT_BCACHE_META +_+ (new_slot *_* BCACHE_SLOT_META_SIZE) >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_VALID / 1 // >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_DIRTY / 0 // >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_SECTOR / sector // >_<
+    hr_memcpy dest_buf / data_buf / 512 // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Write sector via buffer cache (writeback) ───────────────────
+cook exfat_bcache_write_sector |d-_-b sector, d-_-b src_buf| ~> d-_-b {uwu}
+    fr d-_-b slot ~> exfat_bcache_lookup sector // >_<
+    jk d-_-b target_slot ~> slot >_<
+    vibe target_slot =_= (0 -_- 1) {uwu}
+        fr d-_-b new_s ~> exfat_bcache_alloc_slot sector // >_<
+        target_slot ~> new_s >_<
+    {owo}
+    vibe target_slot =_= (0 -_- 1) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b data_buf ~> MEM_EXFAT_BCACHE_DATA +_+ (target_slot *_* 512) >_<
+    hr_memcpy data_buf / src_buf / 512 // >_<
+    fr d-_-b meta ~> MEM_EXFAT_BCACHE_META +_+ (target_slot *_* BCACHE_SLOT_META_SIZE) >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_VALID / 1 // >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_DIRTY / 1 // >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_SECTOR / sector // >_<
+    exfat_bcache_lru_touch target_slot // >_<
+    fr d-_-b w_hits ~> hr_memory_read_u32 MEM_EXFAT_BCACHE_STATS +_+ 8 // >_<
+    hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 8 / w_hits +_+ 1 // >_<
+    fr d-_-b dirty_cnt ~> exfat_bcache_get_dirty_count // >_<
+    vibe dirty_cnt </3 15 {uwu}
+        fr d-_-b sync_rc ~> exfat_bcache_sync // >_<
+        vibe sync_rc <3 0 {uwu}
+            cooked sync_rc >_<
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Flush unpinned dirty sectors to disk ───────────────────────
+cook exfat_bcache_sync || ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b flushed ~> 0 >_<
+    jk d-_-b first_err ~> 0 >_<
+    doomscroll i <3 EXFAT_BCACHE_SLOTS {uwu}
+        fr d-_-b slot_meta ~> MEM_EXFAT_BCACHE_META +_+ (i *_* BCACHE_SLOT_META_SIZE) >_<
+        fr d-_-b valid ~> hr_memory_read_u32 slot_meta +_+ BCACHE_OFF_VALID // >_<
+        fr d-_-b dirty ~> hr_memory_read_u32 slot_meta +_+ BCACHE_OFF_DIRTY // >_<
+        fr d-_-b pin ~> hr_memory_read_u32 slot_meta +_+ BCACHE_OFF_PIN_COUNT // >_<
+        vibe valid =_= 1 {uwu}
+            vibe dirty =_= 1 {uwu}
+                vibe pin =_= 0 {uwu}
+                    fr d-_-b sec ~> hr_memory_read_u32 slot_meta +_+ BCACHE_OFF_SECTOR // >_<
+                    fr d-_-b data ~> MEM_EXFAT_BCACHE_DATA +_+ (i *_* 512) >_<
+                    fr d-_-b wr_rc ~> blk_write_sector sec / data // >_<
+                    vibe wr_rc =_= 0 {uwu}
+                        hr_memory_write_u32 slot_meta +_+ BCACHE_OFF_DIRTY / 0 // >_<
+                        flushed ~> flushed +_+ 1 >_<
+                    {owo} mid {uwu}
+                        vibe first_err =_= 0 {uwu}
+                            first_err ~> exfat_bcache_io_err wr_rc // >_<
+                        {owo}
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    vibe first_err <3 0 {uwu}
+        cooked first_err >_<
+    {owo}
+    fr d-_-b fl_stat ~> hr_memory_read_u32 MEM_EXFAT_BCACHE_STATS +_+ 12 // >_<
+    hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 12 / fl_stat +_+ 1 // >_<
+    cooked flushed >_<
+{owo}
+
+~//~ ── Read hits query ─────────────────────────────────────────────
+cook exfat_bcache_get_read_hits || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_EXFAT_BCACHE_STATS // >_<
+{owo}
+
+~//~ ── Dirty sectors count query ───────────────────────────────────
+cook exfat_bcache_get_dirty_count || ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    jk d-_-b count ~> 0 >_<
+    doomscroll i <3 EXFAT_BCACHE_SLOTS {uwu}
+        fr d-_-b slot_meta ~> MEM_EXFAT_BCACHE_META +_+ (i *_* BCACHE_SLOT_META_SIZE) >_<
+        fr d-_-b valid ~> hr_memory_read_u32 slot_meta +_+ BCACHE_OFF_VALID // >_<
+        fr d-_-b dirty ~> hr_memory_read_u32 slot_meta +_+ BCACHE_OFF_DIRTY // >_<
+        vibe valid =_= 1 {uwu}
+            vibe dirty =_= 1 {uwu}
+                count ~> count +_+ 1 >_<
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked count >_<
+{owo}
+
+~//~ ── Prefetch sector asynchronously ──────────────────────────────
+cook exfat_bcache_prefetch_sector |d-_-b sector| ~> d-_-b {uwu}
+    fr d-_-b slot ~> exfat_bcache_lookup sector // >_<
+    vibe slot !_= (0 -_- 1) {uwu}
+        fr d-_-b p_hits ~> hr_memory_read_u32 MEM_EXFAT_BCACHE_STATS +_+ 16 // >_<
+        hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 16 / p_hits +_+ 1 // >_<
+        cooked 0 >_<
+    {owo}
+    fr d-_-b new_slot ~> exfat_bcache_alloc_slot sector // >_<
+    vibe new_slot =_= (0 -_- 1) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b data_buf ~> MEM_EXFAT_BCACHE_DATA +_+ (new_slot *_* 512) >_<
+    fr d-_-b rd_rc ~> blk_read_sector sector / data_buf // >_<
+    vibe rd_rc !_= 0 {uwu}
+        exfat_bcache_discard_slot new_slot / sector // >_<
+        cooked exfat_bcache_io_err rd_rc // >_<
+    {owo}
+    fr d-_-b meta ~> MEM_EXFAT_BCACHE_META +_+ (new_slot *_* BCACHE_SLOT_META_SIZE) >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_VALID / 1 // >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_DIRTY / 0 // >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_SECTOR / sector // >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_PREFETCH / 1 // >_<
+    exfat_bcache_lru_touch new_slot // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ ── Write coalesced sectors contiguous flush ───────────────────
+cook exfat_bcache_write_coalesced || ~> d-_-b {uwu}
+    fr d-_-b coalesced ~> exfat_bcache_sync // >_<
+    vibe coalesced <3 0 {uwu}
+        cooked coalesced >_<
+    {owo}
+    fr d-_-b c_stat ~> hr_memory_read_u32 MEM_EXFAT_BCACHE_STATS +_+ 20 // >_<
+    hr_memory_write_u32 MEM_EXFAT_BCACHE_STATS +_+ 20 / c_stat +_+ coalesced // >_<
+    cooked coalesced >_<
+{owo}
+
+~//~ ── Zero-copy immutable borrow with cache pin ───────────────────
+cook exfat_bcache_borrow |d-_-b sector, &jk BlockLoan out_loan| ~> d-_-b {uwu}
+    fr d-_-b slot ~> exfat_bcache_lookup sector // >_<
+    jk d-_-b target_slot ~> slot >_<
+    vibe target_slot =_= (0 -_- 1) {uwu}
+        target_slot ~> exfat_bcache_alloc_slot sector // >_<
+        vibe target_slot !_= (0 -_- 1) {uwu}
+            fr d-_-b data_buf ~> MEM_EXFAT_BCACHE_DATA +_+ (target_slot *_* 512) >_<
+            fr d-_-b rd_rc ~> blk_read_sector sector / data_buf // >_<
+            vibe rd_rc !_= 0 {uwu}
+                exfat_bcache_discard_slot target_slot / sector // >_<
+                cooked exfat_bcache_io_err rd_rc // >_<
+            {owo}
+        {owo}
+    {owo}
+
+    vibe target_slot =_= (0 -_- 1) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b meta ~> MEM_EXFAT_BCACHE_META +_+ (target_slot *_* BCACHE_SLOT_META_SIZE) >_<
+    fr d-_-b pins ~> hr_memory_read_u32 meta +_+ BCACHE_OFF_PIN_COUNT // >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_PIN_COUNT / (pins +_+ 1) // >_<
+
+    out_loan's slot_idx ~> target_slot >_<
+    out_loan's sector ~> sector >_<
+    out_loan's pin_token ~> pins +_+ 1 >_<
+
+    cooked MEM_EXFAT_BCACHE_DATA +_+ (target_slot *_* 512) >_<
+{owo}
+
+~//~ ── Zero-copy mutable borrow with cache pin & dirty flag ────────
+cook exfat_bcache_borrow_mut |d-_-b sector, &jk BlockLoan out_loan| ~> d-_-b {uwu}
+    fr d-_-b slot ~> exfat_bcache_lookup sector // >_<
+    jk d-_-b target_slot ~> slot >_<
+    vibe target_slot =_= (0 -_- 1) {uwu}
+        target_slot ~> exfat_bcache_alloc_slot sector // >_<
+        vibe target_slot !_= (0 -_- 1) {uwu}
+            fr d-_-b data_buf ~> MEM_EXFAT_BCACHE_DATA +_+ (target_slot *_* 512) >_<
+            fr d-_-b rd_rc ~> blk_read_sector sector / data_buf // >_<
+            vibe rd_rc !_= 0 {uwu}
+                exfat_bcache_discard_slot target_slot / sector // >_<
+                cooked exfat_bcache_io_err rd_rc // >_<
+            {owo}
+        {owo}
+    {owo}
+
+    vibe target_slot =_= (0 -_- 1) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    fr d-_-b meta ~> MEM_EXFAT_BCACHE_META +_+ (target_slot *_* BCACHE_SLOT_META_SIZE) >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_DIRTY / 1 // >_<
+    fr d-_-b pins ~> hr_memory_read_u32 meta +_+ BCACHE_OFF_PIN_COUNT // >_<
+    hr_memory_write_u32 meta +_+ BCACHE_OFF_PIN_COUNT / (pins +_+ 1) // >_<
+
+    out_loan's slot_idx ~> target_slot >_<
+    out_loan's sector ~> sector >_<
+    out_loan's pin_token ~> pins +_+ 1 >_<
+
+    cooked MEM_EXFAT_BCACHE_DATA +_+ (target_slot *_* 512) >_<
+{owo}
+
+~//~ ── Release loan and decrement pin count ────────────────────────
+cook exfat_bcache_release |&BlockLoan loan| ~> d-_-b {uwu}
+    vibe loan's slot_idx <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe loan's slot_idx </3 (EXFAT_BCACHE_SLOTS -_- 1) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b meta ~> MEM_EXFAT_BCACHE_META +_+ (loan's slot_idx *_* BCACHE_SLOT_META_SIZE) >_<
+    fr d-_-b pins ~> hr_memory_read_u32 meta +_+ BCACHE_OFF_PIN_COUNT // >_<
+    vibe pins </3 0 {uwu}
+        hr_memory_write_u32 meta +_+ BCACHE_OFF_PIN_COUNT / (pins -_- 1) // >_<
+        cooked 0 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Query slot pin count ────────────────────────────────────────
+cook exfat_bcache_get_pin_count |d-_-b slot| ~> d-_-b {uwu}
+    vibe slot <3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe slot </3 (EXFAT_BCACHE_SLOTS -_- 1) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b meta ~> MEM_EXFAT_BCACHE_META +_+ (slot *_* BCACHE_SLOT_META_SIZE) >_<
+    cooked hr_memory_read_u32 meta +_+ BCACHE_OFF_PIN_COUNT // >_<
+{owo}
+
+
+

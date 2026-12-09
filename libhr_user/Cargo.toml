@@ -1,0 +1,37 @@
+[package]
+name = "libhr_user"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Userspace syscall, IPC, VMO, and io_uring bindings for HR-OS"
+repository = "https://github.com/domenukk/hr-os"
+readme = "README.md"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[features]
+std = []
+
+[workspace]
+
+[profile.release]
+panic = "abort"
+
+
+[dependencies]
+libhr_common = { path = "../../hr-lang/crates/libhr_common", default-features = false }
+
+[[bin]]
+name = "servo"
+path = "src/bin/servo.rs"
+test = false
+
+[[bin]]
+name = "test_thread"
+path = "src/bin/test_thread.rs"
+test = false
+
+[profile.dev]
+panic = "abort"

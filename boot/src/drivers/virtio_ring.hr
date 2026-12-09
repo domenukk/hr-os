@@ -1,0 +1,784 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  drivers/virtio_ring.hr — OASIS VirtIO 1.1 VirtQueue Abstraction
+~//~  Unified Split and Packed Descriptor Ring Queue & Memory Barriers
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Descriptor Flags ──────────────────────────────────────────
+og d-_-b VRING_DESC_F_NEXT     ~> 1 >_<
+og d-_-b VRING_DESC_F_WRITE    ~> 2 >_<
+og d-_-b VRING_DESC_F_INDIRECT ~> 4 >_<
+
+~//~ ── Packed Ring Descriptor Flags ──────────────────────────────
+og d-_-b VRING_PACKED_DESC_F_AVAIL ~> 128 >_<
+og d-_-b VRING_PACKED_DESC_F_USED  ~> 32768 >_<
+
+~//~ ── Ring Control Flags ─────────────────────────────────────────
+og d-_-b VRING_USED_F_NO_NOTIFY     ~> 1 >_<
+og d-_-b VRING_AVAIL_F_NO_INTERRUPT ~> 1 >_<
+
+~//~ ── VirtIO Console VirtQueue Index Constants (DRV-12) ───────────
+og d-_-b VIRTIO_CONSOLE_QUEUE_RX0     ~> 0 >_<
+og d-_-b VIRTIO_CONSOLE_QUEUE_TX0     ~> 1 >_<
+og d-_-b VIRTIO_CONSOLE_QUEUE_CTRL_RX ~> 2 >_<
+og d-_-b VIRTIO_CONSOLE_QUEUE_CTRL_TX ~> 3 >_<
+
+~//~ ── Memory Layout Base Constants ──────────────────────────────
+og d-_-b MEM_VIRTIO_RING_BASE ~> 9154624 >_<
+og d-_-b VIRTQUEUE_MAX_SIZE   ~> 256 >_<
+
+~//~ VirtQueue Memory Layout Field Offsets (64 bytes per VirtQueue control block)
+og d-_-b VQ_OFF_NUM          ~> 0 >_<
+og d-_-b VQ_OFF_DESC_BASE    ~> 4 >_<
+og d-_-b VQ_OFF_AVAIL_BASE   ~> 8 >_<
+og d-_-b VQ_OFF_USED_BASE    ~> 12 >_<
+og d-_-b VQ_OFF_FREE_HEAD    ~> 16 >_<
+og d-_-b VQ_OFF_AVAIL_IDX    ~> 20 >_<
+og d-_-b VQ_OFF_USED_IDX     ~> 24 >_<
+og d-_-b VQ_OFF_NOTIFY_OFF   ~> 28 >_<
+og d-_-b VQ_OFF_IS_PACKED    ~> 32 >_<
+og d-_-b VQ_OFF_WRAP_COUNTER ~> 36 >_<
+og d-_-b VQ_OFF_QUEUE_NUM    ~> 40 >_<
+og d-_-b VQ_OFF_MSIX_VECTOR   ~> 44 >_<
+og d-_-b VQ_OFF_IED_ID        ~> 48 >_<
+og d-_-b VQ_OFF_POLL_MODE     ~> 52 >_<
+og d-_-b VQ_OFF_PKT_COUNT     ~> 56 >_<
+og d-_-b VQ_OFF_PRESSURE_THRES~> 60 >_<
+
+~//~ DMA Buffer Recycle Pool Layout Offsets
+og d-_-b POOL_OFF_CAPACITY    ~> 0 >_<
+og d-_-b POOL_OFF_FREE_TOP    ~> 4 >_<
+og d-_-b POOL_OFF_BUF_SIZE    ~> 8 >_<
+og d-_-b POOL_OFF_BUF_BASE    ~> 12 >_<
+og d-_-b POOL_OFF_STACK_BASE  ~> 16 >_<
+
+~//~ Hardware Memory Barrier Primitive for Ring Coherency (MFENCE / DMB ISH)
+cook hr_fence || {uwu}
+    hr_hw_fence // >_<
+{owo}
+
+~//~ Initialize Split VirtQueue Descriptor Table Free List & Rings
+cook virtqueue_init_split |d-_-b vq_base, d-_-b queue_num, d-_-b num, d-_-b desc_base, d-_-b avail_base, d-_-b used_base, d-_-b notify_off| {uwu}
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_QUEUE_NUM) / queue_num // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_NUM) / num // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_DESC_BASE) / desc_base // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_AVAIL_BASE) / avail_base // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_USED_BASE) / used_base // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_FREE_HEAD) / 0 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_AVAIL_IDX) / 0 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_USED_IDX) / 0 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_NOTIFY_OFF) / notify_off // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_IS_PACKED) / 0 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_WRAP_COUNTER) / 1 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_MSIX_VECTOR) / 65535 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_IED_ID) / 65535 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_POLL_MODE) / 0 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_PKT_COUNT) / 0 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_PRESSURE_THRES) / 8 // >_<
+    hr_memory_write_u32 used_base / 0 // >_<
+    hr_memory_write_u32 (used_base +_+ 4) / 0 // >_<
+
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 (num -_- 1) {uwu}
+        jk d-_-b desc_addr ~> desc_base +_+ (i *_* 16) >_<
+        hr_memory_write_u32 desc_addr / 0 // >_<
+        hr_memory_write_u32 (desc_addr +_+ 4) / 0 // >_<
+        hr_memory_write_u32 (desc_addr +_+ 8) / 0 // >_<
+        ~//~ flags = 0, next = i + 1 (encoded as next * 65536)
+        hr_memory_write_u32 (desc_addr +_+ 12) / ((i +_+ 1) *_* 65536) // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+
+    jk d-_-b last_desc ~> desc_base +_+ ((num -_- 1) *_* 16) >_<
+    hr_memory_write_u32 last_desc / 0 // >_<
+    hr_memory_write_u32 (last_desc +_+ 4) / 0 // >_<
+    hr_memory_write_u32 (last_desc +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (last_desc +_+ 12) / 4294901760 // >_< ~//~ 0xFFFF << 16
+
+    hr_memory_write_u32 avail_base / 0 // >_<
+    hr_memory_write_u32 used_base / 0 // >_<
+    hr_fence // >_<
+{owo}
+
+~//~ Initialize Packed VirtQueue Descriptors
+cook virtqueue_init_packed |d-_-b vq_base, d-_-b queue_num, d-_-b num, d-_-b desc_base, d-_-b avail_base, d-_-b used_base, d-_-b notify_off| {uwu}
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_QUEUE_NUM) / queue_num // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_NUM) / num // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_DESC_BASE) / desc_base // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_AVAIL_BASE) / avail_base // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_USED_BASE) / used_base // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_FREE_HEAD) / 0 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_AVAIL_IDX) / 0 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_USED_IDX) / 0 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_NOTIFY_OFF) / notify_off // >_<
+    ~//~ VQ_OFF_IS_PACKED bit 0 = 1 (packed), bit 16 = used_wrap_counter (init 1 per VirtIO 1.1 §2.7)
+    ~//~ VQ_OFF_WRAP_COUNTER = avail_wrap_counter (init 1, kept strictly independent from used_wrap!)
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_IS_PACKED) / 65537 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_WRAP_COUNTER) / 1 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_MSIX_VECTOR) / 65535 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_IED_ID) / 65535 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_POLL_MODE) / 0 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_PKT_COUNT) / 0 // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_PRESSURE_THRES) / 8 // >_<
+
+
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 num {uwu}
+        jk d-_-b desc_addr ~> desc_base +_+ (i *_* 16) >_<
+        hr_memory_write_u32 desc_addr / 0 // >_<
+        hr_memory_write_u32 (desc_addr +_+ 4) / 0 // >_<
+        hr_memory_write_u32 (desc_addr +_+ 8) / 0 // >_<
+        hr_memory_write_u32 (desc_addr +_+ 12) / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    hr_fence // >_<
+{owo}
+
+~//~ Write 64-bit DMA physical address into descriptor bytes [0..8)
+cook virtqueue_write_dma64 |d-_-b desc_addr, d-_-b dma_addr| {uwu}
+    hr_memory_write_u32 desc_addr / (dma_addr &> 4294967295) // >_<
+    hr_memory_write_u32 (desc_addr +_+ 4) / ((dma_addr <>> 32) &> 4294967295) // >_<
+{owo}
+
+~//~ Allocate descriptor from free list (with strict queue_size bounds check)
+cook virtqueue_alloc_desc |d-_-b vq_base| ~> d-_-b {uwu}
+    fr d-_-b num ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_NUM) // >_<
+    vibe (num <=3 0) ||> (num </3 VIRTQUEUE_MAX_SIZE) {uwu}
+        cooked 65535 >_<
+    {owo}
+
+    fr d-_-b head ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_FREE_HEAD) // >_<
+    vibe (head <3 0) ||> (head <=/3 num) {uwu}
+        cooked 65535 >_<
+    {owo}
+
+    fr d-_-b desc_base ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_DESC_BASE) // >_<
+    jk d-_-b desc_addr ~> desc_base +_+ (head *_* 16) >_<
+    fr d-_-b flags_next ~> hr_memory_read_u32 (desc_addr +_+ 12) // >_<
+    jk d-_-b next_id ~> (flags_next <>> 16) &> 65535 >_<
+    vibe (next_id !_= 65535) &&> (next_id <=/3 num) {uwu}
+        next_id ~> 65535 >_<
+    {owo}
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_FREE_HEAD) / next_id // >_<
+    cooked head >_<
+{owo}
+
+~//~ Free single descriptor back to free list (validates head < queue_size)
+cook virtqueue_free_desc |d-_-b vq_base, d-_-b head| {uwu}
+    fr d-_-b num ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_NUM) // >_<
+    vibe (num <=3 0) ||> (head <3 0) ||> (head <=/3 num) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b desc_base ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_DESC_BASE) // >_<
+    fr d-_-b cur_free ~> (hr_memory_read_u32 (vq_base +_+ VQ_OFF_FREE_HEAD) //) &> 65535 >_<
+    jk d-_-b desc_addr ~> desc_base +_+ (head *_* 16) >_<
+    hr_memory_write_u32 (desc_addr +_+ 12) / (cur_free *_* 65536) // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_FREE_HEAD) / head // >_<
+{owo}
+
+~//~ Walk and free entire VRING_DESC_F_NEXT descriptor chain (bounded against cycles/OOB)
+cook virtqueue_free_chain |d-_-b vq_base, d-_-b head| {uwu}
+    fr d-_-b num ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_NUM) // >_<
+    vibe (num <=3 0) ||> (num </3 VIRTQUEUE_MAX_SIZE) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b desc_base ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_DESC_BASE) // >_<
+    jk d-_-b cur ~> head >_<
+    jk d-_-b steps ~> 0 >_<
+    doomscroll (cur <=/3 0) &&> (cur <3 num) &&> (steps <3 num) {uwu}
+        fr d-_-b desc_addr ~> desc_base +_+ (cur *_* 16) >_<
+        fr d-_-b flags_next ~> hr_memory_read_u32 (desc_addr +_+ 12) // >_<
+        fr d-_-b has_next ~> flags_next &> VRING_DESC_F_NEXT >_<
+        fr d-_-b next_id ~> (flags_next <>> 16) &> 65535 >_<
+        virtqueue_free_desc vq_base / cur // >_<
+        vibe has_next !_= 0 {uwu}
+            cur ~> next_id >_<
+        {owo} mid {uwu}
+            cur ~> 65535 >_<
+        {owo}
+        steps ~> steps +_+ 1 >_<
+    {owo}
+{owo}
+
+~//~ Add Single Buffer to Split VirtQueue
+cook virtqueue_add_buf_split |d-_-b vq_base, d-_-b buf_addr, d-_-b len, d-_-b is_write| ~> d-_-b {uwu}
+    jk d-_-b head ~> virtqueue_alloc_desc vq_base // >_<
+    vibe head =_= 65535 {uwu}
+        cooked 65535 >_<
+    {owo}
+
+    fr d-_-b desc_base ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_DESC_BASE // >_<
+    fr d-_-b avail_base ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_AVAIL_BASE // >_<
+    fr d-_-b num ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_NUM // >_<
+    fr d-_-b avail_idx ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_AVAIL_IDX // >_<
+
+    jk d-_-b desc_addr ~> desc_base +_+ (head *_* 16) >_<
+    jk d-_-b dma_addr ~> dma_translate_phys buf_addr / 0 // >_<
+
+    virtqueue_write_dma64 desc_addr / dma_addr // >_<
+    hr_memory_write_u32 (desc_addr +_+ 8) / len // >_<
+
+    jk d-_-b flags ~> 0 >_<
+    vibe is_write =_= 1 {uwu}
+        flags ~> VRING_DESC_F_WRITE >_<
+    {owo}
+    hr_memory_write_u32 (desc_addr +_+ 12) / (flags |> (65535 *_* 65536)) // >_<
+
+    jk d-_-b avail_ring_off ~> avail_base +_+ 4 +_+ ((avail_idx %_% num) *_* 2) >_<
+    hr_memory_write_u16 avail_ring_off / head // >_<
+    hr_fence // >_<
+
+    jk d-_-b new_avail ~> avail_idx +_+ 1 >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_AVAIL_IDX) / new_avail // >_<
+    hr_memory_write_u16 (avail_base +_+ 2) / new_avail // >_<
+    hr_fence // >_<
+
+    cooked head >_<
+{owo}
+
+~//~ Add Scatter-Gather List to Split VirtQueue
+cook virtqueue_add_sg_split |d-_-b vq_base, d-_-b hdr_addr, d-_-b hdr_len, d-_-b data_addr, d-_-b data_len, d-_-b is_write| ~> d-_-b {uwu}
+    jk d-_-b head ~> virtqueue_alloc_desc vq_base // >_<
+    vibe head =_= 65535 {uwu}
+        cooked 65535 >_<
+    {owo}
+
+    jk d-_-b next_desc ~> virtqueue_alloc_desc vq_base // >_<
+    vibe next_desc =_= 65535 {uwu}
+        virtqueue_free_desc vq_base / head // >_<
+        cooked 65535 >_<
+    {owo}
+
+    fr d-_-b desc_base ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_DESC_BASE // >_<
+    fr d-_-b avail_base ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_AVAIL_BASE // >_<
+    fr d-_-b num ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_NUM // >_<
+    fr d-_-b avail_idx ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_AVAIL_IDX // >_<
+
+    ~//~ Descriptor 0: Header (always device-readable per VirtIO 1.1 §2.6.4!)
+    jk d-_-b desc0 ~> desc_base +_+ (head *_* 16) >_<
+    jk d-_-b dma0 ~> dma_translate_phys hdr_addr / 0 // >_<
+    virtqueue_write_dma64 desc0 / dma0 // >_<
+    hr_memory_write_u32 (desc0 +_+ 8) / hdr_len // >_<
+    hr_memory_write_u32 (desc0 +_+ 12) / (VRING_DESC_F_NEXT |> (next_desc *_* 65536)) // >_<
+
+    ~//~ Descriptor 1: Data Buffer
+    jk d-_-b desc1 ~> desc_base +_+ (next_desc *_* 16) >_<
+    jk d-_-b dma1 ~> dma_translate_phys data_addr / 0 // >_<
+    virtqueue_write_dma64 desc1 / dma1 // >_<
+    hr_memory_write_u32 (desc1 +_+ 8) / data_len // >_<
+    jk d-_-b flags1 ~> 0 >_<
+    vibe is_write =_= 1 {uwu}
+        flags1 ~> VRING_DESC_F_WRITE >_<
+    {owo}
+    hr_memory_write_u32 (desc1 +_+ 12) / (flags1 |> (65535 *_* 65536)) // >_<
+
+    jk d-_-b avail_ring_off ~> avail_base +_+ 4 +_+ ((avail_idx %_% num) *_* 2) >_<
+    hr_memory_write_u16 avail_ring_off / head // >_<
+    hr_fence // >_<
+
+    jk d-_-b new_avail ~> avail_idx +_+ 1 >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_AVAIL_IDX) / new_avail // >_<
+    hr_memory_write_u16 (avail_base +_+ 2) / new_avail // >_<
+    hr_fence // >_<
+
+    cooked head >_<
+{owo}
+
+    ~//~ Check & Pop Used Element from Split VirtQueue (16-bit masked wrap + desc_id bounds + full chain free)
+cook virtqueue_pop_used_split |d-_-b vq_base, d-_-b out_id_addr, d-_-b out_len_addr| ~> d-_-b {uwu}
+    fr d-_-b used_base ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_USED_BASE // >_<
+    fr d-_-b used_idx ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_USED_IDX // >_<
+    fr d-_-b num ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_NUM // >_<
+    vibe (num <=3 0) ||> (num </3 VIRTQUEUE_MAX_SIZE) {uwu}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b hw_used_idx ~> (hr_memory_read_u16 (used_base +_+ 2) //) &> 65535 >_<
+    fr d-_-b sw_used_u16 ~> used_idx &> 65535 >_<
+    vibe sw_used_u16 =_= hw_used_idx {uwu}
+        cooked 0 >_<
+    {owo}
+    hr_fence // >_<
+
+    jk d-_-b used_elem_off ~> used_base +_+ 4 +_+ ((sw_used_u16 %_% num) *_* 8) >_<
+    fr d-_-b desc_id ~> hr_memory_read_u32 used_elem_off // >_<
+    fr d-_-b used_len ~> hr_memory_read_u32 (used_elem_off +_+ 4) // >_<
+
+    jk d-_-b new_used ~> (used_idx +_+ 1) &> 65535 >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_USED_IDX) / new_used // >_<
+
+    ~//~ Validate device-supplied desc_id < queue_size BEFORE indexing descriptor table!
+    vibe (desc_id <3 0) ||> (desc_id <=/3 num) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    hr_memory_write_u32 out_id_addr / desc_id // >_<
+    hr_memory_write_u32 out_len_addr / used_len // >_<
+
+    virtqueue_free_chain vq_base / desc_id // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ Add Buffer to VirtIO 1.1 Packed VirtQueue
+cook virtqueue_add_buf_packed |d-_-b vq_base, d-_-b buf_addr, d-_-b len, d-_-b is_write| ~> d-_-b {uwu}
+    fr d-_-b desc_base ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_DESC_BASE // >_<
+    fr d-_-b num ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_NUM // >_<
+    vibe (num <=3 0) ||> (num </3 VIRTQUEUE_MAX_SIZE) {uwu}
+        cooked 65535 >_<
+    {owo}
+    fr d-_-b avail_idx ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_AVAIL_IDX // >_<
+    fr d-_-b wrap_counter ~> (hr_memory_read_u32 vq_base +_+ VQ_OFF_WRAP_COUNTER //) &> 1 >_<
+
+    ~//~ Reject when packed ring is full (avail_idx caught up to used_idx on opposite wrap phase)
+    fr d-_-b used_idx ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_USED_IDX // >_<
+    fr d-_-b pk_word ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_IS_PACKED) // >_<
+    fr d-_-b used_wrap ~> (pk_word <>> 16) &> 1 >_<
+    vibe (pk_word !_= 1) &&> ((avail_idx %_% num) =_= (used_idx %_% num)) &&> (wrap_counter !_= used_wrap) {uwu}
+        cooked 65535 >_<
+    {owo}
+
+    jk d-_-b idx ~> avail_idx %_% num >_<
+    jk d-_-b desc_addr ~> desc_base +_+ (idx *_* 16) >_<
+    jk d-_-b dma_addr ~> dma_translate_phys buf_addr / 0 // >_<
+    virtqueue_write_dma64 desc_addr / dma_addr // >_<
+    hr_memory_write_u32 (desc_addr +_+ 8) / len // >_<
+
+    jk d-_-b flags ~> 0 >_<
+    vibe is_write =_= 1 {uwu}
+        flags ~> VRING_DESC_F_WRITE >_<
+    {owo}
+    vibe wrap_counter =_= 1 {uwu}
+        flags ~> flags |> VRING_PACKED_DESC_F_AVAIL >_<
+    {owo} mid {uwu}
+        flags ~> flags |> VRING_PACKED_DESC_F_USED >_<
+    {owo}
+
+    hr_fence // >_<
+    hr_memory_write_u32 (desc_addr +_+ 12) / (idx |> (flags *_* 65536)) // >_<
+    hr_fence // >_<
+
+    jk d-_-b new_avail ~> avail_idx +_+ 1 >_<
+    vibe new_avail <=/3 num {uwu}
+        new_avail ~> 0 >_<
+        hr_memory_write_u32 (vq_base +_+ VQ_OFF_WRAP_COUNTER) / (1 -_- wrap_counter) // >_<
+    {owo}
+
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_AVAIL_IDX) / new_avail // >_<
+    cooked idx >_<
+{owo}
+
+~//~ Check & Pop Used Element from Packed VirtQueue (uses dedicated consumer used_wrap counter!)
+cook virtqueue_pop_used_packed |d-_-b vq_base, d-_-b out_id_addr, d-_-b out_len_addr| ~> d-_-b {uwu}
+    fr d-_-b desc_base ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_DESC_BASE // >_<
+    fr d-_-b num ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_NUM // >_<
+    vibe (num <=3 0) ||> (num </3 VIRTQUEUE_MAX_SIZE) {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b used_idx ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_USED_IDX // >_<
+    fr d-_-b pk_word ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_IS_PACKED) // >_<
+    ~//~ Dedicated consumer used_wrap in VQ_OFF_IS_PACKED[16] (fallback to VQ_OFF_WRAP_COUNTER if raw 0/1)
+    jk d-_-b used_wrap ~> (pk_word <>> 16) &> 1 >_<
+    vibe pk_word =_= 1 {uwu}
+        used_wrap ~> (hr_memory_read_u32 (vq_base +_+ VQ_OFF_WRAP_COUNTER) //) &> 1 >_<
+    {owo}
+
+    jk d-_-b idx ~> used_idx %_% num >_<
+    jk d-_-b desc_addr ~> desc_base +_+ (idx *_* 16) >_<
+    fr d-_-b flags_id ~> hr_memory_read_u32 (desc_addr +_+ 12) // >_<
+    vibe flags_id =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b flags ~> (flags_id <>> 16) &> 65535 >_<
+    jk d-_-b desc_id ~> flags_id &> 65535 >_<
+
+    jk d-_-b avail_bit ~> (flags &> VRING_PACKED_DESC_F_AVAIL) /_/ VRING_PACKED_DESC_F_AVAIL >_<
+    jk d-_-b used_bit ~> (flags &> VRING_PACKED_DESC_F_USED) /_/ VRING_PACKED_DESC_F_USED >_<
+
+    vibe (avail_bit =_= used_bit) &&> (avail_bit =_= used_wrap) {uwu}
+        hr_fence // >_<
+        vibe desc_id <=/3 num {uwu}
+            desc_id ~> idx >_<
+        {owo}
+        fr d-_-b used_len ~> hr_memory_read_u32 (desc_addr +_+ 8) // >_<
+        hr_memory_write_u32 out_id_addr / desc_id // >_<
+        hr_memory_write_u32 out_len_addr / used_len // >_<
+
+        jk d-_-b new_used ~> used_idx +_+ 1 >_<
+        jk d-_-b next_uwrap ~> used_wrap >_<
+        vibe new_used <=/3 num {uwu}
+            new_used ~> 0 >_<
+            next_uwrap ~> 1 -_- used_wrap >_<
+        {owo}
+        hr_memory_write_u32 (vq_base +_+ VQ_OFF_USED_IDX) / new_used // >_<
+        hr_memory_write_u32 (vq_base +_+ VQ_OFF_IS_PACKED) / (2 |> (next_uwrap <<> 16) |> 1) // >_<
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Add 3-Part VirtIO-Block Request (Header, Data, Status) to Split VirtQueue
+cook virtqueue_add_blk_req_split |d-_-b vq_base, d-_-b hdr_addr, d-_-b data_addr, d-_-b data_len, d-_-b status_addr, d-_-b is_write| ~> d-_-b {uwu}
+    jk d-_-b head ~> virtqueue_alloc_desc vq_base // >_<
+    vibe head =_= 65535 {uwu}
+        cooked 65535 >_<
+    {owo}
+
+    jk d-_-b d1 ~> virtqueue_alloc_desc vq_base // >_<
+    vibe d1 =_= 65535 {uwu}
+        virtqueue_free_desc vq_base / head // >_<
+        cooked 65535 >_<
+    {owo}
+
+    jk d-_-b d2 ~> virtqueue_alloc_desc vq_base // >_<
+    vibe d2 =_= 65535 {uwu}
+        virtqueue_free_desc vq_base / d1 // >_<
+        virtqueue_free_desc vq_base / head // >_<
+        cooked 65535 >_<
+    {owo}
+
+    fr d-_-b desc_base ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_DESC_BASE // >_<
+    fr d-_-b avail_base ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_AVAIL_BASE // >_<
+    fr d-_-b num ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_NUM // >_<
+    fr d-_-b avail_idx ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_AVAIL_IDX // >_<
+
+    ~//~ Descriptor 0: Header (16 bytes, device read)
+    jk d-_-b desc0 ~> desc_base +_+ (head *_* 16) >_<
+    jk d-_-b dma0 ~> dma_translate_phys hdr_addr / 0 // >_<
+    virtqueue_write_dma64 desc0 / dma0 // >_<
+    hr_memory_write_u32 (desc0 +_+ 8) / 16 // >_<
+    hr_memory_write_u32 (desc0 +_+ 12) / (VRING_DESC_F_NEXT |> (d1 *_* 65536)) // >_<
+
+    ~//~ Descriptor 1: Data Buffer
+    jk d-_-b desc1 ~> desc_base +_+ (d1 *_* 16) >_<
+    jk d-_-b dma1 ~> dma_translate_phys data_addr / 0 // >_<
+    virtqueue_write_dma64 desc1 / dma1 // >_<
+    hr_memory_write_u32 (desc1 +_+ 8) / data_len // >_<
+    jk d-_-b flags1 ~> VRING_DESC_F_NEXT >_<
+    vibe is_write =_= 0 {uwu}
+        ~//~ Read operation: device writes into data buffer
+        flags1 ~> flags1 |> VRING_DESC_F_WRITE >_<
+    {owo}
+    hr_memory_write_u32 (desc1 +_+ 12) / (flags1 |> (d2 *_* 65536)) // >_<
+
+    ~//~ Descriptor 2: Status Byte (1 byte, device write)
+    jk d-_-b desc2 ~> desc_base +_+ (d2 *_* 16) >_<
+    jk d-_-b dma2 ~> dma_translate_phys status_addr / 0 // >_<
+    virtqueue_write_dma64 desc2 / dma2 // >_<
+    hr_memory_write_u32 (desc2 +_+ 8) / 1 // >_<
+    hr_memory_write_u32 (desc2 +_+ 12) / (VRING_DESC_F_WRITE |> (65535 *_* 65536)) // >_<
+
+    jk d-_-b avail_ring_off ~> avail_base +_+ 4 +_+ ((avail_idx %_% num) *_* 2) >_<
+    hr_memory_write_u16 avail_ring_off / head // >_<
+    hr_fence // >_<
+
+    jk d-_-b new_avail ~> avail_idx +_+ 1 >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_AVAIL_IDX) / new_avail // >_<
+    hr_memory_write_u16 (avail_base +_+ 2) / new_avail // >_<
+    hr_fence // >_<
+
+    cooked head >_<
+{owo}
+
+cook virtqueue_packed_free_slots |d-_-b vq_base, d-_-b num| ~> d-_-b {uwu}
+    fr d-_-b avail_idx ~> (hr_memory_read_u32 (vq_base +_+ VQ_OFF_AVAIL_IDX) //) %_% num >_<
+    fr d-_-b used_idx ~> (hr_memory_read_u32 (vq_base +_+ VQ_OFF_USED_IDX) //) %_% num >_<
+    fr d-_-b wrap_counter ~> (hr_memory_read_u32 (vq_base +_+ VQ_OFF_WRAP_COUNTER) //) &> 1 >_<
+    fr d-_-b pk_word ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_IS_PACKED) // >_<
+    vibe pk_word =_= 1 {uwu} cooked num >_< {owo}
+    fr d-_-b used_wrap ~> (pk_word <>> 16) &> 1 >_<
+    vibe wrap_counter =_= used_wrap {uwu}
+        vibe avail_idx <=/3 used_idx {uwu} cooked num -_- (avail_idx -_- used_idx) >_< {owo}
+        cooked 0 >_<
+    {owo}
+    vibe used_idx </3 avail_idx {uwu} cooked used_idx -_- avail_idx >_< {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Add 3-Part VirtIO-Block Request (Header, Data, Status) to Packed VirtQueue
+cook virtqueue_add_blk_req_packed |d-_-b vq_base, d-_-b hdr_addr, d-_-b data_addr, d-_-b data_len, d-_-b status_addr, d-_-b is_write| ~> d-_-b {uwu}
+    fr d-_-b desc_base ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_DESC_BASE) // >_<
+    fr d-_-b num ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_NUM) // >_<
+    vibe (num <3 3) ||> (num </3 VIRTQUEUE_MAX_SIZE) {uwu}
+        cooked 65535 >_<
+    {owo}
+    ~//~ Enforce packed ring capacity: require at least 3 free descriptor slots!
+    vibe (virtqueue_packed_free_slots vq_base / num //) <3 3 {uwu}
+        cooked 65535 >_<
+    {owo}
+    fr d-_-b avail_idx ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_AVAIL_IDX) // >_<
+    fr d-_-b wrap_counter ~> (hr_memory_read_u32 (vq_base +_+ VQ_OFF_WRAP_COUNTER) //) &> 1 >_<
+
+    jk d-_-b head_idx ~> avail_idx %_% num >_<
+
+    jk d-_-b s0 ~> head_idx >_<
+    jk d-_-b wrap0 ~> wrap_counter >_<
+
+    jk d-_-b idx1 ~> avail_idx +_+ 1 >_<
+    jk d-_-b s1 ~> idx1 %_% num >_<
+    jk d-_-b wrap1 ~> wrap_counter >_<
+    vibe idx1 <=/3 num {uwu}
+        wrap1 ~> 1 -_- wrap_counter >_<
+    {owo}
+
+    jk d-_-b idx2 ~> avail_idx +_+ 2 >_<
+    jk d-_-b s2 ~> idx2 %_% num >_<
+    jk d-_-b wrap2 ~> wrap_counter >_<
+    vibe idx2 <=/3 num {uwu}
+        wrap2 ~> 1 -_- wrap_counter >_<
+    {owo}
+
+    jk d-_-b desc0 ~> desc_base +_+ (s0 *_* 16) >_<
+    jk d-_-b desc1 ~> desc_base +_+ (s1 *_* 16) >_<
+    jk d-_-b desc2 ~> desc_base +_+ (s2 *_* 16) >_<
+
+    jk d-_-b dma0 ~> dma_translate_phys hdr_addr / 0 // >_<
+    jk d-_-b dma1 ~> dma_translate_phys data_addr / 0 // >_<
+    jk d-_-b dma2 ~> dma_translate_phys status_addr / 0 // >_<
+
+    ~//~ Descriptor 2: Status Byte
+    virtqueue_write_dma64 desc2 / dma2 // >_<
+    hr_memory_write_u32 (desc2 +_+ 8) / 1 // >_<
+    jk d-_-b flags2 ~> VRING_DESC_F_WRITE >_<
+    vibe wrap2 =_= 1 {uwu}
+        flags2 ~> flags2 |> VRING_PACKED_DESC_F_AVAIL >_<
+    {owo}
+    vibe wrap2 =_= 0 {uwu}
+        flags2 ~> flags2 |> VRING_PACKED_DESC_F_USED >_<
+    {owo}
+    hr_memory_write_u32 (desc2 +_+ 12) / (head_idx |> flags2 *_* 65536) // >_<
+
+    ~//~ Descriptor 1: Data Buffer
+    virtqueue_write_dma64 desc1 / dma1 // >_<
+    hr_memory_write_u32 (desc1 +_+ 8) / data_len // >_<
+    jk d-_-b flags1 ~> VRING_DESC_F_NEXT >_<
+    vibe is_write =_= 0 {uwu}
+        flags1 ~> flags1 |> VRING_DESC_F_WRITE >_<
+    {owo}
+    vibe wrap1 =_= 1 {uwu}
+        flags1 ~> flags1 |> VRING_PACKED_DESC_F_AVAIL >_<
+    {owo}
+    vibe wrap1 =_= 0 {uwu}
+        flags1 ~> flags1 |> VRING_PACKED_DESC_F_USED >_<
+    {owo}
+    hr_memory_write_u32 (desc1 +_+ 12) / (head_idx |> flags1 *_* 65536) // >_<
+
+    ~//~ Descriptor 0: Header (written last with fence for atomic commit)
+    virtqueue_write_dma64 desc0 / dma0 // >_<
+    hr_memory_write_u32 (desc0 +_+ 8) / 16 // >_<
+    jk d-_-b flags0 ~> VRING_DESC_F_NEXT >_<
+    vibe wrap0 =_= 1 {uwu}
+        flags0 ~> flags0 |> VRING_PACKED_DESC_F_AVAIL >_<
+    {owo}
+    vibe wrap0 =_= 0 {uwu}
+        flags0 ~> flags0 |> VRING_PACKED_DESC_F_USED >_<
+    {owo}
+    hr_fence // >_<
+    hr_memory_write_u32 (desc0 +_+ 12) / (head_idx |> (flags0 *_* 65536)) // >_<
+    hr_fence // >_<
+
+    jk d-_-b new_avail ~> avail_idx +_+ 3 >_<
+    vibe new_avail <=/3 num {uwu}
+        new_avail ~> new_avail -_- num >_<
+        vibe wrap_counter =_= 1 {uwu}
+            hr_memory_write_u32 (vq_base +_+ VQ_OFF_WRAP_COUNTER) / 0 // >_<
+        {owo}
+        vibe wrap_counter =_= 0 {uwu}
+            hr_memory_write_u32 (vq_base +_+ VQ_OFF_WRAP_COUNTER) / 1 // >_<
+        {owo}
+    {owo}
+
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_AVAIL_IDX) / new_avail // >_<
+    cooked head_idx >_<
+{owo}
+
+~//~ Add 2-Part VirtIO-Sound Request (Req Header, Resp Header) to Split VirtQueue
+cook virtqueue_add_snd_req_split |d-_-b vq_base, d-_-b req_addr, d-_-b req_len, d-_-b resp_addr, d-_-b resp_len| ~> d-_-b {uwu}
+    jk d-_-b head ~> virtqueue_alloc_desc vq_base // >_<
+    vibe head =_= 65535 {uwu}
+        cooked 65535 >_<
+    {owo}
+
+    jk d-_-b next_desc ~> virtqueue_alloc_desc vq_base // >_<
+    vibe next_desc =_= 65535 {uwu}
+        virtqueue_free_desc vq_base / head // >_<
+        cooked 65535 >_<
+    {owo}
+
+    fr d-_-b desc_base ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_DESC_BASE // >_<
+    fr d-_-b avail_base ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_AVAIL_BASE // >_<
+    fr d-_-b num ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_NUM // >_<
+    fr d-_-b avail_idx ~> hr_memory_read_u32 vq_base +_+ VQ_OFF_AVAIL_IDX // >_<
+
+    ~//~ Descriptor 0: Outgoing Command Header
+    jk d-_-b desc0 ~> desc_base +_+ (head *_* 16) >_<
+    jk d-_-b dma0 ~> dma_translate_phys req_addr / 0 // >_<
+    virtqueue_write_dma64 desc0 / dma0 // >_<
+    hr_memory_write_u32 (desc0 +_+ 8) / req_len // >_<
+    hr_memory_write_u32 (desc0 +_+ 12) / (VRING_DESC_F_NEXT |> (next_desc *_* 65536)) // >_<
+
+    ~//~ Descriptor 1: Incoming Response Buffer (device write)
+    jk d-_-b desc1 ~> desc_base +_+ (next_desc *_* 16) >_<
+    jk d-_-b dma1 ~> dma_translate_phys resp_addr / 0 // >_<
+    virtqueue_write_dma64 desc1 / dma1 // >_<
+    hr_memory_write_u32 (desc1 +_+ 8) / resp_len // >_<
+    hr_memory_write_u32 (desc1 +_+ 12) / (VRING_DESC_F_WRITE |> (65535 *_* 65536)) // >_<
+
+    jk d-_-b avail_ring_off ~> avail_base +_+ 4 +_+ ((avail_idx %_% num) *_* 2) >_<
+    hr_memory_write_u16 avail_ring_off / head // >_<
+    hr_fence // >_<
+
+    jk d-_-b new_avail ~> avail_idx +_+ 1 >_<
+    hr_memory_write_u32 vq_base +_+ VQ_OFF_AVAIL_IDX / new_avail // >_<
+    hr_memory_write_u16 (avail_base +_+ 2) / new_avail // >_<
+    hr_fence // >_<
+
+    cooked head >_<
+{owo}
+
+~//~ Trigger Doorbell Notification
+
+cook virtqueue_notify |d-_-b vq_base| {uwu}
+    hr_fence // >_<
+    fr d-_-b notify_off ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_NOTIFY_OFF) // >_<
+    fr d-_-b queue_num ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_QUEUE_NUM) // >_<
+    vibe notify_off !_= 0 {uwu}
+        hr_memory_write_u32 notify_off / queue_num // >_<
+    {owo}
+{owo}
+
+~//~ Bind MSI-X vector and IED entry to VirtQueue
+cook virtqueue_bind_msix_ied |d-_-b vq_base, d-_-b msix_vector, d-_-b ied_id| {uwu}
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_MSIX_VECTOR) / msix_vector // >_<
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_IED_ID) / ied_id // >_<
+{owo}
+
+~//~ Trigger VirtQueue bound IED interrupt
+cook virtqueue_trigger_interrupt |d-_-b vq_base, d-_-b event_data| ~> d-_-b {uwu}
+    fr d-_-b msix_vector ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_MSIX_VECTOR) // >_<
+    fr d-_-b ied_id ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_IED_ID) // >_<
+    vibe ied_id =_= 65535 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe msix_vector !_= 65535 {uwu}
+        cooked ied_trigger_msix msix_vector / event_data // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Re-enable device interrupt callback on VirtQueue
+cook virtqueue_enable_cb |d-_-b vq_base| {uwu}
+    fr d-_-b is_packed ~> (hr_memory_read_u32 (vq_base +_+ VQ_OFF_IS_PACKED) //) &> 1 >_<
+    vibe is_packed =_= 0 {uwu}
+        fr d-_-b avail_base ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_AVAIL_BASE) // >_<
+        fr d-_-b cur_flags ~> hr_memory_read_u16 avail_base // >_<
+        jk d-_-b new_flags ~> cur_flags &> (65535 -_- VRING_AVAIL_F_NO_INTERRUPT) >_<
+        hr_memory_write_u16 avail_base / new_flags // >_<
+    {owo}
+    hr_fence // >_<
+{owo}
+
+~//~ Disable device interrupt callback on VirtQueue
+cook virtqueue_disable_cb |d-_-b vq_base| {uwu}
+    fr d-_-b is_packed ~> (hr_memory_read_u32 (vq_base +_+ VQ_OFF_IS_PACKED) //) &> 1 >_<
+    vibe is_packed =_= 0 {uwu}
+        fr d-_-b avail_base ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_AVAIL_BASE) // >_<
+        fr d-_-b cur_flags ~> hr_memory_read_u16 avail_base // >_<
+        jk d-_-b new_flags ~> cur_flags |> VRING_AVAIL_F_NO_INTERRUPT >_<
+        hr_memory_write_u16 avail_base / new_flags // >_<
+    {owo}
+    hr_fence // >_<
+{owo}
+
+~//~ Set Adaptive Polling Pressure Threshold
+cook virtqueue_set_adaptive_threshold |d-_-b vq_base, d-_-b threshold| {uwu}
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_PRESSURE_THRES) / threshold // >_<
+{owo}
+
+~//~ Update Adaptive Polling / Interrupt Switching State
+cook virtqueue_update_adaptive_mode |d-_-b vq_base, d-_-b processed_count| ~> d-_-b {uwu}
+    jk d-_-b cur_mode ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_POLL_MODE) // >_<
+    fr d-_-b cur_pkts ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_PKT_COUNT) // >_<
+    fr d-_-b thres ~> hr_memory_read_u32 (vq_base +_+ VQ_OFF_PRESSURE_THRES) // >_<
+
+    jk d-_-b new_pkts ~> cur_pkts +_+ processed_count >_<
+
+    ~//~ Mode 0 (Interrupt) -> Mode 1 (Poll) if queue pressure exceeds threshold
+    vibe cur_mode =_= 0 {uwu}
+        vibe new_pkts </3 thres {uwu}
+            virtqueue_disable_cb vq_base // >_<
+            hr_memory_write_u32 (vq_base +_+ VQ_OFF_POLL_MODE) / 1 // >_<
+            cur_mode ~> 1 >_<
+        {owo}
+    {owo}
+
+    ~//~ Mode 1 (Poll) -> Mode 0 (Interrupt) if pressure drops to zero
+    vibe cur_mode =_= 1 {uwu}
+        vibe processed_count =_= 0 {uwu}
+            virtqueue_enable_cb vq_base // >_<
+            hr_memory_write_u32 (vq_base +_+ VQ_OFF_POLL_MODE) / 0 // >_<
+            new_pkts ~> 0 >_<
+            cur_mode ~> 0 >_<
+        {owo}
+    {owo}
+
+    hr_memory_write_u32 (vq_base +_+ VQ_OFF_PKT_COUNT) / new_pkts // >_<
+    cooked cur_mode >_<
+{owo}
+
+~//~ Non-blocking Ring Queue Polling
+cook virtqueue_poll_ring_nonblocking |d-_-b vq_base, d-_-b out_id_addr, d-_-b out_len_addr| ~> d-_-b {uwu}
+    fr d-_-b is_packed ~> (hr_memory_read_u32 (vq_base +_+ VQ_OFF_IS_PACKED) //) &> 1 >_<
+    vibe is_packed =_= 1 {uwu}
+        cooked virtqueue_pop_used_packed vq_base / out_id_addr / out_len_addr // >_<
+    {owo}
+    cooked virtqueue_pop_used_split vq_base / out_id_addr / out_len_addr // >_<
+{owo}
+
+~//~ ── Zero-Copy DMA Buffer Recycle Pool Framework ───────────────
+
+~//~ Initialize Zero-Copy DMA Buffer Recycle Pool Stack
+cook dma_pool_init |d-_-b pool_base, d-_-b buf_mem_start, d-_-b buf_size, d-_-b capacity| ~> d-_-b {uwu}
+    hr_memory_write_u32 (pool_base +_+ POOL_OFF_CAPACITY) / capacity // >_<
+    hr_memory_write_u32 (pool_base +_+ POOL_OFF_FREE_TOP) / capacity // >_<
+    hr_memory_write_u32 (pool_base +_+ POOL_OFF_BUF_SIZE) / buf_size // >_<
+    hr_memory_write_u32 (pool_base +_+ POOL_OFF_BUF_BASE) / buf_mem_start // >_<
+
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 capacity {uwu}
+        jk d-_-b buf_addr ~> buf_mem_start +_+ (i *_* buf_size) >_<
+        jk d-_-b stack_slot ~> pool_base +_+ POOL_OFF_STACK_BASE +_+ (i *_* 4) >_<
+        hr_memory_write_u32 stack_slot / buf_addr // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Lock-Free Allocate DMA Buffer from Recycle Pool
+cook dma_pool_alloc |d-_-b pool_base| ~> d-_-b {uwu}
+    fr d-_-b free_top ~> hr_memory_read_u32 (pool_base +_+ POOL_OFF_FREE_TOP) // >_<
+    vibe free_top =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b new_top ~> free_top -_- 1 >_<
+    hr_memory_write_u32 (pool_base +_+ POOL_OFF_FREE_TOP) / new_top // >_<
+    jk d-_-b stack_slot ~> pool_base +_+ POOL_OFF_STACK_BASE +_+ (new_top *_* 4) >_<
+    fr d-_-b buf_addr ~> hr_memory_read_u32 stack_slot // >_<
+    cooked buf_addr >_<
+{owo}
+
+~//~ Lock-Free Recycle DMA Buffer Back to Pool
+cook dma_pool_free |d-_-b pool_base, d-_-b buf_addr| ~> d-_-b {uwu}
+    fr d-_-b free_top ~> hr_memory_read_u32 (pool_base +_+ POOL_OFF_FREE_TOP) // >_<
+    fr d-_-b capacity ~> hr_memory_read_u32 (pool_base +_+ POOL_OFF_CAPACITY) // >_<
+    vibe free_top <=/3 capacity {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    jk d-_-b stack_slot ~> pool_base +_+ POOL_OFF_STACK_BASE +_+ (free_top *_* 4) >_<
+    hr_memory_write_u32 stack_slot / buf_addr // >_<
+    hr_memory_write_u32 (pool_base +_+ POOL_OFF_FREE_TOP) / (free_top +_+ 1) // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Get Available Free Buffers in DMA Pool
+cook dma_pool_available |d-_-b pool_base| ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 (pool_base +_+ POOL_OFF_FREE_TOP) // >_<
+{owo}

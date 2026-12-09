@@ -1,0 +1,287 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  kernel/ipc_shm.hr — Capability-Enforced Shared Memory Regions
+~//~  Zero-copy IPC shared memory with pool bounds & user-VA mapping.
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b SHM_OFF_OWNER ~> 4 >_<
+og d-_-b SHM_OFF_BASE  ~> 8 >_<
+og d-_-b SHM_OFF_SIZE  ~> 12 >_<
+og d-_-b SHM_OFF_REFS  ~> 16 >_<
+og d-_-b SHM_OFF_STATE ~> 20 >_<
+og d-_-b SHM_OFF_FLAGS ~> 24 >_<
+
+cook shm_init || {uwu}
+    hr_memory_write_u32 MEM_SHM_COUNT / 0 // >_<
+    hr_memory_write_u32 MEM_NEXT_SHM_ID / 1 // >_<
+    grind si <-- 0..MAX_SHM_REGIONS {uwu}
+        fr d-_-b ebase ~> MEM_SHM_TABLE +_+ (si *_* SHM_ENTRY_SIZE) >_<
+        hr_memory_write_u32 ebase / 0 // >_<
+        hr_memory_write_u32 (ebase +_+ SHM_OFF_STATE) / SHM_STATE_FREE // >_<
+        hr_memory_write_u32 (ebase +_+ SHM_OFF_REFS) / 0 // >_<
+    {owo}
+{owo}
+
+cook shm_create |d-_-b owner_pid, d-_-b size| ~> d-_-b {uwu}
+    fr d-_-b max_pool_bytes ~> MAX_SHM_REGIONS *_* SHM_PAGE_SIZE >_<
+    vibe (owner_pid <=3 0) ||> (size <=3 0) ||> (size </3 max_pool_bytes) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b irq_fl ~> hr_save_cli // >_<
+    fr d-_-b count ~> hr_memory_read_u32 MEM_SHM_COUNT // >_<
+    fr d-_-b pages ~> (size +_+ SHM_PAGE_SIZE -_- 1) /_/ SHM_PAGE_SIZE >_<
+    fr d-_-b actual_size ~> pages *_* SHM_PAGE_SIZE >_<
+
+    ~//~ Try recycling a freed slot of matching size first
+    jk d-_-b reuse_idx ~> (0 -_- 1) >_<
+    jk d-_-b alloc_pages ~> 0 >_<
+    jk d-_-b si ~> 0 >_<
+    doomscroll (si <3 count) &&> (si <3 MAX_SHM_REGIONS) {uwu}
+        fr d-_-b prev_entry ~> MEM_SHM_TABLE +_+ (si *_* SHM_ENTRY_SIZE) >_<
+        fr d-_-b prev_sz ~> hr_memory_read_u32 (prev_entry +_+ SHM_OFF_SIZE) // >_<
+        fr d-_-b prev_st ~> hr_memory_read_u32 (prev_entry +_+ SHM_OFF_STATE) // >_<
+        vibe (reuse_idx <3 0) &&> (prev_st =_= SHM_STATE_FREE) &&> (prev_sz =_= actual_size) {uwu}
+            reuse_idx ~> si >_<
+        {owo}
+        alloc_pages ~> alloc_pages +_+ ((prev_sz +_+ SHM_PAGE_SIZE -_- 1) /_/ SHM_PAGE_SIZE) >_<
+        si ~> si +_+ 1 >_<
+    {owo}
+
+    jk d-_-b slot_idx ~> reuse_idx >_<
+    jk d-_-b base_addr ~> 0 >_<
+    vibe slot_idx <=/3 0 {uwu}
+        base_addr ~> hr_memory_read_u32 ((MEM_SHM_TABLE +_+ (slot_idx *_* SHM_ENTRY_SIZE)) +_+ SHM_OFF_BASE) // >_<
+    {owo} mid {uwu}
+        vibe (count <=/3 MAX_SHM_REGIONS) ||> ((alloc_pages +_+ pages) </3 MAX_SHM_REGIONS) {uwu}
+            hr_restore_flags irq_fl // >_<
+            cooked (0 -_- 1) >_<
+        {owo}
+        slot_idx ~> count >_<
+        base_addr ~> MEM_SHM_POOL +_+ (alloc_pages *_* SHM_PAGE_SIZE) >_<
+        hr_memory_write_u32 MEM_SHM_COUNT / (count +_+ 1) // >_<
+    {owo}
+
+    fr d-_-b shm_id ~> hr_memory_read_u32 MEM_NEXT_SHM_ID // >_<
+    hr_memory_write_u32 MEM_NEXT_SHM_ID / (shm_id +_+ 1) // >_<
+    hr_memset base_addr / 0 / actual_size // >_<
+
+    fr d-_-b entry_base ~> MEM_SHM_TABLE +_+ (slot_idx *_* SHM_ENTRY_SIZE) >_<
+    hr_memory_write_u32 entry_base / shm_id // >_<
+    hr_memory_write_u32 (entry_base +_+ SHM_OFF_OWNER) / owner_pid // >_<
+    hr_memory_write_u32 (entry_base +_+ SHM_OFF_BASE) / base_addr // >_<
+    hr_memory_write_u32 (entry_base +_+ SHM_OFF_SIZE) / actual_size // >_<
+    hr_memory_write_u32 (entry_base +_+ SHM_OFF_REFS) / 1 // >_<
+    hr_memory_write_u32 (entry_base +_+ SHM_OFF_STATE) / SHM_STATE_ACTIVE // >_<
+    hr_memory_write_u32 (entry_base +_+ SHM_OFF_FLAGS) / 0 // >_<
+    hr_restore_flags irq_fl // >_<
+    cooked shm_id >_<
+{owo}
+
+cook shm_find |d-_-b shm_id| ~> d-_-b {uwu}
+    vibe shm_id <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    jk d-_-b count ~> hr_memory_read_u32 MEM_SHM_COUNT // >_<
+    vibe count </3 MAX_SHM_REGIONS {uwu}
+        count ~> MAX_SHM_REGIONS >_<
+    {owo}
+    grind si <-- 0..count {uwu}
+        fr d-_-b sbase ~> MEM_SHM_TABLE +_+ (si *_* SHM_ENTRY_SIZE) >_<
+        vibe (hr_memory_read_u32 sbase //) =_= shm_id {uwu}
+            cooked si >_<
+        {owo}
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+cook shm_map |d-_-b shm_id| ~> d-_-b {uwu}
+    fr d-_-b irq_fl ~> hr_save_cli // >_<
+    fr d-_-b idx ~> shm_find shm_id // >_<
+    vibe idx <3 0 {uwu}
+        hr_restore_flags irq_fl // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b entry_base ~> MEM_SHM_TABLE +_+ (idx *_* SHM_ENTRY_SIZE) >_<
+    vibe (hr_memory_read_u32 (entry_base +_+ SHM_OFF_STATE) //) !_= SHM_STATE_ACTIVE {uwu}
+        hr_restore_flags irq_fl // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b ref_count ~> hr_memory_read_u32 (entry_base +_+ SHM_OFF_REFS) // >_<
+    hr_memory_write_u32 (entry_base +_+ SHM_OFF_REFS) / (ref_count +_+ 1) // >_<
+    fr d-_-b base ~> hr_memory_read_u32 (entry_base +_+ SHM_OFF_BASE) // >_<
+    hr_restore_flags irq_fl // >_<
+    cooked base >_<
+{owo}
+
+~//~ Attach SHM into caller's user VA space (SYS_SHMAT = 15): enforces owner or 2048
+~//~ and strict user-VA + non-overlapping VMA + W^X PTE_USER_RW mapping.
+cook shm_attach_user |d-_-b caller_pid, d-_-b shm_id, d-_-b target_vaddr, d-_-b cap_token| ~> d-_-b {uwu}
+    fr d-_-b idx ~> shm_find shm_id // >_<
+    vibe idx <3 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b entry_base ~> MEM_SHM_TABLE +_+ (idx *_* SHM_ENTRY_SIZE) >_<
+    vibe (hr_memory_read_u32 (entry_base +_+ SHM_OFF_STATE) //) !_= SHM_STATE_ACTIVE {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b owner ~> hr_memory_read_u32 (entry_base +_+ SHM_OFF_OWNER) // >_<
+    vibe (caller_pid !_= owner) &&> (caller_pid !_= 1) {uwu}
+        vibe (cap_token_validate_for_pid cap_token / 2048 / caller_pid //) =_= 0 {uwu}
+            cooked (0 -_- 13) >_<
+        {owo}
+    {owo}
+    fr d-_-b sz ~> hr_memory_read_u32 (entry_base +_+ SHM_OFF_SIZE) // >_<
+    fr d-_-b phys_base ~> hr_memory_read_u32 (entry_base +_+ SHM_OFF_BASE) // >_<
+    vibe (target_vaddr &> (SHM_PAGE_SIZE -_- 1)) !_= 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe (userslice_is_allowed_user_va_range target_vaddr / sz //) =_= 0 {uwu}
+        cooked (0 -_- 14) >_<
+    {owo}
+    vibe (vma_overlaps caller_pid / target_vaddr / (target_vaddr +_+ sz) //) !_= 0 {uwu}
+        cooked (0 -_- 17) >_<
+    {owo}
+    fr d-_-b slot ~> proc_alloc_pml4_slot caller_pid // >_<
+    vibe (slot <3 0) ||> (slot <=/3 MAX_USER_PML4) {uwu}
+        cooked (0 -_- 12) >_<
+    {owo}
+    fr d-_-b pml4 ~> MEM_USER_PML4_POOL +_+ (slot *_* SHM_PAGE_SIZE) >_<
+    fr d-_-b pages ~> sz /_/ SHM_PAGE_SIZE >_<
+    grind pi <-- 0..pages {uwu}
+        fr d-_-b pa ~> phys_base +_+ (pi *_* SHM_PAGE_SIZE) >_<
+        hr_frame_ref_inc pa // >_<
+        hr_page_map pml4 / (target_vaddr +_+ (pi *_* SHM_PAGE_SIZE)) / pa / PTE_USER_RW / MEM_BUDDY_METADATA // >_<
+    {owo}
+    ~//~ Tag SHM-backed VMAs with negative shm_id (-shm_id) so cap revocation & exit can unmap them
+    vma_create caller_pid / target_vaddr / (target_vaddr +_+ sz) / VMA_TYPE_ANONYMOUS / (VMA_READ |> VMA_WRITE) / (0 -_- shm_id) // >_<
+    shm_map shm_id // >_<
+    hr_tlb_flush_range target_vaddr / sz // >_<
+    cooked target_vaddr >_<
+{owo}
+
+cook shm_detach_pid |d-_-b target_pid| {uwu}
+    vibe (target_pid <=3 0) ||> (target_pid <=/3 MAX_PROCS) {uwu}
+        cooked >_<
+    {owo}
+    fr d-_-b slot ~> proc_get_pml4_slot target_pid // >_<
+    grind vi <-- 0..MAX_VMAS {uwu}
+        fr d-_-b vbase ~> MEM_VMA_TABLE +_+ (vi *_* VMA_ENTRY_SIZE) >_<
+        fr d-_-b vid ~> hr_memory_read_u32 vbase // >_<
+        vibe (vid !_= 0) &&> ((hr_memory_read_u32 (vbase +_+ 4) //) =_= target_pid) {uwu}
+            fr d-_-b tag ~> hr_memory_read_u32 (vbase +_+ 28) // >_<
+            ~//~ Negative 32-bit shm tag (>= 0xFFFF_0000)
+            vibe tag <=/3 4294901760 {uwu}
+                fr d-_-b shm_id ~> 4294967296 -_- tag >_<
+                fr d-_-b vstart ~> hr_memory_read_u64 (vbase +_+ 8) // >_<
+                fr d-_-b vend ~> hr_memory_read_u64 (vbase +_+ 16) // >_<
+                vibe (slot <=/3 0) &&> (slot <3 MAX_USER_PML4) {uwu}
+                    fr d-_-b pml4 ~> MEM_USER_PML4_POOL +_+ (slot *_* SHM_PAGE_SIZE) >_<
+                    jk d-_-b va ~> vstart >_<
+                    doomscroll va <3 vend {uwu}
+                        fr d-_-b pte ~> hr_page_get_pte pml4 / va // >_<
+                        vibe (pte &> PTE_PRESENT) !_= 0 {uwu}
+                            hr_frame_ref_dec (pte &> PTE_PHYS_ADDR_MASK) // >_<
+                        {owo}
+                        hr_page_unmap pml4 / va // >_<
+                        va ~> va +_+ SHM_PAGE_SIZE >_<
+                    {owo}
+                {owo}
+                hr_memory_write_u32 vbase / 0 // >_<
+                hr_memory_write_u32 (vbase +_+ 4) / 0 // >_<
+                shm_unmap shm_id // >_<
+            {owo}
+        {owo}
+    {owo}
+    ~//~ Release creator reference on regions owned by exiting target_pid
+    jk d-_-b count ~> hr_memory_read_u32 MEM_SHM_COUNT // >_<
+    vibe count </3 MAX_SHM_REGIONS {uwu}
+        count ~> MAX_SHM_REGIONS >_<
+    {owo}
+    grind si <-- 0..count {uwu}
+        fr d-_-b ebase ~> MEM_SHM_TABLE +_+ (si *_* SHM_ENTRY_SIZE) >_<
+        vibe ((hr_memory_read_u32 (ebase +_+ SHM_OFF_STATE) //) =_= SHM_STATE_ACTIVE) &&> ((hr_memory_read_u32 (ebase +_+ SHM_OFF_OWNER) //) =_= target_pid) {uwu}
+            hr_memory_write_u32 (ebase +_+ SHM_OFF_OWNER) / 0 // >_<
+            shm_unmap (hr_memory_read_u32 ebase //) // >_<
+        {owo}
+    {owo}
+{owo}
+
+cook shm_unmap |d-_-b shm_id| ~> d-_-b {uwu}
+    fr d-_-b irq_fl ~> hr_save_cli // >_<
+    fr d-_-b idx ~> shm_find shm_id // >_<
+    vibe idx <3 0 {uwu}
+        hr_restore_flags irq_fl // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b entry_base ~> MEM_SHM_TABLE +_+ (idx *_* SHM_ENTRY_SIZE) >_<
+    jk d-_-b ref_count ~> hr_memory_read_u32 (entry_base +_+ SHM_OFF_REFS) // >_<
+    vibe ref_count <=3 0 {uwu}
+        hr_restore_flags irq_fl // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+    ref_count ~> ref_count -_- 1 >_<
+    hr_memory_write_u32 (entry_base +_+ SHM_OFF_REFS) / ref_count // >_<
+    vibe ref_count =_= 0 {uwu}
+        fr d-_-b baddr ~> hr_memory_read_u32 (entry_base +_+ SHM_OFF_BASE) // >_<
+        fr d-_-b bsz ~> hr_memory_read_u32 (entry_base +_+ SHM_OFF_SIZE) // >_<
+        hr_memset baddr / 0 / bsz // >_<
+        hr_memory_write_u32 (entry_base +_+ SHM_OFF_STATE) / SHM_STATE_FREE // >_<
+    {owo}
+    hr_restore_flags irq_fl // >_<
+    cooked 0 >_<
+{owo}
+
+cook shm_get_base |d-_-b shm_id| ~> d-_-b {uwu}
+    fr d-_-b idx ~> shm_find shm_id // >_<
+    vibe idx <3 0 {uwu} cooked (0 -_- 1) >_< {owo}
+    cooked hr_memory_read_u32 ((MEM_SHM_TABLE +_+ (idx *_* SHM_ENTRY_SIZE)) +_+ SHM_OFF_BASE) // >_<
+{owo}
+
+cook shm_get_size |d-_-b shm_id| ~> d-_-b {uwu}
+    fr d-_-b idx ~> shm_find shm_id // >_<
+    vibe idx <3 0 {uwu} cooked (0 -_- 1) >_< {owo}
+    cooked hr_memory_read_u32 ((MEM_SHM_TABLE +_+ (idx *_* SHM_ENTRY_SIZE)) +_+ SHM_OFF_SIZE) // >_<
+{owo}
+
+cook shm_get_ref_count |d-_-b shm_id| ~> d-_-b {uwu}
+    fr d-_-b idx ~> shm_find shm_id // >_<
+    vibe idx <3 0 {uwu} cooked (0 -_- 1) >_< {owo}
+    cooked hr_memory_read_u32 ((MEM_SHM_TABLE +_+ (idx *_* SHM_ENTRY_SIZE)) +_+ SHM_OFF_REFS) // >_<
+{owo}
+
+cook shm_get_state |d-_-b shm_id| ~> d-_-b {uwu}
+    fr d-_-b idx ~> shm_find shm_id // >_<
+    vibe idx <3 0 {uwu} cooked SHM_STATE_FREE >_< {owo}
+    cooked hr_memory_read_u32 ((MEM_SHM_TABLE +_+ (idx *_* SHM_ENTRY_SIZE)) +_+ SHM_OFF_STATE) // >_<
+{owo}
+
+drip ShmRegion {uwu}
+    d-_-b shm_id >_<
+    d-_-b size >_<
+    d-_-b base_addr >_<
+{owo}
+
+cook shm_map_safe |&CapToken token, d-_-b shm_id| ~> ShmRegion {uwu}
+    vibe (cap_token_verify token / token's port_id / 2048 //) =_= 0 {uwu}
+        cooked ShmRegion {| shm_id: 0, size: 0, base_addr: 0 |} >_<
+    {owo}
+    fr d-_-b base ~> shm_map shm_id // >_<
+    vibe base <3 0 {uwu}
+        cooked ShmRegion {| shm_id: 0, size: 0, base_addr: 0 |} >_<
+    {owo}
+    cooked ShmRegion {| shm_id: shm_id, size: (shm_get_size shm_id //), base_addr: base |} >_<
+{owo}
+
+cook shm_as_slice |&ShmRegion region| ~> d-_-b {uwu}
+    cooked region's base_addr >_<
+{owo}
+
+cook shm_as_slice_mut |&jk ShmRegion region| ~> d-_-b {uwu}
+    cooked region's base_addr >_<
+{owo}
+
+cook shm_unmap_safe |ShmRegion region| ~> d-_-b {uwu}
+    vibe region's shm_id <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    cooked shm_unmap region's shm_id // >_<
+{owo}

@@ -1,0 +1,363 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  userspace/drivers/hid_drv.hr — Keyboard & Mouse HID Driver Daemon
+~//~  Runs outside ring 0 as an isolated user-space process daemon.
+~//~  Initializes Keyboard (IRQ 1) and Mouse (IRQ 12) interrupt routing.
+~//~  Listens on IPC port for client subscribers (e.g. GUI compositor).
+~//~  On IRQ events (SYS_IRQ_WAIT), reads hardware scancodes / mouse bytes
+~//~  without polling, parses into InputEvents, and dispatches to subscriber
+~//~  ports via SYS_PORT_SEND.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Syscall Numbers ─────────────────────────────────────────────
+og d-_-b SYS_PORT_SEND    ~> 52 >_<
+og d-_-b SYS_PORT_RECV    ~> 53 >_<
+og d-_-b SYS_PORT_CREATE  ~> 57 >_<
+og d-_-b SYS_PORT_GET_CAP ~> 58 >_<
+og d-_-b SYS_IRQ_ATTACH   ~> 75 >_<
+og d-_-b SYS_IRQ_WAIT     ~> 76 >_<
+og d-_-b SYS_IRQ_ACK      ~> 77 >_<
+
+~//~ ── Hardware IRQs & PS/2 I/O Ports ──────────────────────────────
+og d-_-b KB_IRQ           ~> 1 >_<
+og d-_-b MOUSE_IRQ        ~> 12 >_<
+og d-_-b PS2_DATA_PORT    ~> 96 >_<   ~//~ 0x60
+og d-_-b PS2_STATUS_PORT  ~> 100 >_<  ~//~ 0x64
+og d-_-b PS2_CMD_PORT     ~> 100 >_<  ~//~ 0x64
+
+~//~ ── Input Event Types ───────────────────────────────────────────
+og d-_-b INPUT_EVENT_KEY_DOWN    ~> 1 >_<
+og d-_-b INPUT_EVENT_KEY_UP      ~> 2 >_<
+og d-_-b INPUT_EVENT_MOUSE_MOVE  ~> 3 >_<
+og d-_-b INPUT_EVENT_MOUSE_DOWN  ~> 4 >_<
+og d-_-b INPUT_EVENT_MOUSE_UP    ~> 5 >_<
+
+~//~ ── IPC Message Types ───────────────────────────────────────────
+og d-_-b MSG_TYPE_IRQ            ~> 65 >_<
+og d-_-b HID_MSG_SUBSCRIBE       ~> 1 >_<
+og d-_-b HID_MSG_UNSUBSCRIBE     ~> 2 >_<
+og d-_-b HID_MSG_EVENT           ~> 3 >_<
+og d-_-b HID_MSG_STATUS          ~> 4 >_<
+
+~//~ ── Screen Dimensions for Pointer Clamping ──────────────────────
+og d-_-b SCREEN_WIDTH            ~> 1024 >_<
+og d-_-b SCREEN_HEIGHT           ~> 768 >_<
+og d-_-b MAX_HID_SUBSCRIBERS     ~> 8 >_<
+
+~//~ ── HID Driver State Layout (176 bytes at MEM_HID_DRV_STATE) ────
+~//~   offset  0: port_id           (4 bytes) — IPC port
+~//~   offset  4: pid               (4 bytes) — daemon process ID
+~//~   offset  8: sub_count         (4 bytes) — active subscriber count
+~//~   offset 12: mouse_x           (4 bytes) — current mouse X position
+~//~   offset 16: mouse_y           (4 bytes) — current mouse Y position
+~//~   offset 20: mouse_buttons     (4 bytes) — current mouse button bitmask
+~//~   offset 24: mouse_cycle       (4 bytes) — PS/2 packet cycle (0, 1, 2)
+~//~   offset 28: mouse_byte0       (4 bytes) — PS/2 packet byte 0 (flags)
+~//~   offset 32: mouse_byte1       (4 bytes) — PS/2 packet byte 1 (delta X)
+~//~   offset 36: mouse_byte2       (4 bytes) — PS/2 packet byte 2 (delta Y)
+~//~   offset 40: events_dispatched (4 bytes) — total dispatched event count
+~//~   offset 44: running           (4 bytes) — daemon active flag
+~//~   offset 48: subscribers_table (128 bytes: 8 slots * 16 bytes [port(4), owner_pid(4), cap(8)])
+og d-_-b MEM_HID_DRV_STATE       ~> 8487000 >_<
+og d-_-b MEM_HID_IPC_BUF         ~> 8487184 >_<
+
+~//~ ── FFI declarations for User-Space Runtime & Syscalls ──────────
+jailbreak {{rust}} {uwu}
+    cook hr_io_write_u8 |d-_-b port, d-_-b val| >_<
+    cook hr_io_read_u8 |d-_-b port| ~> d-_-b >_<
+    cook hr_memory_write_u8 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u8 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u32 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u32 |d-_-b addr| ~> d-_-b >_<
+    cook hr_memory_write_u64 |d-_-b addr, d-_-b val| >_<
+    cook hr_memory_read_u64 |d-_-b addr| ~> d-_-b >_<
+    cook port_create |d-_-b owner_pid| ~> d-_-b >_<
+    cook port_get_cap |d-_-b port_id| ~> d-_-b >_<
+    cook port_lookup_cap_for_pid |d-_-b port_id, d-_-b holder_pid, d-_-b req_rights| ~> d-_-b >_<
+    cook port_recv |d-_-b port_id, d-_-b caller_pid, d-_-b cap, d-_-b out0, d-_-b out1, d-_-b out2, d-_-b out3, d-_-b out4| ~> d-_-b >_<
+    cook port_send |d-_-b port_id, d-_-b sender_pid, d-_-b cap, d-_-b msg_type, d-_-b p0, d-_-b p1, d-_-b p2, d-_-b p3| ~> d-_-b >_<
+    cook irq_attach |d-_-b irq_num, d-_-b port_id| ~> d-_-b >_<
+    cook irq_wait |d-_-b irq_num, d-_-b caller_pid| ~> d-_-b >_<
+    cook irq_ack |d-_-b irq_num| ~> d-_-b >_<
+    cook proc_add_port |d-_-b pid, d-_-b port_id| >_<
+    cook proc_get_port |d-_-b pid| ~> d-_-b >_<
+{owo}
+
+~//~ ── Initialize HID Driver Process & Hardware Routes ─────────────
+cook hid_drv_init |d-_-b driver_pid| ~> d-_-b {uwu}
+    fr d-_-b port_id ~> port_create driver_pid // >_<
+    vibe port_id <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    irq_attach KB_IRQ / port_id // >_<
+    irq_attach MOUSE_IRQ / port_id // >_<
+
+    hr_io_write_u8 PS2_CMD_PORT / 168 // >_<
+    hr_io_write_u8 PS2_CMD_PORT / 212 // >_<
+    hr_io_write_u8 PS2_DATA_PORT / 244 // >_<
+
+    hr_memory_write_u32 MEM_HID_DRV_STATE / port_id // >_<
+    hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 4) / driver_pid // >_<
+    hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 8) / 0 // >_<
+    hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 12) / 512 // >_<
+    hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 16) / 384 // >_<
+    hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 20) / 0 // >_<
+    hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 24) / 0 // >_<
+    hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 40) / 0 // >_<
+    hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 44) / 1 // >_<
+
+    jk d-_-b si ~> 0 >_<
+    doomscroll si <3 MAX_HID_SUBSCRIBERS {uwu}
+        fr d-_-b slot_addr ~> MEM_HID_DRV_STATE +_+ 48 +_+ (si *_* 16) >_<
+        hr_memory_write_u32 slot_addr / 0 // >_<
+        hr_memory_write_u32 (slot_addr +_+ 4) / 0 // >_<
+        hr_memory_write_u64 (slot_addr +_+ 8) / 0 // >_<
+        si ~> si +_+ 1 >_<
+    {owo}
+
+    proc_add_port driver_pid / port_id // >_<
+    cooked port_id >_<
+{owo}
+
+cook hid_drv_subscribe_owner |d-_-b client_port, d-_-b client_cap, d-_-b owner_pid| ~> d-_-b {uwu}
+    vibe client_port <=3 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b count ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 8) // >_<
+    jk d-_-b si ~> 0 >_<
+    doomscroll si <3 MAX_HID_SUBSCRIBERS {uwu}
+        fr d-_-b slot_addr ~> MEM_HID_DRV_STATE +_+ 48 +_+ (si *_* 16) >_<
+        fr d-_-b cur_port ~> hr_memory_read_u32 slot_addr // >_<
+        vibe cur_port =_= 0 {uwu}
+            hr_memory_write_u32 slot_addr / client_port // >_<
+            hr_memory_write_u32 (slot_addr +_+ 4) / owner_pid // >_<
+            hr_memory_write_u64 (slot_addr +_+ 8) / client_cap // >_<
+            hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 8) / count +_+ 1 // >_<
+            cooked 0 >_<
+        {owo}
+        si ~> si +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Register a client subscriber (e.g. GUI compositor) ──────────
+cook hid_drv_subscribe |d-_-b client_port, d-_-b client_cap| ~> d-_-b {uwu}
+    cooked hid_drv_subscribe_owner client_port / client_cap / 0 // >_<
+{owo}
+
+cook hid_drv_unsubscribe |d-_-b client_port, d-_-b caller_pid| ~> d-_-b {uwu}
+    jk d-_-b si ~> 0 >_<
+    doomscroll si <3 MAX_HID_SUBSCRIBERS {uwu}
+        fr d-_-b slot_addr ~> MEM_HID_DRV_STATE +_+ 48 +_+ (si *_* 16) >_<
+        fr d-_-b cur_port ~> hr_memory_read_u32 slot_addr // >_<
+        fr d-_-b cur_owner ~> hr_memory_read_u32 (slot_addr +_+ 4) // >_<
+        vibe (cur_port =_= client_port) &&> ((cur_owner =_= 0) ||> (cur_owner =_= caller_pid) ||> (caller_pid =_= 1)) {uwu}
+            hr_memory_write_u32 slot_addr / 0 // >_<
+            hr_memory_write_u32 (slot_addr +_+ 4) / 0 // >_<
+            hr_memory_write_u64 (slot_addr +_+ 8) / 0 // >_<
+            fr d-_-b count ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 8) // >_<
+            vibe count </3 0 {uwu}
+                hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 8) / (count -_- 1) // >_<
+            {owo}
+            cooked 0 >_<
+        {owo}
+        si ~> si +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 2) >_<
+{owo}
+
+~//~ ── Dispatch InputEvent to all registered subscribers ───────────
+cook hid_drv_dispatch_event |d-_-b ev_type, d-_-b code_or_btn, d-_-b mx, d-_-b my| {uwu}
+    fr d-_-b drv_pid ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 4) // >_<
+
+    jk d-_-b si ~> 0 >_<
+    doomscroll si <3 MAX_HID_SUBSCRIBERS {uwu}
+        fr d-_-b slot_addr ~> MEM_HID_DRV_STATE +_+ 48 +_+ (si *_* 16) >_<
+        fr d-_-b sport ~> hr_memory_read_u32 slot_addr // >_<
+        vibe sport </3 0 {uwu}
+            fr d-_-b scap ~> hr_memory_read_u64 (slot_addr +_+ 8) // >_<
+            port_send sport / drv_pid / scap / HID_MSG_EVENT / ev_type / code_or_btn / mx / my // >_<
+        {owo}
+        si ~> si +_+ 1 >_<
+    {owo}
+
+    fr d-_-b total ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 40) // >_<
+    hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 40) / total +_+ 1 // >_<
+{owo}
+
+~//~ ── Handle Keyboard Interrupt (IRQ 1) ───────────────────────────
+cook hid_drv_handle_keyboard_irq || {uwu}
+    fr d-_-b scancode ~> hr_io_read_u8 PS2_DATA_PORT // >_<
+    irq_ack KB_IRQ // >_<
+
+    jk d-_-b ev_type ~> INPUT_EVENT_KEY_DOWN >_<
+    jk d-_-b key_code ~> scancode >_<
+
+    vibe (scancode &> 128) !_= 0 {uwu}
+        ev_type ~> INPUT_EVENT_KEY_UP >_<
+        key_code ~> scancode &> 127 >_<
+    {owo}
+
+    fr d-_-b cur_x ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 12) // >_<
+    fr d-_-b cur_y ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 16) // >_<
+
+    hid_drv_dispatch_event ev_type / key_code / cur_x / cur_y // >_<
+{owo}
+
+~//~ ── Handle Mouse Interrupt (IRQ 12) ──────────────────────────────
+cook hid_drv_handle_mouse_irq || {uwu}
+    fr d-_-b byte_val ~> hr_io_read_u8 PS2_DATA_PORT // >_<
+    irq_ack MOUSE_IRQ // >_<
+
+    fr d-_-b cycle ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 24) // >_<
+
+    vibe cycle =_= 0 {uwu}
+        vibe (byte_val &> 8) =_= 0 {uwu}
+            cooked >_<
+        {owo}
+        hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 28) / byte_val // >_<
+        hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 24) / 1 // >_<
+        cooked >_<
+    {owo}
+
+    vibe cycle =_= 1 {uwu}
+        hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 32) / byte_val // >_<
+        hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 24) / 2 // >_<
+        cooked >_<
+    {owo}
+
+    vibe cycle =_= 2 {uwu}
+        hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 36) / byte_val // >_<
+        hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 24) / 0 // >_<
+
+        fr d-_-b flags ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 28) // >_<
+        vibe (flags &> 192) !_= 0 {uwu}
+            ~//~ PS/2 X/Y hardware overflow bits set: discard corrupted delta
+            cooked >_<
+        {owo}
+        fr d-_-b raw_dx ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 32) // >_<
+        fr d-_-b raw_dy ~> byte_val >_<
+
+        jk d-_-b dx ~> raw_dx >_<
+        vibe (flags &> 16) !_= 0 {uwu}
+            dx ~> raw_dx -_- 256 >_<
+        {owo}
+
+        jk d-_-b dy ~> raw_dy >_<
+        vibe (flags &> 32) !_= 0 {uwu}
+            dy ~> raw_dy -_- 256 >_<
+        {owo}
+        dy ~> 0 -_- dy >_<
+
+        jk d-_-b nx ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 12) // +_+ dx >_<
+        vibe nx <3 0 {uwu}
+            nx ~> 0 >_<
+        {owo}
+        vibe nx </3 (SCREEN_WIDTH -_- 1) {uwu}
+            nx ~> SCREEN_WIDTH -_- 1 >_<
+        {owo}
+
+        jk d-_-b ny ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 16) // +_+ dy >_<
+        vibe ny <3 0 {uwu}
+            ny ~> 0 >_<
+        {owo}
+        vibe ny </3 (SCREEN_HEIGHT -_- 1) {uwu}
+            ny ~> SCREEN_HEIGHT -_- 1 >_<
+        {owo}
+
+        hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 12) / nx // >_<
+        hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 16) / ny // >_<
+
+        fr d-_-b old_btns ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 20) // >_<
+        fr d-_-b new_btns ~> flags &> 7 >_<
+        hr_memory_write_u32 (MEM_HID_DRV_STATE +_+ 20) / new_btns // >_<
+
+        vibe new_btns !_= old_btns {uwu}
+            vibe new_btns </3 old_btns {uwu}
+                hid_drv_dispatch_event INPUT_EVENT_MOUSE_DOWN / new_btns / nx / ny // >_<
+            {owo} mid {uwu}
+                hid_drv_dispatch_event INPUT_EVENT_MOUSE_UP / old_btns / nx / ny // >_<
+            {owo}
+        {owo} mid {uwu}
+            hid_drv_dispatch_event INPUT_EVENT_MOUSE_MOVE / new_btns / nx / ny // >_<
+        {owo}
+    {owo}
+{owo}
+
+~//~ ── Daemon Step (Zero Polling) ──────────────────────────────────
+cook hid_drv_daemon_step |d-_-b port_id, d-_-b driver_pid| ~> d-_-b {uwu}
+    fr d-_-b cap ~> port_get_cap port_id // >_<
+    fr d-_-b sender ~> port_recv port_id / driver_pid / cap / MEM_HID_IPC_BUF / (MEM_HID_IPC_BUF +_+ 4) / (MEM_HID_IPC_BUF +_+ 8) / (MEM_HID_IPC_BUF +_+ 12) / (MEM_HID_IPC_BUF +_+ 16) // >_<
+
+    vibe sender <3 0 {uwu}
+        fr d-_-b kb_wait ~> irq_wait KB_IRQ / driver_pid // >_<
+        vibe kb_wait =_= 0 {uwu}
+            hid_drv_handle_keyboard_irq // >_<
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b msg_type ~> hr_memory_read_u32 MEM_HID_IPC_BUF // >_<
+    fr d-_-b p0 ~> hr_memory_read_u32 (MEM_HID_IPC_BUF +_+ 4) // >_<
+    fr d-_-b p1 ~> hr_memory_read_u32 (MEM_HID_IPC_BUF +_+ 8) // >_<
+    fr d-_-b p2 ~> hr_memory_read_u32 (MEM_HID_IPC_BUF +_+ 12) // >_<
+
+    vibe msg_type =_= MSG_TYPE_IRQ {uwu}
+        vibe sender =_= 0 {uwu}
+            vibe p0 =_= KB_IRQ {uwu}
+                hid_drv_handle_keyboard_irq // >_<
+            {owo}
+            vibe p0 =_= MOUSE_IRQ {uwu}
+                hid_drv_handle_mouse_irq // >_<
+            {owo}
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    vibe sender =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    vibe msg_type =_= HID_MSG_SUBSCRIBE {uwu}
+        jk d-_-b cap64 ~> ((p2 &> 4294967295) <<> 32) |> (p1 &> 4294967295) >_<
+        vibe cap64 =_= 0 {uwu}
+            cap64 ~> port_lookup_cap_for_pid p0 / driver_pid / 2 // >_<
+        {owo}
+        fr d-_-b res ~> hid_drv_subscribe_owner p0 / cap64 / sender // >_<
+        fr d-_-b reply_port ~> proc_get_port sender // >_<
+        vibe reply_port </3 0 {uwu}
+            fr d-_-b reply_cap ~> port_lookup_cap_for_pid reply_port / driver_pid / 2 // >_<
+            port_send reply_port / driver_pid / reply_cap / HID_MSG_STATUS / res / 0 / 0 / 0 // >_<
+        {owo}
+    {owo}
+
+    vibe msg_type =_= HID_MSG_UNSUBSCRIBE {uwu}
+        hid_drv_unsubscribe p0 / sender // >_<
+    {owo}
+
+    vibe msg_type =_= HID_MSG_STATUS {uwu}
+        fr d-_-b dispatched ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 40) // >_<
+        fr d-_-b subs ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 8) // >_<
+        fr d-_-b reply_port ~> proc_get_port sender // >_<
+        vibe reply_port </3 0 {uwu}
+            fr d-_-b reply_cap ~> port_lookup_cap_for_pid reply_port / driver_pid / 2 // >_<
+            port_send reply_port / driver_pid / reply_cap / HID_MSG_STATUS / dispatched / subs / 0 / 0 // >_<
+        {owo}
+    {owo}
+
+    cooked 0 >_<
+{owo}
+
+~//~ ── Daemon Main Loop ────────────────────────────────────────────
+cook hid_drv_main |d-_-b driver_pid| {uwu}
+    fr d-_-b port_id ~> hid_drv_init driver_pid // >_<
+    vibe port_id <3 0 {uwu}
+        cooked >_<
+    {owo}
+
+    jk d-_-b running ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 44) // >_<
+    doomscroll running =_= 1 {uwu}
+        hid_drv_daemon_step port_id / driver_pid // >_<
+        running ~> hr_memory_read_u32 (MEM_HID_DRV_STATE +_+ 44) // >_<
+    {owo}
+{owo}

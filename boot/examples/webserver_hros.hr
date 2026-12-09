@@ -1,0 +1,152 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  webserver_hros.hr — HTTP server for HR-OS
+~//~  Written in HR-Lang, compiled inside HR-OS via Cranelift.
+~//~
+~//~  Same language as the Linux webserver, adapted for HR-OS stdlib.
+~//~  Uses kernel syscalls for networking (socket/bind/listen/accept/
+~//~  send/recv) via the runtime library (libhr_runtime_nostd.a).
+~//~
+~//~  Flow:
+~//~    1. Place on ExFAT disk: scripts/create_disk_nosudo.py
+~//~    2. Boot HR-OS: just run-disk-net
+~//~    3. In HR-OS shell:
+~//~       net                         <- init NIC
+~//~       compile webserver_hros.hr   <- parse + Cranelift + execute
+~//~    4. From host:
+~//~       curl http://localhost:8080
+~//~
+~//~  Since the compiled ELF links against the kernel runtime, it has
+~//~  access to hr_tcp_listen, hr_tcp_accept, hr_tcp_send, hr_tcp_recv,
+~//~  hr_print_str, hr_str_concat, hr_malloc, etc.
+~//~ ═══════════════════════════════════════════════════════════════
+~//~ ── Configuration ─────────────────────────────────
+og d-_-b PORT ~> 80 >_<
+
+og d-_-b RECV_BUF_SIZE ~> 4096 >_<
+
+og d-_-b RESP_BUF_SIZE ~> 4096 >_<
+
+~//~ ── FFI: kernel runtime functions ─────────────────
+jailbreak {{rust}} {uwu}
+    cook hr_tcp_listen |d-_-b port| ~> d-_-b >_<
+    cook hr_tcp_accept |d-_-b fd| ~> d-_-b >_<
+    cook hr_tcp_send |d-_-b fd, $_$ buf, d-_-b len| ~> d-_-b >_<
+    cook hr_tcp_recv |d-_-b fd, d-_-b buf, d-_-b len| ~> d-_-b >_<
+    cook hr_tcp_close |d-_-b fd| ~> d-_-b >_<
+    cook hr_print_str |$_$ ptr| >_<
+    cook hr_print_int |d-_-b val| >_<
+    cook hr_malloc |d-_-b size| ~> d-_-b >_<
+    cook hr_free |d-_-b ptr| >_<
+    cook hr_str_concat |$_$ a, $_$ b| ~> $_$ >_<
+    cook hr_str_len |$_$ s| ~> d-_-b >_<
+    cook hr_str_dup |$_$ s| ~> $_$ >_<
+    cook hr_str_free |$_$ s| >_<
+    cook hr_memcpy |d-_-b dst, d-_-b src, d-_-b n| ~> d-_-b >_<
+{owo}
+
+~//~ Networking
+~//~ Console output
+~//~ Memory
+~//~ Strings
+~//~ Low-level memory access (for building HTTP response)
+~//~ ── Build HTTP response headers ───────────────────
+~//~ Returns: pointer to a complete HTTP response string
+cook build_response |$_$ body| ~> $_$ {uwu}
+    jk $_$ status_line ~> {{HTTP/1.0 200 OK}} >_<
+    jk $_$ content_type ~> {{Content-Type: text/html}} >_<
+    jk $_$ server_hdr ~> {{Server: HR-OS/HR-Lang/1.0 (Hot & Ready)}} >_<
+    jk $_$ connection ~> {{Connection: close}} >_<
+    jk $_$ crlf ~> {{\n}} >_<
+    ~//~ Build full response: status + headers + blank line + body
+    jk $_$ resp ~> status_line o_o crlf o_o content_type o_o crlf o_o server_hdr o_o crlf o_o connection o_o crlf o_o crlf o_o body >_<
+    cooked resp >_<
+{owo}
+
+~//~ ── Build the HTML page ───────────────────────────
+cook build_page || ~> $_$ {uwu}
+    jk $_$ html ~> {{<!DOCTYPE html>}} o_o {{<html>}} o_o {{<head>}} o_o {{<title>HR-OS Webserver</title>}} o_o {{<style>}} o_o {{body { font-family: system-ui, sans-serif; max-width: 600px; }} o_o {{margin: 50px auto; padding: 20px; background: #1a1a2e; color: #e0e0e0; } }} o_o {{h1 { color: #e94560; font-size: 2em; } }} o_o {{.info { background: #16213e; padding: 15px; border-radius: 8px; margin: 10px 0; } }} o_o {{code { background: #0f3460; padding: 2px 6px; border-radius: 4px; } }} o_o {{</style>}} o_o {{</head>}} o_o {{<body>}} o_o {{<h1>HR-OS Webserver</h1>}} o_o {{<div class=\"info\">}} o_o {{<p>Compiled from <code>webserver_hros.hr</code> source on ExFAT disk</p>}} o_o {{<p>Compiled <b>inside HR-OS</b> using the Cranelift backend</p>}} o_o {{<p>Running in <b>Ring 3 userspace</b> with proper kernel isolation</p>}} o_o {{</div>}} o_o {{<div class=\"info\">}} o_o {{<p>Architecture: native (x86_64 / aarch64)</p>}} o_o {{<p>Networking: TCP via e1000 NIC driver + kernel syscalls</p>}} o_o {{<p>Stdlib: libhr_runtime_nostd (strings, malloc, TCP)</p>}} o_o {{</div>}} o_o {{<p><small>HR-Lang: A suggestive, Cranelift-compiled programming language</small></p>}} o_o {{</body></html>}} >_<
+    cooked html >_<
+{owo}
+
+~//~ ── Handle a single client connection ─────────────
+~//~ Read the request, send the response, done.
+cook handle_client |d-_-b conn_fd| {uwu}
+    ~//~ Allocate receive buffer
+    jk d-_-b req_buf ~> hr_malloc RECV_BUF_SIZE // >_<
+    vibe req_buf =_= 0 {uwu}
+        hr_print_str {{[WS] ERROR: malloc failed for recv buffer}} // >_<
+        cooked >_<
+    {owo}
+    ~//~ Receive the HTTP request
+    fr d-_-b req_len ~> hr_tcp_recv conn_fd / req_buf / RECV_BUF_SIZE // >_<
+    vibe req_len <=3 0 {uwu}
+        hr_print_str {{[WS] No data received}} // >_<
+        hr_free req_buf // >_<
+        cooked >_<
+    {owo}
+    hr_print_str {{[WS] Received request}} // >_<
+    hr_print_int req_len // >_<
+    hr_print_str {{ bytes}} // >_<
+    ~//~ Build the response
+    fr $_$ page ~> build_page // >_<
+    fr $_$ response ~> build_response page // >_<
+    fr d-_-b resp_len ~> hr_str_len response // >_<
+    hr_print_str {{[WS] Sending response}} // >_<
+    hr_print_int resp_len // >_<
+    hr_print_str {{ bytes}} // >_<
+    ~//~ Send the response via TCP
+    fr d-_-b sent ~> hr_tcp_send conn_fd / response / resp_len // >_<
+    vibe sent <3 0 {uwu}
+        hr_print_str {{[WS] ERROR: send failed}} // >_<
+    {owo}
+    mid {uwu}
+        hr_print_str {{[WS] Response sent successfully}} // >_<
+    {owo}
+    ~//~ Clean up
+    hr_str_free rebound(response) // >_<
+    hr_str_free page // >_<
+    hr_free req_buf // >_<
+{owo}
+
+~//~ ── Main: Start the server ────────────────────────
+~//~ Opens a TCP listener and accepts connections forever.
+cook main || ~> d-_-b {uwu}
+    ngl {{═══════════════════════════════════════════}} >_<
+    ngl {{ HR-OS Webserver — Hot & Ready}} >_<
+    ngl {{ Compiled with Cranelift inside HR-OS}} >_<
+    ngl {{═══════════════════════════════════════════}} >_<
+    hr_print_str {{[WS] Starting TCP listener on port 80...}} // >_<
+    ~//~ Create socket, bind to port 80, listen
+    fr d-_-b listener ~> hr_tcp_listen PORT // >_<
+    vibe listener <3 0 {uwu}
+        hr_print_str {{[WS] FATAL: Could not create listener}} // >_<
+        hr_print_int listener // >_<
+        cooked listener >_<
+    {owo}
+    hr_print_str {{[WS] Listening on port 80}} // >_<
+    hr_print_str {{[WS] curl http://localhost:8080 from host}} // >_<
+    ~//~ Accept loop: handle one connection at a time
+    jk d-_-b request_count ~> 0 >_<
+    yolo {uwu}
+        hr_print_str {{[WS] Waiting for connection...}} // >_<
+        fr d-_-b conn ~> hr_tcp_accept listener // >_<
+        vibe conn <3 0 {uwu}
+            hr_print_str {{[WS] Accept failed, retrying...}} // >_<
+        {owo}
+        mid {uwu}
+            request_count ~> request_count +_+ 1 >_<
+            hr_print_str {{[WS] Connection accepted, request #}} // >_<
+            hr_print_int request_count // >_<
+            ~//~ Handle the request
+            handle_client conn // >_<
+            ~//~ Close the connection (sends FIN, resets to LISTEN)
+            hr_tcp_close conn // >_<
+        {owo}
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Launch!
+fr d-_-b result ~> main // >_<
+
+ngl result >_<

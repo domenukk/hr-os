@@ -1,0 +1,141 @@
+~//~ ══════════════════════════════════════════════════════════════
+~//~  HR-OS Web Audio & Waveform Studio (.hrapp)
+~//~  Interactive Chime Synthesizer + Harmonic Bar Visualizer
+~//~ ══════════════════════════════════════════════════════════════
+
+app hr_synth {
+  name: "HR Synth Studio",
+  subtitle: "Harmonic Waveform & Audio Synthesizer",
+  category: "Multimedia",
+  icon_bg: "#ec4899",
+  permissions: ["ui", "audio"],
+  width: 500,
+  height: 360,
+
+  ui: `
+    <div class="synth-root">
+      <div class="synth-header">
+        <div>
+          <div class="synth-title">HR-OS Harmonic Synthesizer</div>
+          <div class="synth-sub">Ring 3 Audio &amp; Waveform Generator</div>
+        </div>
+        <span class="synth-badge" id="synth-freq-readout">440 Hz (A4)</span>
+      </div>
+
+      <div class="synth-bars" id="synth-bars">
+        <div class="s-bar" style="height:35%;background-color:#38bdf8;"></div>
+        <div class="s-bar" style="height:65%;background-color:#818cf8;"></div>
+        <div class="s-bar" style="height:90%;background-color:#c084fc;"></div>
+        <div class="s-bar" style="height:75%;background-color:#e879f9;"></div>
+        <div class="s-bar" style="height:55%;background-color:#f472b6;"></div>
+        <div class="s-bar" style="height:80%;background-color:#fb7185;"></div>
+        <div class="s-bar" style="height:45%;background-color:#38bdf8;"></div>
+        <div class="s-bar" style="height:60%;background-color:#4ade80;"></div>
+      </div>
+
+      <div class="synth-keys">
+        <button class="note-btn" data-note="C4" data-hz="261.6">C4 (262Hz)</button>
+        <button class="note-btn" data-note="E4" data-hz="329.6">E4 (330Hz)</button>
+        <button class="note-btn" data-note="G4" data-hz="392.0">G4 (392Hz)</button>
+        <button class="note-btn" data-note="A4" data-hz="440.0">A4 (440Hz)</button>
+        <button class="note-btn" data-note="C5" data-hz="523.3">C5 (523Hz)</button>
+      </div>
+
+      <div class="synth-footer" id="hr-app-output">
+        Click any harmonic note key to trigger waveform synthesis.
+      </div>
+    </div>
+  `,
+
+  style: `
+    .synth-root {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      padding: 14px;
+      background-color: #0b0f19;
+      color: #f8fafc;
+      box-sizing: border-box;
+    }
+    .synth-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .synth-title { font-size: 15px; font-weight: bold; color: #f472b6; }
+    .synth-sub { font-size: 10.5px; color: #94a3b8; }
+    .synth-badge {
+      background-color: #1e293b;
+      color: #38bdf8;
+      border: 1px solid #334155;
+      padding: 3px 8px;
+      font-family: monospace;
+      font-size: 11px;
+      font-weight: bold;
+    }
+    .synth-bars {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 6px;
+      height: 110px;
+      background-color: #020617;
+      border: 1px solid #1e293b;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+      box-sizing: border-box;
+    }
+    .s-bar {
+      flex: 1;
+      border: 1px solid #ffffff;
+    }
+    .synth-keys {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .note-btn {
+      flex: 1;
+      background-color: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      padding: 8px 4px;
+      font-size: 11px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    .note-btn:hover { background-color: #ec4899; border-color: #f472b6; }
+    .synth-footer {
+      background-color: #020617;
+      border: 1px solid #1e293b;
+      padding: 6px 10px;
+      font-family: monospace;
+      font-size: 10.5px;
+      color: #4ade80;
+    }
+  `,
+
+  script: `
+    const readout = document.getElementById('synth-freq-readout');
+    const out = document.getElementById('hr-app-output');
+    const bars = document.querySelectorAll('.s-bar');
+
+    document.querySelectorAll('.note-btn').forEach((btn, idx) => {
+      btn.addEventListener('click', () => {
+        const note = btn.getAttribute('data-note') || 'A4';
+        const hz = btn.getAttribute('data-hz') || '440.0';
+        if (readout) readout.textContent = hz + ' Hz (' + note + ')';
+        bars.forEach((b, bIdx) => {
+          const h = 25 + ((idx * 19 + bIdx * 23) % 70);
+          b.style.height = h + '%';
+        });
+        if (out) out.textContent = '[SYNTH] Triggered harmonic oscillator: ' + note + ' @ ' + hz + ' Hz';
+      });
+    });
+  `
+}
+
+cook synth_oscillator |d-_-b freq_hz| ~> d-_-b {uwu}
+  cooked freq_hz >_<
+{owo}

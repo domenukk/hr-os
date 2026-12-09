@@ -1,0 +1,75 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHONDONTWRITEBYTECODE: "1"
+  HR_LANG_ROOT: ${{ github.workspace }}/hr-lang
+
+defaults:
+  run:
+    working-directory: hr-os
+
+jobs:
+  build-site:
+    name: Build HR-OS Landing Page & Live Browser Desktop
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: hr-os
+      - uses: ./hr-os/.github/actions/checkout-hr-lang
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            hr-lang -> target
+      - name: Build sibling hr_frontend.wasm, Cobalt Web Shell, hros_kernel.wasm, and static site
+        run: |
+          (cd boot/web_shell && npm ci --ignore-scripts --no-audit --no-fund)
+          CARGO_TARGET_DIR="${HR_LANG_ROOT}/hr-frontend/target" cargo +stable rustc --locked --lib --crate-type cdylib \
+            --manifest-path "${HR_LANG_ROOT}/hr-frontend/Cargo.toml" --target wasm32-unknown-unknown --release
+          (cd "${HR_LANG_ROOT}" && cargo +stable build --locked --bin hr-lang)
+          python3 -B boot/web_shell/build.py
+          python3 -B site/build_site.py --out-dir dist/site
+          test -s dist/site/index.html
+          test -s dist/site/site.js
+          test -s dist/site/catalog.js
+          test -s dist/site/hr_frontend.wasm
+          test -s dist/site/hros_kernel.wasm
+          test -s dist/site/desktop_shell.html
+          test -s dist/site/test_pages/acid2.html
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+        with:
+          path: hr-os/dist/site
+
+  deploy-site:
+    name: Deploy to GitHub Pages
+    needs: build-site
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

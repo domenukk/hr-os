@@ -1,0 +1,1148 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  File Write
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Write directory entry set for a new file ───────────────────
+~//~ Creates a File(0x85) + Stream(0xC0) + FileName(0xC1) entry set.
+~//~ root_buf: address of loaded root directory cluster buffer
+~//~ entry_offset: byte offset within buffer for first entry
+~//~ name_ptr: pointer to null-terminated ASCII filename
+~//~ first_cluster: cluster allocated for file data
+~//~ data_len: file size in bytes
+~//~ Returns 0 on success.
+~//~ ── Fast exponential-doubling zero-fill via hr_memory_write_u32 + hr_memcpy ──
+cook exfat_zero_range |d-_-b dst, d-_-b len| {uwu}
+    vibe (dst <=3 0) ||> (len <=3 0) {uwu}
+        cooked >_<
+    {owo}
+    jk d-_-b seed ~> len >_<
+    vibe seed </3 64 {uwu}
+        seed ~> 64 >_<
+    {owo}
+    jk d-_-b off ~> 0 >_<
+    doomscroll (off +_+ 4) <=3 seed {uwu}
+        hr_memory_write_u32 (dst +_+ off) / 0 // >_<
+        off ~> off +_+ 4 >_<
+    {owo}
+    doomscroll off <3 seed {uwu}
+        hr_memory_write_u8 (dst +_+ off) / 0 // >_<
+        off ~> off +_+ 1 >_<
+    {owo}
+    jk d-_-b filled ~> seed >_<
+    doomscroll filled <3 len {uwu}
+        jk d-_-b step ~> len -_- filled >_<
+        vibe step </3 filled {uwu}
+            step ~> filled >_<
+        {owo}
+        hr_memcpy (dst +_+ filled) / dst / step // >_<
+        filled ~> filled +_+ step >_<
+    {owo}
+{owo}
+
+~//~ ── Compute validated filename length (1..254) or -1 on invalid ──
+cook exfat_checked_name_len |d-_-b name_ptr| ~> d-_-b {uwu}
+    vibe name_ptr <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    jk d-_-b nlen ~> 0 >_<
+    doomscroll nlen <=3 254 {uwu}
+        fr d-_-b nc ~> hr_memory_read_u8 (name_ptr +_+ nlen) // >_<
+        vibe nc =_= 0 {uwu}
+            vibe (exfat_validate_component name_ptr / nlen //) !_= 0 {uwu}
+                cooked (0 -_- 1) >_<
+            {owo}
+            cooked nlen >_<
+        {owo}
+        nlen ~> nlen +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── Find `needed_slots = 2 + (nlen + 14) / 15` consecutive free slots within cluster ──
+cook exfat_find_free_dir_slots |d-_-b dir_buf, d-_-b bpc, d-_-b name_ptr| ~> d-_-b {uwu}
+    vibe (bpc <3 EXFAT_DIR_ENTRY_SIZE) ||> (bpc </3 32768) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b nlen ~> exfat_checked_name_len name_ptr // >_<
+    vibe nlen <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b needed_slots ~> 2 +_+ ((nlen +_+ 14) /_/ 15) >_<
+    fr d-_-b entries_per_cluster ~> bpc /_/ EXFAT_DIR_ENTRY_SIZE >_<
+    vibe needed_slots </3 entries_per_cluster {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    jk d-_-b si ~> 0 >_<
+    doomscroll (si +_+ needed_slots) <=3 entries_per_cluster {uwu}
+        jk d-_-b all_free ~> 1 >_<
+        jk d-_-b k ~> 0 >_<
+        doomscroll k <3 needed_slots {uwu}
+            fr d-_-b st_addr ~> dir_buf +_+ ((si +_+ k) *_* EXFAT_DIR_ENTRY_SIZE) >_<
+            vibe ((hr_memory_read_u8 st_addr //) &> 128) !_= 0 {uwu}
+                all_free ~> 0 >_<
+                k ~> needed_slots >_<
+            {owo} mid {uwu}
+                k ~> k +_+ 1 >_<
+            {owo}
+        {owo}
+        vibe all_free =_= 1 {uwu}
+            cooked si >_<
+        {owo}
+        si ~> si +_+ 1 >_<
+    {owo}
+    cooked (0 -_- 1) >_<
+{owo}
+
+~//~ ── ExFAT §7.6.4 16-bit NameHash over uppercased UTF-16LE filename ──
+cook exfat_compute_name_hash |d-_-b name_ptr, d-_-b nlen| ~> d-_-b {uwu}
+    jk d-_-b hash ~> 0 >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 nlen {uwu}
+        jk d-_-b uc ~> hr_memory_read_u8 (name_ptr +_+ i) // >_<
+        vibe (uc <=/3 97) &&> (uc <=3 122) {uwu}
+            uc ~> uc -_- 32 >_<
+        {owo}
+        hash ~> ((((hash &> 1) <<> 15) |> ((hash <>> 1) &> 32767)) +_+ uc) &> 65535 >_<
+        hash ~> (((hash &> 1) <<> 15) |> ((hash <>> 1) &> 32767)) &> 65535 >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked hash >_<
+{owo}
+
+~//~ ── ExFAT §6.3.3 16-bit SetChecksum over File(0x85)+Stream(0xC0)+FileName(0xC1)* ──
+cook exfat_compute_set_checksum |d-_-b file_entry_addr, d-_-b total_entries| ~> d-_-b {uwu}
+    fr d-_-b total_bytes ~> total_entries *_* EXFAT_DIR_ENTRY_SIZE >_<
+    jk d-_-b csum ~> 0 >_<
+    jk d-_-b bi ~> 0 >_<
+    doomscroll bi <3 total_bytes {uwu}
+        vibe (bi !_= 2) &&> (bi !_= 3) {uwu}
+            fr d-_-b b ~> hr_memory_read_u8 (file_entry_addr +_+ bi) // >_<
+            csum ~> ((((csum &> 1) <<> 15) |> ((csum <>> 1) &> 32767)) +_+ b) &> 65535 >_<
+        {owo}
+        bi ~> bi +_+ 1 >_<
+    {owo}
+    cooked csum >_<
+{owo}
+
+~//~ ── Safely free an entire FAT cluster chain (and clear 0x81 bitmap bits) ──
+cook exfat_free_chain |d-_-b start_cluster| ~> d-_-b {uwu}
+    vibe (exfat_valid_cluster start_cluster //) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b max_cl ~> (exfat_get_cluster_count //) +_+ 1 >_<
+    jk d-_-b steps ~> 0 >_<
+    jk d-_-b cur_cl ~> start_cluster >_<
+    doomscroll ((exfat_valid_cluster cur_cl //) =_= 1) &&> (steps <=3 max_cl) {uwu}
+        fr d-_-b next_cl ~> exfat_get_fat_entry cur_cl // >_<
+        exfat_set_fat_entry cur_cl / EXFAT_CLUSTER_FREE // >_<
+        vibe (next_cl =_= cur_cl) ||> (next_cl <=/3 0xFFFFFFF7) ||> (next_cl =_= EXFAT_CLUSTER_FREE) {uwu}
+            vibe next_cl =_= cur_cl {uwu}
+                cooked (0 -_- 5) >_<
+            {owo}
+            cur_cl ~> 0 >_<
+        {owo} mid {uwu}
+            cur_cl ~> next_cl >_<
+        {owo}
+        steps ~> steps +_+ 1 >_<
+    {owo}
+    vibe steps </3 max_cl {uwu}
+        cooked (0 -_- 5) >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Free stream clusters (handles both FAT-chained and NoFatChain contiguous runs) ──
+cook exfat_free_stream_clusters |d-_-b start_cluster, d-_-b data_len, d-_-b stream_flags, d-_-b is_dir| ~> d-_-b {uwu}
+    vibe (exfat_valid_cluster start_cluster //) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (stream_flags &> EXFAT_STREAM_NO_FAT_CHAIN) !_= 0 {uwu}
+        fr d-_-b bpc ~> exfat_get_bytes_per_cluster // >_<
+        vibe bpc <=3 0 {uwu} cooked (0 -_- 5) >_< {owo}
+        jk d-_-b ncl ~> 0 >_<
+        vibe data_len </3 0 {uwu}
+            ncl ~> (data_len +_+ bpc -_- 1) /_/ bpc >_<
+        {owo} hold is_dir !_= 0 {uwu}
+            ncl ~> 1 >_<
+        {owo}
+        fr d-_-b max_cl ~> exfat_get_cluster_count // >_<
+        vibe ncl </3 max_cl {uwu} cooked (0 -_- 5) >_< {owo}
+        jk d-_-b idx ~> 0 >_<
+        doomscroll idx <3 ncl {uwu}
+            fr d-_-b c ~> start_cluster +_+ idx >_<
+            vibe (exfat_valid_cluster c //) =_= 1 {uwu}
+                exfat_set_fat_entry c / EXFAT_CLUSTER_FREE // >_<
+            {owo}
+            idx ~> idx +_+ 1 >_<
+        {owo}
+        exfat_lru_invalidate // >_<
+        cooked 0 >_<
+    {owo}
+    cooked exfat_free_chain start_cluster // >_<
+{owo}
+
+~//~ ── Check whether directory cluster chain contains zero active entries ──
+cook exfat_is_dir_empty |d-_-b start_cluster, d-_-b stream_flags, d-_-b dir_len| ~> d-_-b {uwu}
+    vibe (exfat_valid_cluster start_cluster //) =_= 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    fr d-_-b bpc ~> exfat_get_bytes_per_cluster // >_<
+    fr d-_-b max_cl ~> (exfat_get_cluster_count //) +_+ 1 >_<
+    vibe bpc <3 EXFAT_DIR_ENTRY_SIZE {uwu} cooked (0 -_- 5) >_< {owo}
+    fr d-_-b epc ~> bpc /_/ EXFAT_DIR_ENTRY_SIZE >_<
+    fr d-_-b no_fat ~> stream_flags &> EXFAT_STREAM_NO_FAT_CHAIN >_<
+    jk d-_-b nfc_cnt ~> 1 >_<
+    vibe (no_fat !_= 0) &&> (dir_len </3 0) {uwu}
+        nfc_cnt ~> (dir_len +_+ bpc -_- 1) /_/ bpc >_<
+    {owo}
+    jk d-_-b cur_cl ~> start_cluster >_<
+    jk d-_-b steps ~> 0 >_<
+    doomscroll cur_cl !_= EXFAT_FAT_EOC {uwu}
+        vibe ((exfat_valid_cluster cur_cl //) =_= 0) ||> (steps </3 max_cl) {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+        vibe (exfat_read_cluster cur_cl / MEM_EXFAT_CLUST //) !_= 0 {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+        jk d-_-b ei ~> 0 >_<
+        doomscroll ei <3 epc {uwu}
+            fr d-_-b et ~> hr_memory_read_u8 (MEM_EXFAT_CLUST +_+ (ei *_* EXFAT_DIR_ENTRY_SIZE)) // >_<
+            vibe et =_= EXFAT_ENTRY_UNUSED {uwu}
+                cooked 1 >_<
+            {owo}
+            vibe (et &> 128) !_= 0 {uwu}
+                cooked 0 >_<
+            {owo}
+            ei ~> ei +_+ 1 >_<
+        {owo}
+        steps ~> steps +_+ 1 >_<
+        vibe no_fat !_= 0 {uwu}
+            vibe steps <=/3 nfc_cnt {uwu}
+                cur_cl ~> EXFAT_FAT_EOC >_<
+            {owo} mid {uwu}
+                cur_cl ~> cur_cl +_+ 1 >_<
+            {owo}
+        {owo} mid {uwu}
+            fr d-_-b nx ~> exfat_get_next_cluster cur_cl // >_<
+            vibe nx =_= cur_cl {uwu} cooked (0 -_- 5) >_< {owo}
+            vibe nx <=/3 0xFFFFFFF8 {uwu}
+                cur_cl ~> EXFAT_FAT_EOC >_<
+            {owo} mid {uwu}
+                cur_cl ~> nx >_<
+            {owo}
+        {owo}
+    {owo}
+    cooked 1 >_<
+{owo}
+
+cook exfat_write_dir_entry_attrs |d-_-b root_buf, d-_-b entry_offset, d-_-b name_ptr, d-_-b first_cluster, d-_-b data_len, d-_-b attrs| ~> d-_-b {uwu}
+    vibe entry_offset <3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b nlen ~> exfat_checked_name_len name_ptr // >_<
+    vibe nlen <=3 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b needed_slots ~> 2 +_+ ((nlen +_+ 14) /_/ 15) >_<
+    fr d-_-b bpc_chk ~> exfat_get_bytes_per_cluster // >_<
+    jk d-_-b max_buf_bytes ~> 32768 >_<
+    vibe (bpc_chk </3 0) &&> (bpc_chk <3 max_buf_bytes) {uwu}
+        max_buf_bytes ~> bpc_chk >_<
+    {owo}
+    vibe (entry_offset +_+ (needed_slots *_* EXFAT_DIR_ENTRY_SIZE)) </3 max_buf_bytes {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b file_entry ~> root_buf +_+ entry_offset >_<
+    fr d-_-b stream_entry ~> file_entry +_+ EXFAT_DIR_ENTRY_SIZE >_<
+    fr d-_-b name_entry ~> stream_entry +_+ EXFAT_DIR_ENTRY_SIZE >_<
+
+    ~//~ === File entry (0x85) ===
+    ~//~ Zero it first
+    jk d-_-b zi ~> 0 >_<
+    doomscroll zi <3 EXFAT_DIR_ENTRY_SIZE {uwu}
+        hr_memory_write_u8 file_entry +_+ zi / 0 // >_<
+        zi ~> zi +_+ 1 >_<
+    {owo}
+    hr_memory_write_u8 file_entry / EXFAT_ENTRY_FILE // >_<
+    ~//~ Byte 1: secondary count (stream + name entries)
+    fr d-_-b name_entries ~> (nlen +_+ 14) /_/ 15 >_<
+    hr_memory_write_u8 file_entry +_+ 1 / 1 +_+ name_entries // >_<
+    ~//~ Bytes 4-5: file attributes (attrs)
+    hr_memory_write_u8 file_entry +_+ 4 / (attrs &> 255) // >_<
+    hr_memory_write_u8 file_entry +_+ 5 / ((attrs <>> 8) &> 255) // >_<
+
+    ~//~ === Stream extension entry (0xC0) ===
+    zi ~> 0 >_<
+    doomscroll zi <3 EXFAT_DIR_ENTRY_SIZE {uwu}
+        hr_memory_write_u8 stream_entry +_+ zi / 0 // >_<
+        zi ~> zi +_+ 1 >_<
+    {owo}
+    hr_memory_write_u8 stream_entry / EXFAT_ENTRY_STREAM // >_<
+    ~//~ Byte 1: general secondary flags (AllocationPossible=1, NoFatChain=0)
+    hr_memory_write_u8 stream_entry +_+ 1 / 1 // >_<
+    ~//~ Byte 3: name length
+    hr_memory_write_u8 stream_entry +_+ 3 / nlen // >_<
+    ~//~ Bytes 4-5: ExFAT §7.6.4 NameHash (u16 LE)
+    fr d-_-b name_hash ~> exfat_compute_name_hash name_ptr / nlen // >_<
+    hr_memory_write_u8 (stream_entry +_+ 4) / (name_hash &> 255) // >_<
+    hr_memory_write_u8 (stream_entry +_+ 5) / ((name_hash <>> 8) &> 255) // >_<
+    ~//~ Stream is now FAT-chained: ensure GeneralSecondaryFlags clears NoFatChain (bit 1)
+    fr d-_-b old_gflags ~> hr_memory_read_u8 (stream_entry +_+ 1) // >_<
+    hr_memory_write_u8 (stream_entry +_+ 1) / ((old_gflags &> 253) |> 1) // >_<
+    ~//~ Bytes 8-11: valid data length (low 32 bits)
+    buf_write_u32 stream_entry / 8 / data_len // >_<
+    ~//~ Bytes 20-23: first cluster
+    buf_write_u32 stream_entry / 20 / first_cluster // >_<
+    ~//~ Bytes 24-27: data length (same as valid data length for now)
+    buf_write_u32 stream_entry / 24 / data_len // >_<
+
+    ~//~ === Filename entry (0xC1) — write ASCII name as UTF-16LE ===
+    jk d-_-b name_idx ~> 0 >_<
+    jk d-_-b entry_num ~> 0 >_<
+    doomscroll name_idx <3 nlen {uwu}
+        fr d-_-b cur_name_entry ~> name_entry +_+ entry_num *_* EXFAT_DIR_ENTRY_SIZE >_<
+        ~//~ Zero the entry
+        zi ~> 0 >_<
+        doomscroll zi <3 EXFAT_DIR_ENTRY_SIZE {uwu}
+            hr_memory_write_u8 cur_name_entry +_+ zi / 0 // >_<
+            zi ~> zi +_+ 1 >_<
+        {owo}
+        hr_memory_write_u8 cur_name_entry / EXFAT_ENTRY_FILENAME // >_<
+        ~//~ Write up to 15 characters
+        jk d-_-b ci ~> 0 >_<
+        doomscroll ci <3 15 {uwu}
+            vibe name_idx +_+ ci <=/3 nlen {uwu}
+                ci ~> 15 >_<
+            {owo} mid {uwu}
+                fr d-_-b ch ~> hr_memory_read_u8 name_ptr +_+ name_idx +_+ ci // >_<
+                vibe ch =_= 0 {uwu}
+                    ci ~> 15 >_<
+                {owo} mid {uwu}
+                    ~//~ Write as UTF-16LE (ASCII char in low byte, 0 in high)
+                    hr_memory_write_u8 cur_name_entry +_+ 2 +_+ ci *_* 2 / ch // >_<
+                    hr_memory_write_u8 cur_name_entry +_+ 2 +_+ ci *_* 2 +_+ 1 / 0 // >_<
+                {owo}
+            {owo}
+            ci ~> ci +_+ 1 >_<
+        {owo}
+        name_idx ~> name_idx +_+ 15 >_<
+        entry_num ~> entry_num +_+ 1 >_<
+    {owo}
+
+    ~//~ Bytes 2-3 of File(0x85): ExFAT §6.3.3 SetChecksum over entire entry set
+    fr d-_-b set_csum ~> exfat_compute_set_checksum file_entry / needed_slots // >_<
+    hr_memory_write_u8 (file_entry +_+ 2) / (set_csum &> 255) // >_<
+    hr_memory_write_u8 (file_entry +_+ 3) / ((set_csum <>> 8) &> 255) // >_<
+
+    cooked 0 >_<
+{owo}
+
+cook exfat_write_dir_entry |d-_-b root_buf, d-_-b entry_offset, d-_-b name_ptr, d-_-b first_cluster, d-_-b data_len| ~> d-_-b {uwu}
+    cooked exfat_write_dir_entry_attrs root_buf / entry_offset / name_ptr / first_cluster / data_len / EXFAT_ATTR_ARCHIVE // >_<
+{owo}
+
+~//~ ── Create or find a subdirectory inside parent_cluster ────────
+cook exfat_mkdir_in_dir |d-_-b parent_cluster, d-_-b name_ptr| ~> d-_-b {uwu}
+    fr d-_-b is_init ~> exfat_is_initialized // >_<
+    vibe is_init =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (exfat_checked_name_len name_ptr //) <=3 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b existing ~> exfat_find_in_dir parent_cluster / name_ptr // >_<
+    vibe existing =_= 0 {uwu}
+        fr d-_-b ex_attrs ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 12) // >_<
+        vibe (ex_attrs &> EXFAT_ATTR_DIRECTORY) =_= 0 {uwu}
+            cooked (0 -_- 20) >_< ~//~ ENOTDIR: a regular file already occupies this name
+        {owo}
+        cooked hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 4) // >_<
+    {owo}
+    fr d-_-b bpc ~> exfat_get_bytes_per_cluster // >_<
+    vibe (bpc <3 EXFAT_DIR_ENTRY_SIZE) ||> (bpc </3 32768) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    ~//~ Read parent directory cluster and check consecutive free slots BEFORE allocating cluster
+    fr d-_-b rd_res ~> exfat_read_cluster parent_cluster / MEM_EXFAT_CLUST // >_<
+    vibe rd_res !_= 0 {uwu}
+        cooked (0 -_- 3) >_<
+    {owo}
+    fr d-_-b slot ~> exfat_find_free_dir_slots MEM_EXFAT_CLUST / bpc / name_ptr // >_<
+    vibe slot =_= (0 -_- 1) {uwu}
+        cooked (0 -_- 4) >_<
+    {owo}
+
+    ~//~ Allocate a cluster for the directory
+    fr d-_-b dir_cluster ~> exfat_alloc_cluster // >_<
+    vibe dir_cluster <3 EXFAT_FIRST_DATA_CLUST {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    ~//~ Zero the new directory cluster
+    exfat_zero_range MEM_EXFAT_CLUST / bpc // >_<
+    fr d-_-b z_res ~> exfat_write_cluster dir_cluster / MEM_EXFAT_CLUST // >_<
+    vibe z_res !_= 0 {uwu}
+        exfat_set_fat_entry dir_cluster / EXFAT_CLUSTER_FREE // >_<
+        cooked (0 -_- 2) >_<
+    {owo}
+
+    ~//~ Re-read parent directory cluster and write directory entry set
+    fr d-_-b rd_res2 ~> exfat_read_cluster parent_cluster / MEM_EXFAT_CLUST // >_<
+    vibe rd_res2 !_= 0 {uwu}
+        exfat_set_fat_entry dir_cluster / EXFAT_CLUSTER_FREE // >_<
+        cooked (0 -_- 3) >_<
+    {owo}
+
+    fr d-_-b entry_offset ~> slot *_* EXFAT_DIR_ENTRY_SIZE >_<
+    fr d-_-b de_res ~> exfat_write_dir_entry_attrs MEM_EXFAT_CLUST / entry_offset / name_ptr / dir_cluster / 0 / EXFAT_ATTR_DIRECTORY // >_<
+    vibe de_res !_= 0 {uwu}
+        exfat_set_fat_entry dir_cluster / EXFAT_CLUSTER_FREE // >_<
+        cooked (0 -_- 5) >_<
+    {owo}
+
+    fr d-_-b wd_res ~> exfat_write_cluster parent_cluster / MEM_EXFAT_CLUST // >_<
+    vibe wd_res !_= 0 {uwu}
+        exfat_set_fat_entry dir_cluster / EXFAT_CLUSTER_FREE // >_<
+        cooked (0 -_- 6) >_<
+    {owo}
+
+    exfat_lru_invalidate // >_<
+    cooked dir_cluster >_<
+{owo}
+
+~//~ ── Resolve parent directory cluster for a relative path and copy leaf name to MEM_EXFAT_COMP_BUF ─
+cook exfat_resolve_parent_dir |d-_-b name_ptr, d-_-b create_missing| ~> d-_-b {uwu}
+    vibe name_ptr <=3 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    jk d-_-b cur_dir_cluster ~> exfat_get_root_cluster // >_<
+    jk d-_-b pos ~> 0 >_<
+    doomscroll (hr_memory_read_u8 (name_ptr +_+ pos) //) =_= 47 {uwu}
+        pos ~> pos +_+ 1 >_<
+    {owo}
+    vibe (hr_memory_read_u8 (name_ptr +_+ pos) //) =_= 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+
+    jk d-_-b depth ~> 0 >_<
+    doomscroll (hr_memory_read_u8 (name_ptr +_+ pos) //) !_= 0 {uwu}
+        vibe depth <=/3 64 {uwu}
+            cooked (0 -_- 22) >_<
+        {owo}
+        jk d-_-b comp_len ~> 0 >_<
+        jk d-_-b ch ~> hr_memory_read_u8 (name_ptr +_+ pos) // >_<
+        doomscroll ch !_= 0 &&> ch !_= 47 {uwu}
+            vibe comp_len <=/3 254 {uwu}
+                cooked (0 -_- 22) >_<
+            {owo}
+            hr_memory_write_u8 (MEM_EXFAT_COMP_BUF +_+ comp_len) / ch // >_<
+            comp_len ~> comp_len +_+ 1 >_<
+            pos ~> pos +_+ 1 >_<
+            ch ~> hr_memory_read_u8 (name_ptr +_+ pos) // >_<
+        {owo}
+        hr_memory_write_u8 (MEM_EXFAT_COMP_BUF +_+ comp_len) / 0 // >_<
+        vibe (exfat_validate_component MEM_EXFAT_COMP_BUF / comp_len //) !_= 0 {uwu}
+            cooked (0 -_- 22) >_<
+        {owo}
+
+        doomscroll (hr_memory_read_u8 (name_ptr +_+ pos) //) =_= 47 {uwu}
+            pos ~> pos +_+ 1 >_<
+        {owo}
+        fr d-_-b next_ch ~> hr_memory_read_u8 (name_ptr +_+ pos) // >_<
+        vibe next_ch =_= 0 {uwu}
+            cooked cur_dir_cluster >_<
+        {owo}
+        vibe create_missing =_= 1 {uwu}
+            fr d-_-b sub_cl ~> exfat_mkdir_in_dir cur_dir_cluster / MEM_EXFAT_COMP_BUF // >_<
+            vibe sub_cl <3 EXFAT_FIRST_DATA_CLUST {uwu}
+                vibe (sub_cl =_= (0 -_- 20)) ||> (sub_cl =_= (0 -_- 22)) {uwu}
+                    cooked sub_cl >_<
+                {owo}
+                cooked (0 -_- 1) >_<
+            {owo}
+            cur_dir_cluster ~> sub_cl >_<
+        {owo} mid {uwu}
+            fr d-_-b f_res ~> exfat_find_in_dir cur_dir_cluster / MEM_EXFAT_COMP_BUF // >_<
+            vibe f_res !_= 0 {uwu}
+                cooked (0 -_- 2) >_<
+            {owo}
+            vibe ((hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 12) //) &> EXFAT_ATTR_DIRECTORY) =_= 0 {uwu}
+                cooked (0 -_- 20) >_< ~//~ ENOTDIR
+            {owo}
+            cur_dir_cluster ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 4) // >_<
+            vibe (exfat_valid_cluster cur_dir_cluster //) =_= 0 {uwu}
+                cooked (0 -_- 5) >_<
+            {owo}
+        {owo}
+        depth ~> depth +_+ 1 >_<
+    {owo}
+
+    cooked cur_dir_cluster >_<
+{owo}
+
+cook exfat_write_file |d-_-b name_ptr, d-_-b data_addr, d-_-b data_len| ~> d-_-b {uwu}
+    fr d-_-b is_init ~> exfat_is_initialized // >_<
+    vibe is_init =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (data_len <3 0) ||> (data_len </3 1073741824) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    ~//~ Copy-on-write overwrite: preserve existing file & clusters until new clusters commit!
+    fr d-_-b existing ~> exfat_find_file name_ptr // >_<
+    vibe (existing =_= (0 -_- 20)) ||> (existing =_= (0 -_- 22)) {uwu}
+        cooked existing >_<
+    {owo}
+    jk d-_-b is_overwrite ~> 0 >_<
+    jk d-_-b old_first_cl ~> 0 >_<
+    jk d-_-b old_size ~> 0 >_<
+    jk d-_-b old_sflags ~> 0 >_<
+    jk d-_-b old_dir_cl ~> 0 >_<
+    jk d-_-b old_stream_off ~> 0 >_<
+    vibe existing =_= 0 {uwu}
+        fr d-_-b ex_attrs ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 12) // >_<
+        vibe (ex_attrs &> EXFAT_ATTR_DIRECTORY) !_= 0 {uwu}
+            cooked (0 -_- 21) >_< ~//~ EISDIR
+        {owo}
+        vibe (ex_attrs &> EXFAT_ATTR_READONLY) !_= 0 {uwu}
+            cooked (0 -_- 13) >_< ~//~ EACCES: read-only file
+        {owo}
+        is_overwrite ~> 1 >_<
+        old_first_cl ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 4) // >_<
+        old_size ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 8) // >_<
+        old_dir_cl ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 20) // >_<
+        old_stream_off ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 24) // >_<
+        old_sflags ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 28) // >_<
+    {owo}
+    fr d-_-b bpc ~> exfat_get_bytes_per_cluster // >_<
+    vibe (bpc <3 EXFAT_DIR_ENTRY_SIZE) ||> (bpc </3 32768) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    jk d-_-b target_dir_cluster ~> old_dir_cl >_<
+    vibe is_overwrite =_= 0 {uwu}
+        target_dir_cluster ~> exfat_resolve_parent_dir name_ptr / 1 // >_<
+        vibe target_dir_cluster <3 EXFAT_FIRST_DATA_CLUST {uwu}
+            vibe (target_dir_cluster =_= (0 -_- 20)) ||> (target_dir_cluster =_= (0 -_- 22)) {uwu}
+                cooked target_dir_cluster >_<
+            {owo}
+            cooked (0 -_- 4) >_<
+        {owo}
+        vibe (exfat_checked_name_len MEM_EXFAT_COMP_BUF //) <=3 0 {uwu}
+            cooked (0 -_- 22) >_<
+        {owo}
+        fr d-_-b pre_rd ~> exfat_read_cluster target_dir_cluster / MEM_EXFAT_CLUST // >_<
+        vibe pre_rd !_= 0 {uwu}
+            cooked (0 -_- 4) >_<
+        {owo}
+        vibe (exfat_find_free_dir_slots MEM_EXFAT_CLUST / bpc / MEM_EXFAT_COMP_BUF //) =_= (0 -_- 1) {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+    {owo}
+    fr d-_-b max_clusters ~> (exfat_get_cluster_count //) +_+ 1 >_<
+
+    ~//~ Allocate and write all new data clusters BEFORE touching old file or directory entry
+    jk d-_-b clusters_needed ~> (data_len +_+ bpc -_- 1) /_/ bpc >_<
+    vibe clusters_needed =_= 0 {uwu}
+        clusters_needed ~> 1 >_<
+    {owo}
+    vibe clusters_needed </3 max_clusters {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    jk d-_-b first_cluster ~> 0 -_- 1 >_<
+    jk d-_-b prev_cluster ~> 0 -_- 1 >_<
+    jk d-_-b ci ~> 0 >_<
+
+    doomscroll ci <3 clusters_needed {uwu}
+        fr d-_-b new_cluster ~> exfat_alloc_cluster // >_<
+        vibe new_cluster <3 EXFAT_FIRST_DATA_CLUST {uwu}
+            exfat_free_chain first_cluster // >_<
+            cooked (0 -_- 1) >_< ~//~ ENOSPC: new chain rolled back, old file 100% preserved!
+        {owo}
+
+        vibe ci =_= 0 {uwu}
+            first_cluster ~> new_cluster >_<
+        {owo} mid {uwu}
+            fr d-_-b link_result ~> exfat_set_fat_entry prev_cluster / new_cluster // >_<
+            vibe link_result !_= 0 {uwu}
+                exfat_set_fat_entry new_cluster / EXFAT_CLUSTER_FREE // >_<
+                exfat_free_chain first_cluster // >_<
+                cooked (0 -_- 2) >_<
+            {owo}
+        {owo}
+
+        fr d-_-b data_offset ~> ci *_* bpc >_<
+        fr d-_-b remaining ~> data_len -_- data_offset >_<
+        jk d-_-b write_len ~> bpc >_<
+        vibe write_len </3 remaining {uwu}
+            write_len ~> remaining >_<
+        {owo}
+        vibe write_len <3 0 {uwu}
+            write_len ~> 0 >_<
+        {owo}
+
+        hr_memcpy MEM_EXFAT_CLUST / (data_addr +_+ data_offset) / write_len // >_<
+        exfat_zero_range (MEM_EXFAT_CLUST +_+ write_len) / (bpc -_- write_len) // >_<
+
+        fr d-_-b wr_result ~> exfat_write_cluster new_cluster / MEM_EXFAT_CLUST // >_<
+        vibe wr_result !_= 0 {uwu}
+            exfat_free_chain first_cluster // >_<
+            cooked (0 -_- 3) >_<
+        {owo}
+
+        prev_cluster ~> new_cluster >_<
+        ci ~> ci +_+ 1 >_<
+    {owo}
+
+    ~//~ Commit directory metadata atomically, then free superseded chain on overwrite
+    vibe is_overwrite =_= 1 {uwu}
+        fr d-_-b upd_rc ~> exfat_update_dir_entry old_dir_cl / old_stream_off / data_len / first_cluster // >_<
+        vibe upd_rc !_= 0 {uwu}
+            exfat_free_chain first_cluster // >_<
+            cooked (0 -_- 7) >_<
+        {owo}
+        exfat_free_stream_clusters old_first_cl / old_size / old_sflags / 0 // >_<
+        exfat_lru_invalidate // >_<
+        cooked 0 >_<
+    {owo}
+
+    fr d-_-b rd_result ~> exfat_read_cluster target_dir_cluster / MEM_EXFAT_CLUST // >_<
+    vibe rd_result !_= 0 {uwu}
+        exfat_free_chain first_cluster // >_<
+        cooked (0 -_- 4) >_<
+    {owo}
+
+    fr d-_-b slot ~> exfat_find_free_dir_slots MEM_EXFAT_CLUST / bpc / MEM_EXFAT_COMP_BUF // >_<
+    vibe slot =_= (0 -_- 1) {uwu}
+        exfat_free_chain first_cluster // >_<
+        cooked (0 -_- 5) >_<
+    {owo}
+
+    fr d-_-b entry_offset ~> slot *_* EXFAT_DIR_ENTRY_SIZE >_<
+    fr d-_-b de_result ~> exfat_write_dir_entry MEM_EXFAT_CLUST / entry_offset / MEM_EXFAT_COMP_BUF / first_cluster / data_len // >_<
+    vibe de_result !_= 0 {uwu}
+        exfat_free_chain first_cluster // >_<
+        cooked (0 -_- 6) >_<
+    {owo}
+
+    fr d-_-b wd_result ~> exfat_write_cluster target_dir_cluster / MEM_EXFAT_CLUST // >_<
+    vibe wd_result !_= 0 {uwu}
+        exfat_free_chain first_cluster // >_<
+        cooked (0 -_- 7) >_<
+    {owo}
+
+    exfat_lru_invalidate // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Get file size after a find ─────────────────────────────────
+cook exfat_get_found_size || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 8 // >_<
+{owo}
+
+~//~ ── Get file cluster after a find ──────────────────────────────
+cook exfat_get_found_cluster || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 4 // >_<
+{owo}
+
+~//~ ── Get file attributes after a find ───────────────────────────
+cook exfat_get_found_attrs || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 12 // >_<
+{owo}
+
+~//~ ── Get directory cluster after a find ─────────────────────────
+cook exfat_get_found_dir_cluster || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 20 // >_<
+{owo}
+
+~//~ ── Get stream entry offset after a find ───────────────────────
+cook exfat_get_found_stream_offset || ~> d-_-b {uwu}
+    cooked hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 24 // >_<
+{owo}
+
+~//~ ── Update file size and start cluster in directory entry ──────
+~//~ Reads directory cluster, updates Stream Extension (0xC0) entry,
+~//~ and writes back to disk. Returns 0 on success, negative on error.
+cook exfat_update_dir_entry |d-_-b dir_cluster, d-_-b stream_offset, d-_-b new_size, d-_-b first_cluster| ~> d-_-b {uwu}
+    fr d-_-b is_init ~> exfat_is_initialized // >_<
+    vibe is_init =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b bpc ~> exfat_get_bytes_per_cluster // >_<
+    vibe (dir_cluster <3 EXFAT_FIRST_DATA_CLUST) ||> (bpc <3 (2 *_* EXFAT_DIR_ENTRY_SIZE)) ||> (bpc </3 32768) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe (stream_offset <3 EXFAT_DIR_ENTRY_SIZE) ||> ((stream_offset +_+ EXFAT_DIR_ENTRY_SIZE) </3 bpc) {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b rd_result ~> exfat_read_cluster dir_cluster / MEM_EXFAT_CLUST // >_<
+    vibe rd_result !_= 0 {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+    fr d-_-b stream_entry ~> MEM_EXFAT_CLUST +_+ stream_offset >_<
+    fr d-_-b entry_type ~> hr_memory_read_u8 stream_entry // >_<
+    vibe entry_type !_= EXFAT_ENTRY_STREAM {uwu}
+        cooked (0 -_- 3) >_<
+    {owo}
+    ~//~ Stream is now FAT-chained: ensure GeneralSecondaryFlags clears NoFatChain (bit 1)
+    fr d-_-b old_gflags ~> hr_memory_read_u8 (stream_entry +_+ 1) // >_<
+    hr_memory_write_u8 (stream_entry +_+ 1) / ((old_gflags &> 253) |> 1) // >_<
+    ~//~ Bytes 8-11: valid data length (low 32 bits)
+    buf_write_u32 stream_entry / 8 / new_size // >_<
+    buf_write_u32 stream_entry / 12 / 0 // >_<
+    ~//~ Bytes 20-23: first cluster
+    buf_write_u32 stream_entry / 20 / first_cluster // >_<
+    ~//~ Bytes 24-27: data length (low 32 bits)
+    buf_write_u32 stream_entry / 24 / new_size // >_<
+    buf_write_u32 stream_entry / 28 / 0 // >_<
+    ~//~ Recompute ExFAT §6.3.3 SetChecksum on parent File(0x85) entry
+    fr d-_-b file_entry ~> stream_entry -_- EXFAT_DIR_ENTRY_SIZE >_<
+    vibe (hr_memory_read_u8 file_entry //) =_= EXFAT_ENTRY_FILE {uwu}
+        fr d-_-b sec_cnt ~> hr_memory_read_u8 (file_entry +_+ 1) // >_<
+        fr d-_-b tot_ent ~> 1 +_+ sec_cnt >_<
+        vibe (sec_cnt <=/3 2) &&> (((stream_offset -_- EXFAT_DIR_ENTRY_SIZE) +_+ (tot_ent *_* EXFAT_DIR_ENTRY_SIZE)) <=3 bpc) {uwu}
+            fr d-_-b new_csum ~> exfat_compute_set_checksum file_entry / tot_ent // >_<
+            hr_memory_write_u8 (file_entry +_+ 2) / (new_csum &> 255) // >_<
+            hr_memory_write_u8 (file_entry +_+ 3) / ((new_csum <>> 8) &> 255) // >_<
+        {owo}
+    {owo}
+    fr d-_-b wr_result ~> exfat_write_cluster dir_cluster / MEM_EXFAT_CLUST // >_<
+    vibe wr_result !_= 0 {uwu}
+        cooked (0 -_- 4) >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Write data in-place to a file, extending cluster chain as needed ─
+cook exfat_write_in_place |d-_-b first_cluster, d-_-b offset, d-_-b buf_addr, d-_-b count, d-_-b dir_cluster, d-_-b stream_offset, d-_-b current_size| ~> d-_-b {uwu}
+    fr d-_-b is_init ~> exfat_is_initialized // >_<
+    vibe is_init =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    vibe offset <3 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    vibe count <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b bpc ~> exfat_get_bytes_per_cluster // >_<
+    ~//~ Enforce directory/read-only protection & materialize NoFatChain before in-place mutation
+    vibe (dir_cluster <=/3 EXFAT_FIRST_DATA_CLUST) &&> (stream_offset <=/3 EXFAT_DIR_ENTRY_SIZE) &&> ((stream_offset +_+ EXFAT_DIR_ENTRY_SIZE) <=3 bpc) {uwu}
+        vibe (exfat_read_cluster dir_cluster / MEM_EXFAT_CLUST //) =_= 0 {uwu}
+            fr d-_-b fe_chk ~> MEM_EXFAT_CLUST +_+ (stream_offset -_- EXFAT_DIR_ENTRY_SIZE) >_<
+            fr d-_-b se_chk ~> MEM_EXFAT_CLUST +_+ stream_offset >_<
+            vibe (hr_memory_read_u8 fe_chk //) =_= EXFAT_ENTRY_FILE {uwu}
+                fr d-_-b f_attrs ~> buf_read_u16 fe_chk / 4 // >_<
+                vibe (f_attrs &> EXFAT_ATTR_DIRECTORY) !_= 0 {uwu}
+                    cooked (0 -_- 21) >_<
+                {owo}
+                vibe (f_attrs &> EXFAT_ATTR_READONLY) !_= 0 {uwu}
+                    cooked (0 -_- 13) >_<
+                {owo}
+            {owo}
+            vibe ((hr_memory_read_u8 se_chk //) =_= EXFAT_ENTRY_STREAM) &&> (((hr_memory_read_u8 (se_chk +_+ 1) //) &> EXFAT_STREAM_NO_FAT_CHAIN) !_= 0) {uwu}
+                vibe ((exfat_valid_cluster first_cluster //) =_= 1) &&> (current_size </3 0) {uwu}
+                    fr d-_-b mat_n ~> (current_size +_+ bpc -_- 1) /_/ bpc >_<
+                    jk d-_-b mi ~> 0 >_<
+                    doomscroll mi <3 mat_n {uwu}
+                        fr d-_-b mc ~> first_cluster +_+ mi >_<
+                        vibe (mi +_+ 1) <3 mat_n {uwu}
+                            exfat_set_fat_entry mc / (mc +_+ 1) // >_<
+                        {owo} mid {uwu}
+                            exfat_set_fat_entry mc / EXFAT_FAT_EOC // >_<
+                        {owo}
+                        exfat_update_alloc_bitmap mc / 1 // >_<
+                        mi ~> mi +_+ 1 >_<
+                    {owo}
+                {owo}
+                exfat_update_dir_entry dir_cluster / stream_offset / current_size / first_cluster // >_<
+            {owo}
+        {owo}
+    {owo}
+    fr d-_-b max_clusters ~> (exfat_get_cluster_count //) +_+ 1 >_<
+    jk d-_-b cur_cluster ~> first_cluster >_<
+    jk d-_-b prev_cluster ~> 0 >_<
+    jk d-_-b bytes_written ~> 0 >_<
+    jk d-_-b cur_file_offset ~> 0 >_<
+    jk d-_-b start_cluster ~> first_cluster >_<
+    jk d-_-b steps ~> 0 >_<
+
+    doomscroll bytes_written <3 count {uwu}
+        vibe steps </3 max_clusters {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+        vibe cur_cluster =_= EXFAT_FAT_BAD {uwu}
+            cooked (0 -_- 5) >_<
+        {owo}
+        vibe cur_cluster =_= EXFAT_FAT_EOC {uwu}
+            cur_cluster ~> 0 >_<
+        {owo}
+        jk d-_-b is_new_cluster ~> 0 >_<
+        vibe cur_cluster <3 EXFAT_FIRST_DATA_CLUST {uwu}
+            fr d-_-b new_cluster ~> exfat_alloc_cluster // >_<
+            vibe new_cluster <3 EXFAT_FIRST_DATA_CLUST {uwu}
+                vibe bytes_written </3 0 {uwu}
+                    cooked bytes_written >_<
+                {owo}
+                cooked (0 -_- 1) >_<
+            {owo}
+            is_new_cluster ~> 1 >_<
+            cur_cluster ~> new_cluster >_<
+        {owo}
+
+        fr d-_-b target_offset ~> offset +_+ bytes_written >_<
+        vibe target_offset <=/3 (cur_file_offset +_+ bpc) {uwu}
+            vibe is_new_cluster =_= 1 {uwu}
+                exfat_zero_range MEM_EXFAT_CLUST / bpc // >_<
+                fr d-_-b z_result ~> exfat_write_cluster cur_cluster / MEM_EXFAT_CLUST // >_<
+                vibe z_result !_= 0 {uwu}
+                    exfat_set_fat_entry cur_cluster / EXFAT_CLUSTER_FREE // >_<
+                    vibe bytes_written </3 0 {uwu}
+                        cooked bytes_written >_<
+                    {owo}
+                    cooked (0 -_- 2) >_<
+                {owo}
+                vibe prev_cluster !_= 0 {uwu}
+                    fr d-_-b link_result ~> exfat_set_fat_entry prev_cluster / cur_cluster // >_<
+                    vibe link_result !_= 0 {uwu}
+                        exfat_set_fat_entry cur_cluster / EXFAT_CLUSTER_FREE // >_<
+                        vibe bytes_written </3 0 {uwu}
+                            cooked bytes_written >_<
+                        {owo}
+                        cooked (0 -_- 3) >_<
+                    {owo}
+                {owo} mid {uwu}
+                    start_cluster ~> cur_cluster >_<
+                {owo}
+            {owo}
+            fr d-_-b next_skip ~> exfat_get_next_cluster cur_cluster // >_<
+            vibe next_skip =_= cur_cluster {uwu}
+                cooked (0 -_- 5) >_<
+            {owo}
+            prev_cluster ~> cur_cluster >_<
+            cur_cluster ~> next_skip >_<
+            cur_file_offset ~> cur_file_offset +_+ bpc >_<
+            steps ~> steps +_+ 1 >_<
+        {owo} mid {uwu}
+            jk d-_-b chunk_start ~> 0 >_<
+            vibe target_offset </3 cur_file_offset {uwu}
+                chunk_start ~> target_offset -_- cur_file_offset >_<
+            {owo}
+
+            fr d-_-b avail_in_cluster ~> bpc -_- chunk_start >_<
+            fr d-_-b remaining ~> count -_- bytes_written >_<
+            jk d-_-b chunk_len ~> avail_in_cluster >_<
+            vibe chunk_len </3 remaining {uwu}
+                chunk_len ~> remaining >_<
+            {owo}
+
+            ~//~ Skip disk read-back on full cluster overwrite or newly allocated cluster
+            vibe (chunk_start !_= 0) ||> (chunk_len !_= bpc) {uwu}
+                vibe is_new_cluster =_= 1 {uwu}
+                    exfat_zero_range MEM_EXFAT_CLUST / chunk_start // >_<
+                    fr d-_-b tail_off ~> chunk_start +_+ chunk_len >_<
+                    exfat_zero_range (MEM_EXFAT_CLUST +_+ tail_off) / (bpc -_- tail_off) // >_<
+                {owo} mid {uwu}
+                    fr d-_-b rd_result ~> exfat_read_cluster cur_cluster / MEM_EXFAT_CLUST // >_<
+                    vibe rd_result !_= 0 {uwu}
+                        vibe bytes_written </3 0 {uwu}
+                            cooked bytes_written >_<
+                        {owo}
+                        cooked (0 -_- 4) >_<
+                    {owo}
+                {owo}
+            {owo}
+
+            hr_memcpy (MEM_EXFAT_CLUST +_+ chunk_start) / (buf_addr +_+ bytes_written) / chunk_len // >_<
+
+            fr d-_-b wr_result ~> exfat_write_cluster cur_cluster / MEM_EXFAT_CLUST // >_<
+            vibe wr_result !_= 0 {uwu}
+                vibe is_new_cluster =_= 1 {uwu}
+                    exfat_set_fat_entry cur_cluster / EXFAT_CLUSTER_FREE // >_<
+                {owo}
+                vibe bytes_written </3 0 {uwu}
+                    cooked bytes_written >_<
+                {owo}
+                cooked (0 -_- 5) >_<
+            {owo}
+
+            vibe is_new_cluster =_= 1 {uwu}
+                vibe prev_cluster !_= 0 {uwu}
+                    fr d-_-b link_res ~> exfat_set_fat_entry prev_cluster / cur_cluster // >_<
+                    vibe link_res !_= 0 {uwu}
+                        exfat_set_fat_entry cur_cluster / EXFAT_CLUSTER_FREE // >_<
+                        vibe bytes_written </3 0 {uwu}
+                            cooked bytes_written >_<
+                        {owo}
+                        cooked (0 -_- 3) >_<
+                    {owo}
+                {owo} mid {uwu}
+                    start_cluster ~> cur_cluster >_<
+                {owo}
+            {owo}
+
+            bytes_written ~> bytes_written +_+ chunk_len >_<
+            fr d-_-b next_wr ~> exfat_get_next_cluster cur_cluster // >_<
+            vibe next_wr =_= cur_cluster {uwu}
+                cooked (0 -_- 5) >_<
+            {owo}
+            prev_cluster ~> cur_cluster >_<
+            cur_cluster ~> next_wr >_<
+            cur_file_offset ~> cur_file_offset +_+ bpc >_<
+            steps ~> steps +_+ 1 >_<
+        {owo}
+    {owo}
+
+    fr d-_-b new_end ~> offset +_+ bytes_written >_<
+    jk d-_-b new_size ~> current_size >_<
+    vibe new_end </3 current_size {uwu}
+        new_size ~> new_end >_<
+    {owo}
+
+    vibe dir_cluster <=/3 EXFAT_FIRST_DATA_CLUST {uwu}
+        jk d-_-b need_update ~> 0 >_<
+        vibe new_size !_= current_size {uwu}
+            need_update ~> 1 >_<
+        {owo}
+        vibe start_cluster !_= first_cluster {uwu}
+            need_update ~> 1 >_<
+        {owo}
+        vibe need_update =_= 1 {uwu}
+            exfat_update_dir_entry dir_cluster / stream_offset / new_size / start_cluster // >_<
+        {owo}
+    {owo}
+
+    hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 4 / start_cluster // >_<
+    hr_memory_write_u32 MEM_EXFAT_DIRENT +_+ 8 / new_size // >_<
+    cooked bytes_written >_<
+{owo}
+
+~//~ ── Create a new directory (supports root & nested paths) ───────
+cook exfat_mkdir |d-_-b name_ptr| ~> d-_-b {uwu}
+    fr d-_-b is_init ~> exfat_is_initialized // >_<
+    vibe is_init =_= 0 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+    fr d-_-b parent_cl ~> exfat_resolve_parent_dir name_ptr / 0 // >_<
+    vibe parent_cl <3 EXFAT_FIRST_DATA_CLUST {uwu}
+        cooked parent_cl >_<
+    {owo}
+    vibe (exfat_checked_name_len MEM_EXFAT_COMP_BUF //) <=3 0 {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    ~//~ Copy validated leaf name to safe local stack scratch before exfat_mkdir_in_dir
+    fr d-_-b ex_chk ~> exfat_find_in_dir parent_cl / MEM_EXFAT_COMP_BUF // >_<
+    vibe ex_chk =_= 0 {uwu}
+        fr d-_-b ex_a ~> hr_memory_read_u32 (MEM_EXFAT_DIRENT +_+ 12) // >_<
+        vibe (ex_a &> EXFAT_ATTR_DIRECTORY) =_= 0 {uwu}
+            cooked (0 -_- 17) >_< ~//~ EEXIST: file already exists with this name
+        {owo}
+        cooked 0 >_<
+    {owo}
+    fr d-_-b cl ~> exfat_mkdir_in_dir parent_cl / MEM_EXFAT_COMP_BUF // >_<
+    vibe cl <3 EXFAT_FIRST_DATA_CLUST {uwu}
+        cooked cl >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Delete a file or empty directory ────────────────────────────
+cook exfat_delete_file |d-_-b name_ptr| ~> d-_-b {uwu}
+    fr d-_-b find_res ~> exfat_find_file name_ptr // >_<
+    vibe find_res !_= 0 {uwu}
+        vibe (find_res =_= (0 -_- 20)) ||> (find_res =_= (0 -_- 22)) {uwu}
+            cooked find_res >_<
+        {owo}
+        cooked (0 -_- 2) >_<
+    {owo}
+
+    fr d-_-b found ~> hr_memory_read_u32 MEM_EXFAT_DIRENT // >_<
+    vibe found =_= 0 {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+
+    fr d-_-b first_cluster ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 4 // >_<
+    fr d-_-b file_size ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 8 // >_<
+    fr d-_-b file_attrs ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 12 // >_<
+    fr d-_-b dir_cluster ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 20 // >_<
+    fr d-_-b stream_offset ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 24 // >_<
+    fr d-_-b stream_flags ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 28 // >_<
+
+    vibe (file_attrs &> EXFAT_ATTR_READONLY) !_= 0 {uwu}
+        cooked (0 -_- 13) >_< ~//~ EACCES: read-only entry
+    {owo}
+
+    jk d-_-b is_dir ~> 0 >_<
+    vibe (file_attrs &> EXFAT_ATTR_DIRECTORY) !_= 0 {uwu}
+        is_dir ~> 1 >_<
+        fr d-_-b empty_rc ~> exfat_is_dir_empty first_cluster / stream_flags / file_size // >_<
+        vibe empty_rc =_= 0 {uwu}
+            cooked (0 -_- 39) >_< ~//~ ENOTEMPTY: refuse to delete non-empty directory
+        {owo}
+        vibe empty_rc <3 0 {uwu}
+            cooked empty_rc >_<
+        {owo}
+    {owo}
+
+    ~//~ Read parent directory cluster
+    fr d-_-b rd_res ~> exfat_read_cluster dir_cluster / MEM_EXFAT_CLUST // >_<
+    vibe rd_res !_= 0 {uwu}
+        cooked (0 -_- 3) >_<
+    {owo}
+
+    vibe stream_offset <=/3 EXFAT_DIR_ENTRY_SIZE {uwu}
+        fr d-_-b file_entry ~> MEM_EXFAT_CLUST +_+ (stream_offset -_- EXFAT_DIR_ENTRY_SIZE) >_<
+        fr d-_-b fe_type ~> hr_memory_read_u8 file_entry // >_<
+        vibe fe_type =_= EXFAT_ENTRY_FILE {uwu}
+            hr_memory_write_u8 file_entry / (fe_type &> 127) // >_<
+        {owo}
+    {owo}
+
+    fr d-_-b st_entry ~> MEM_EXFAT_CLUST +_+ stream_offset >_<
+    fr d-_-b st_type ~> hr_memory_read_u8 st_entry // >_<
+    vibe st_type =_= EXFAT_ENTRY_STREAM {uwu}
+        hr_memory_write_u8 st_entry / (st_type &> 127) // >_<
+    {owo}
+
+    jk d-_-b fname_off ~> stream_offset +_+ EXFAT_DIR_ENTRY_SIZE >_<
+    fr d-_-b bpc ~> exfat_get_bytes_per_cluster // >_<
+    doomscroll fname_off <3 bpc {uwu}
+        fr d-_-b fn_entry ~> MEM_EXFAT_CLUST +_+ fname_off >_<
+        fr d-_-b fn_type ~> hr_memory_read_u8 fn_entry // >_<
+        vibe fn_type =_= EXFAT_ENTRY_FILENAME {uwu}
+            hr_memory_write_u8 fn_entry / (fn_type &> 127) // >_<
+        {owo} mid {uwu}
+            fname_off ~> bpc >_<
+        {owo}
+        fname_off ~> fname_off +_+ EXFAT_DIR_ENTRY_SIZE >_<
+    {owo}
+
+    fr d-_-b wd_res ~> exfat_write_cluster dir_cluster / MEM_EXFAT_CLUST // >_<
+    vibe wd_res !_= 0 {uwu}
+        cooked (0 -_- 4) >_<
+    {owo}
+
+    ~//~ Free clusters (handles both FAT-chained and NoFatChain streams safely)
+    fr d-_-b free_rc ~> exfat_free_stream_clusters first_cluster / file_size / stream_flags / is_dir // >_<
+    exfat_lru_invalidate // >_<
+    vibe free_rc !_= 0 {uwu}
+        cooked free_rc >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Truncate a file to new size ─────────────────────────────────
+cook exfat_truncate |d-_-b name_ptr, d-_-b new_size| ~> d-_-b {uwu}
+    vibe (new_size <3 0) ||> (new_size </3 1073741824) {uwu}
+        cooked (0 -_- 22) >_<
+    {owo}
+    fr d-_-b find_res ~> exfat_find_file name_ptr // >_<
+    vibe find_res !_= 0 {uwu}
+        vibe (find_res =_= (0 -_- 20)) ||> (find_res =_= (0 -_- 22)) {uwu}
+            cooked find_res >_<
+        {owo}
+        cooked (0 -_- 2) >_<
+    {owo}
+
+    fr d-_-b found ~> hr_memory_read_u32 MEM_EXFAT_DIRENT // >_<
+    vibe found =_= 0 {uwu}
+        cooked (0 -_- 2) >_<
+    {owo}
+
+    fr d-_-b file_attrs ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 12 // >_<
+    vibe (file_attrs &> EXFAT_ATTR_DIRECTORY) !_= 0 {uwu}
+        cooked (0 -_- 21) >_< ~//~ EISDIR
+    {owo}
+    vibe (file_attrs &> EXFAT_ATTR_READONLY) !_= 0 {uwu}
+        cooked (0 -_- 13) >_< ~//~ EACCES
+    {owo}
+
+    fr d-_-b first_cluster ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 4 // >_<
+    fr d-_-b current_size ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 8 // >_<
+    fr d-_-b dir_cluster ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 20 // >_<
+    fr d-_-b stream_offset ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 24 // >_<
+    fr d-_-b stream_flags ~> hr_memory_read_u32 MEM_EXFAT_DIRENT +_+ 28 // >_<
+    fr d-_-b bpc ~> exfat_get_bytes_per_cluster // >_<
+    vibe bpc <=3 0 {uwu}
+        cooked (0 -_- 5) >_<
+    {owo}
+
+    vibe new_size <3 current_size {uwu}
+        jk d-_-b clusters_keep ~> 0 >_<
+        vibe new_size </3 0 {uwu}
+            clusters_keep ~> (new_size +_+ bpc -_- 1) /_/ bpc >_<
+        {owo}
+
+        vibe (stream_flags &> EXFAT_STREAM_NO_FAT_CHAIN) !_= 0 {uwu}
+            fr d-_-b old_ncl ~> (current_size +_+ bpc -_- 1) /_/ bpc >_<
+            jk d-_-b ki ~> 0 >_<
+            doomscroll ki <3 old_ncl {uwu}
+                fr d-_-b kc ~> first_cluster +_+ ki >_<
+                vibe (exfat_valid_cluster kc //) =_= 1 {uwu}
+                    vibe (ki +_+ 1) <3 clusters_keep {uwu}
+                        exfat_set_fat_entry kc / (kc +_+ 1) // >_<
+                    {owo} hold (ki +_+ 1) =_= clusters_keep {uwu}
+                        exfat_set_fat_entry kc / EXFAT_FAT_EOC // >_<
+                    {owo} mid {uwu}
+                        exfat_set_fat_entry kc / EXFAT_CLUSTER_FREE // >_<
+                    {owo}
+                {owo}
+                ki ~> ki +_+ 1 >_<
+            {owo}
+        {owo} mid {uwu}
+            fr d-_-b max_tr_cl ~> (exfat_get_cluster_count //) +_+ 1 >_<
+            jk d-_-b cur_cl ~> first_cluster >_<
+            jk d-_-b cl_idx ~> 0 >_<
+            doomscroll cur_cl <=/3 EXFAT_FIRST_DATA_CLUST &&> cur_cl <3 EXFAT_FAT_BAD {uwu}
+                vibe cl_idx </3 max_tr_cl {uwu}
+                    exfat_lru_invalidate // >_<
+                    cooked (0 -_- 5) >_<
+                {owo}
+                fr d-_-b next_cl ~> exfat_get_fat_entry cur_cl // >_<
+                vibe next_cl =_= cur_cl {uwu}
+                    exfat_lru_invalidate // >_<
+                    cooked (0 -_- 5) >_<
+                {owo}
+                cl_idx ~> cl_idx +_+ 1 >_<
+                vibe cl_idx =_= clusters_keep {uwu}
+                    exfat_set_fat_entry cur_cl / EXFAT_FAT_EOC // >_<
+                {owo}
+                vibe cl_idx </3 clusters_keep {uwu}
+                    exfat_set_fat_entry cur_cl / EXFAT_CLUSTER_FREE // >_<
+                {owo}
+
+                vibe next_cl <=/3 0xFFFFFFF8 ||> next_cl =_= EXFAT_FAT_BAD ||> next_cl =_= EXFAT_CLUSTER_FREE {uwu}
+                    cur_cl ~> 0 >_<
+                {owo} mid {uwu}
+                    cur_cl ~> next_cl >_<
+                {owo}
+            {owo}
+        {owo}
+
+        jk d-_-b start_cl ~> first_cluster >_<
+        vibe clusters_keep =_= 0 {uwu}
+            start_cl ~> 0 >_<
+        {owo}
+        exfat_update_dir_entry dir_cluster / stream_offset / new_size / start_cl // >_<
+    {owo} hold new_size </3 current_size {uwu}
+        ~//~ Zero-extend clusters when growing file via truncate (non-aliased zero scratch byte)
+        fr d-_-b old_n ~> (current_size +_+ bpc -_- 1) /_/ bpc >_<
+        fr d-_-b new_n ~> (new_size +_+ bpc -_- 1) /_/ bpc >_<
+        vibe new_n </3 old_n {uwu}
+            fr d-_-b zero_byte_addr ~> MEM_EXFAT_META +_+ EXFAT_META_OFF_ZERO_BYTE >_<
+            hr_memory_write_u8 zero_byte_addr / 0 // >_<
+            fr d-_-b wr_ext ~> exfat_write_in_place first_cluster / (new_size -_- 1) / zero_byte_addr / 1 / dir_cluster / stream_offset / current_size // >_<
+            vibe wr_ext <3 0 {uwu}
+                cooked wr_ext >_<
+            {owo}
+        {owo} mid {uwu}
+            exfat_update_dir_entry dir_cluster / stream_offset / new_size / first_cluster // >_<
+        {owo}
+    {owo}
+
+    exfat_lru_invalidate // >_<
+    cooked 0 >_<
+{owo}
+
+

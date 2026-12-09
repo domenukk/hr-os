@@ -1,0 +1,94 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  shell/httpd_bg.hr — Background-capable HTTP server
+~//~  Provides httpd_poll_tick for cooperative multitasking.
+~//~  The TcpConn state is stored in global memory so it persists
+~//~  between poll ticks.
+~//~ ═══════════════════════════════════════════════════════════════
+
+~//~ ── Persistent TcpConn state for background httpd ──────────────
+og d-_-b MEM_HTTPD_BG_STATE ~> 11872000 >_<
+og d-_-b MEM_HTTPD_BG_CONN_STATE    ~> 11872000 >_<
+og d-_-b MEM_HTTPD_BG_CONN_OUR_SEQ  ~> 11872004 >_<
+og d-_-b MEM_HTTPD_BG_CONN_PEER_SEQ ~> 11872008 >_<
+og d-_-b MEM_HTTPD_BG_CONN_PEER_PORT ~> 11872012 >_<
+og d-_-b MEM_HTTPD_BG_ACTIVE  ~> 11872016 >_<
+og d-_-b MEM_HTTPD_BG_POLL_CT ~> 11872020 >_<
+
+~//~ ── Initialize httpd for background operation ──────────────────
+cook httpd_bg_init |SerialPort serial| ~> d-_-b {uwu}
+    jk d-_-b net_enabled ~> hr_memory_read_u32 MEM_NET_ENABLED // >_<
+    vibe net_enabled !_= 1 {uwu}
+        serial's println {{[HTTP] Network not initialized. Run 'net' first.}} // >_<
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    serial's println {{[HTTP] Starting HTTP server (background)...}} // >_<
+    ~//~ Spawn worker processes
+    jk d-_-b wi ~> 0 >_<
+    doomscroll wi <3 4 {uwu}
+        proc_create {{httpd-worker}} // >_<
+        wi ~> wi +_+ 1 >_<
+    {owo}
+    serial's print {{[HTTP] Spawned }} // >_<
+    serial's print_num 4 // >_<
+    serial's println {{ worker processes}} // >_<
+
+    ~//~ Initialize TcpConn in global memory
+    hr_memory_write_u32 MEM_HTTPD_BG_CONN_STATE / TCP_STATE_CLOSED // >_<
+    hr_memory_write_u32 MEM_HTTPD_BG_CONN_OUR_SEQ / 0 // >_<
+    hr_memory_write_u32 MEM_HTTPD_BG_CONN_PEER_SEQ / 0 // >_<
+    hr_memory_write_u32 MEM_HTTPD_BG_CONN_PEER_PORT / 0 // >_<
+    hr_memory_write_u32 MEM_HTTPD_BG_ACTIVE / 1 // >_<
+    hr_memory_write_u32 MEM_HTTPD_BG_POLL_CT / 0 // >_<
+
+    serial's println {{[HTTP] Listening on port 80 (background)}} // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ ── Single poll tick for background httpd ──────────────────────
+~//~ Returns: 0 = no packet, >0 = processed packet, -1 = should stop
+cook httpd_poll_tick |SerialPort serial| ~> d-_-b {uwu}
+    fr d-_-b active ~> hr_memory_read_u32 MEM_HTTPD_BG_ACTIVE // >_<
+    vibe active !_= 1 {uwu}
+        cooked (0 -_- 1) >_<
+    {owo}
+
+    ~//~ Try to receive a packet
+    jk d-_-b recv_len ~> e1000_recv NET_PKT_SCRATCH // >_<
+    vibe recv_len <=3 0 {uwu}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Got a packet! Reconstruct TcpConn from global memory
+    serial's print {{[HTTP:bg] Pkt len=}} // >_<
+    serial's print_num recv_len // >_<
+    serial's newline // >_<
+
+    ~//~ Build TcpConn from stored state
+    fr d-_-b bg_st ~> hr_memory_read_u32 MEM_HTTPD_BG_CONN_STATE // >_<
+    fr d-_-b bg_os ~> hr_memory_read_u32 MEM_HTTPD_BG_CONN_OUR_SEQ // >_<
+    fr d-_-b bg_ps ~> hr_memory_read_u32 MEM_HTTPD_BG_CONN_PEER_SEQ // >_<
+    fr d-_-b bg_pp ~> hr_memory_read_u32 MEM_HTTPD_BG_CONN_PEER_PORT // >_<
+    jk TcpConn conn ~> TcpConn {| state: bg_st, our_seq: bg_os, peer_seq: bg_ps, peer_port: bg_pp, cwnd: 2880, ssthresh: 65535, dup_acks: 0, srtt: 0, rttvar: 0, rto: 100, send_time: 0 |} >_<
+
+    ~//~ Dispatch through net stack
+    conn ~> net_dispatch NET_PKT_SCRATCH / recv_len / conn / serial // >_<
+
+    ~//~ Save TcpConn back to global memory
+    hr_memory_write_u32 MEM_HTTPD_BG_CONN_STATE / conn's state // >_<
+    hr_memory_write_u32 MEM_HTTPD_BG_CONN_OUR_SEQ / conn's our_seq // >_<
+    hr_memory_write_u32 MEM_HTTPD_BG_CONN_PEER_SEQ / conn's peer_seq // >_<
+    hr_memory_write_u32 MEM_HTTPD_BG_CONN_PEER_PORT / conn's peer_port // >_<
+
+    ~//~ Increment poll counter
+    fr d-_-b ct ~> hr_memory_read_u32 MEM_HTTPD_BG_POLL_CT // >_<
+    hr_memory_write_u32 MEM_HTTPD_BG_POLL_CT / ct +_+ 1 // >_<
+
+    cooked 1 >_<
+{owo}
+
+~//~ ── Stop background httpd ──────────────────────────────────────
+cook httpd_bg_stop |SerialPort serial| {uwu}
+    hr_memory_write_u32 MEM_HTTPD_BG_ACTIVE / 0 // >_<
+    serial's println {{[HTTP] Server stopped}} // >_<
+{owo}

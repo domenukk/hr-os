@@ -1,0 +1,837 @@
+~//~ ═══════════════════════════════════════════════════════════════════════════
+~//~  boot/src/kernel/vmo.hr — Hardened VMO, CoW Radix, VMA & Atomic Refcounts
+~//~  Strict user-VA checks, explicit VMO_FLAG_SHARED grants, atomic frame
+~//~  refcounting (hr_frame_ref_inc/dec), SYS_VMO_DESTROY, and dual-side CoW fork.
+~//~ ═══════════════════════════════════════════════════════════════════════════
+
+og d-_-b VMO_MAP_GROUP_STRIDE ~> 64 >_< ~//~ 4 x 16B slots per VMO (256 * 64 = 16384B)
+
+cook vmo_map_group_base |d-_-b vmo_id| ~> d-_-b {uwu}
+    vibe (vmo_id <=3 0) ||> (vmo_id </3 MAX_VMOS) {uwu} cooked 0 >_< {owo}
+    cooked MEM_VMO_MAP_TABLE +_+ ((vmo_id -_- 1) *_* VMO_MAP_GROUP_STRIDE) >_<
+{owo}
+
+cook vmo_find_grant_slot |d-_-b vmo_id, d-_-b target_pid| ~> d-_-b {uwu}
+    fr d-_-b grp ~> vmo_map_group_base vmo_id // >_<
+    vibe (grp =_= 0) ||> (target_pid <=3 0) {uwu} cooked 0 >_< {owo}
+    jk d-_-b gs ~> 1 >_<
+    doomscroll gs <3 4 {uwu}
+        fr d-_-b ge ~> grp +_+ (gs *_* VMO_MAP_ENTRY_SIZE) >_<
+        vibe (hr_memory_read_u32 (ge +_+ 12) //) =_= target_pid {uwu}
+            cooked ge >_<
+        {owo}
+        gs ~> gs +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook vmo_grant_pid |d-_-b vmo_id, d-_-b caller_pid, d-_-b target_pid, d-_-b perms| ~> d-_-b {uwu}
+    fr d-_-b ebase ~> vmo_find_entry vmo_id // >_<
+    vibe (ebase =_= 0) ||> (target_pid <=3 0) ||> (target_pid <=/3 MAX_PROCS) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b owner ~> hr_memory_read_u32 (ebase +_+ 4) // >_<
+    fr d-_-b vfl ~> hr_memory_read_u32 (ebase +_+ 24) // >_<
+    vibe (caller_pid !_= owner) &&> (caller_pid !_= 1) {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    vibe (vfl &> VMO_FLAG_SHARED) =_= 0 {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    ipc_record_vmo_grant vmo_id / target_pid / 0 / (perms &> vfl &> 3) // >_<
+    cooked 0 >_<
+{owo}
+
+cook vmo_clone_entry_base |d-_-b vmo_id| ~> d-_-b {uwu}
+    vibe (vmo_id <=3 0) ||> (vmo_id </3 MAX_VMOS) {uwu} cooked 0 >_< {owo}
+    cooked MEM_VMO_CLONE_TABLE +_+ ((vmo_id -_- 1) *_* VMO_CLONE_ENTRY_SIZE) >_<
+{owo}
+
+cook vmo_radix_alloc_node || ~> d-_-b {uwu}
+    fr d-_-b cur_cnt ~> hr_memory_read_u32 MEM_VMO_RADIX_COUNT // >_<
+    vibe cur_cnt <=/3 MAX_RADIX_NODES {uwu} cooked 0 >_< {owo}
+    fr d-_-b node_idx ~> cur_cnt +_+ 1 >_<
+    hr_memory_write_u32 MEM_VMO_RADIX_COUNT / node_idx // >_<
+    fr d-_-b node_base ~> MEM_VMO_RADIX_POOL +_+ (cur_cnt *_* RADIX_NODE_SIZE) >_<
+    grind si <-- 0..RADIX_FANOUT {uwu}
+        hr_memory_write_u64 (node_base +_+ (si *_* 8)) / 0 // >_<
+    {owo}
+    cooked node_idx >_<
+{owo}
+
+cook vmo_radix_insert |d-_-b vmo_id, d-_-b page_idx, d-_-b phys_addr| ~> d-_-b {uwu}
+    vibe (page_idx <3 0) ||> (page_idx <=/3 (RADIX_FANOUT *_* RADIX_FANOUT)) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b c_base ~> vmo_clone_entry_base vmo_id // >_<
+    vibe c_base =_= 0 {uwu} cooked ERR_EINVAL >_< {owo}
+    jk d-_-b root_id ~> hr_memory_read_u32 (c_base +_+ VMO_CLONE_OFF_RADIX_ROOT) // >_<
+    vibe root_id =_= RADIX_NODE_NONE {uwu}
+        root_id ~> vmo_radix_alloc_node // >_<
+        vibe root_id =_= 0 {uwu} cooked ERR_ENOMEM >_< {owo}
+        hr_memory_write_u32 (c_base +_+ VMO_CLONE_OFF_RADIX_ROOT) / root_id // >_<
+    {owo}
+    fr d-_-b root_base ~> MEM_VMO_RADIX_POOL +_+ ((root_id -_- 1) *_* RADIX_NODE_SIZE) >_<
+    fr d-_-b l1_slot ~> page_idx /_/ RADIX_FANOUT >_<
+    fr d-_-b l0_slot ~> page_idx %_% RADIX_FANOUT >_<
+    jk d-_-b leaf_id ~> hr_memory_read_u64 (root_base +_+ (l1_slot *_* 8)) // >_<
+    vibe leaf_id =_= 0 {uwu}
+        leaf_id ~> vmo_radix_alloc_node // >_<
+        vibe leaf_id =_= 0 {uwu} cooked ERR_ENOMEM >_< {owo}
+        hr_memory_write_u64 (root_base +_+ (l1_slot *_* 8)) / leaf_id // >_<
+    {owo}
+    fr d-_-b leaf_base ~> MEM_VMO_RADIX_POOL +_+ ((leaf_id -_- 1) *_* RADIX_NODE_SIZE) >_<
+    hr_memory_write_u64 (leaf_base +_+ (l0_slot *_* 8)) / phys_addr // >_<
+    cooked 0 >_<
+{owo}
+
+cook vmo_radix_lookup |d-_-b vmo_id, d-_-b page_idx| ~> d-_-b {uwu}
+    vibe (page_idx <3 0) ||> (page_idx <=/3 (RADIX_FANOUT *_* RADIX_FANOUT)) {uwu} cooked 0 >_< {owo}
+    fr d-_-b c_base ~> vmo_clone_entry_base vmo_id // >_<
+    vibe c_base =_= 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b root_id ~> hr_memory_read_u32 (c_base +_+ VMO_CLONE_OFF_RADIX_ROOT) // >_<
+    vibe root_id =_= RADIX_NODE_NONE {uwu} cooked 0 >_< {owo}
+    fr d-_-b root_base ~> MEM_VMO_RADIX_POOL +_+ ((root_id -_- 1) *_* RADIX_NODE_SIZE) >_<
+    fr d-_-b leaf_id ~> hr_memory_read_u64 (root_base +_+ ((page_idx /_/ RADIX_FANOUT) *_* 8)) // >_<
+    vibe leaf_id =_= 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b leaf_base ~> MEM_VMO_RADIX_POOL +_+ ((leaf_id -_- 1) *_* RADIX_NODE_SIZE) >_<
+    cooked hr_memory_read_u64 (leaf_base +_+ ((page_idx %_% RADIX_FANOUT) *_* 8)) // >_<
+{owo}
+
+cook vmo_resolve_page_radix |d-_-b vmo_id, d-_-b page_idx| ~> d-_-b {uwu}
+    vibe page_idx <3 0 {uwu} cooked 0 >_< {owo}
+    jk d-_-b cur_vmo ~> vmo_id >_<
+    jk d-_-b cur_page ~> page_idx >_<
+    jk d-_-b depth ~> 0 >_<
+    doomscroll depth <3 MAX_VMO_CLONE_DEPTH {uwu}
+        vibe cur_vmo <=3 0 {uwu} cooked 0 >_< {owo}
+        fr d-_-b e_base ~> vmo_find_entry cur_vmo // >_<
+        vibe e_base =_= 0 {uwu} cooked 0 >_< {owo}
+        fr d-_-b cur_sz ~> hr_memory_read_u64 (e_base +_+ 8) // >_<
+        vibe (cur_sz <=3 0) ||> (cur_sz </3 VMO_MAX_SIZE_BYTES) {uwu} cooked 0 >_< {owo}
+        vibe (cur_page <3 0) ||> (cur_page <=/3 ((cur_sz +_+ 4095) /_/ PAGE_SIZE_4K)) {uwu} cooked 0 >_< {owo}
+        fr d-_-b priv_pa ~> vmo_radix_lookup cur_vmo / cur_page // >_<
+        vibe priv_pa !_= 0 {uwu} cooked priv_pa >_< {owo}
+        fr d-_-b c_base ~> vmo_clone_entry_base cur_vmo // >_<
+        vibe c_base =_= 0 {uwu} cooked 0 >_< {owo}
+        fr d-_-b parent_id ~> hr_memory_read_u32 (c_base +_+ VMO_CLONE_OFF_PARENT_ID) // >_<
+        fr d-_-b parent_off ~> hr_memory_read_u64 (c_base +_+ VMO_CLONE_OFF_PARENT_OFFSET) // >_<
+        vibe parent_id =_= 0 {uwu}
+            fr d-_-b phys_base ~> hr_memory_read_u64 (e_base +_+ 16) // >_<
+            vibe phys_base =_= 0 {uwu} cooked 0 >_< {owo}
+            cooked phys_base +_+ (cur_page *_* PAGE_SIZE_4K) >_<
+        {owo}
+        vibe (parent_off <3 0) ||> (parent_off </3 VMO_MAX_SIZE_BYTES) ||> ((parent_off &> 4095) !_= 0) {uwu}
+            cooked 0 >_<
+        {owo}
+        cur_page ~> cur_page +_+ (parent_off /_/ PAGE_SIZE_4K) >_<
+        cur_vmo ~> parent_id >_<
+        depth ~> depth +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook vmo_is_cow_tree |d-_-b vmo_id, d-_-b vmo_flags| ~> d-_-b {uwu}
+    vibe (vmo_flags &> VMO_FLAG_COW_CLONE) !_= 0 {uwu} cooked 1 >_< {owo}
+    fr d-_-b c_base ~> vmo_clone_entry_base vmo_id // >_<
+    vibe (c_base !_= 0) &&> ((hr_memory_read_u32 (c_base +_+ VMO_CLONE_OFF_CHILD_COUNT) //) </3 0) {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook vmo_resolve_checked_page |d-_-b vmo_id, d-_-b phys_base, d-_-b is_cow_tree, d-_-b page_idx| ~> d-_-b {uwu}
+    fr d-_-b pa ~> vmo_resolve_page_radix vmo_id / page_idx // >_<
+    vibe (pa <3 PAGER_MIN_USER_PHYS) ||> (pa <=/3 PAGER_MAX_USER_PHYS) {uwu} cooked 0 >_< {owo}
+    cooked pa >_<
+{owo}
+
+cook vmo_zero_bytes |d-_-b addr, d-_-b byte_len| {uwu}
+    hr_memset addr / 0 / byte_len // >_<
+{owo}
+
+cook vmo_buddy_order |d-_-b pages| ~> d-_-b {uwu}
+    jk d-_-b order ~> 0 >_<
+    jk d-_-b cnt ~> 1 >_<
+    doomscroll cnt <3 pages {uwu}
+        order ~> order +_+ 1 >_<
+        cnt ~> cnt *_* 2 >_<
+    {owo}
+    cooked order >_<
+{owo}
+
+cook vmo_create_obj |d-_-b owner_pid, d-_-b size_bytes, d-_-b flags| ~> d-_-b {uwu}
+    vibe (owner_pid <=3 0) ||> (size_bytes <=3 0) {uwu} cooked ERR_EPERM >_< {owo}
+    vibe size_bytes </3 VMO_MAX_SIZE_BYTES {uwu} cooked ERR_EINVAL >_< {owo}
+    fr d-_-b pages ~> (size_bytes +_+ 4095) /_/ PAGE_SIZE_4K >_<
+    fr d-_-b charge_bytes ~> pages *_* PAGE_SIZE_4K >_<
+    fr d-_-b q_rc ~> job_charge_memory owner_pid / charge_bytes // >_<
+    vibe q_rc <3 0 {uwu} cooked q_rc >_< {owo}
+
+    fr d-_-b order ~> vmo_buddy_order pages // >_<
+    fr d-_-b phys ~> hr_buddy_alloc MEM_BUDDY_METADATA / order // >_<
+    vibe phys =_= 0 {uwu}
+        job_charge_memory owner_pid / (0 -_- charge_bytes) // >_<
+        cooked ERR_ENOMEM >_<
+    {owo}
+    vmo_zero_bytes phys / charge_bytes // >_<
+
+    jk d-_-b slot ~> (0 -_- 1) >_<
+    grind vi <-- 0..MAX_VMOS {uwu}
+        vibe (hr_memory_read_u32 (MEM_VMO_TABLE +_+ (vi *_* VMO_ENTRY_SIZE)) //) =_= 0 {uwu}
+            slot ~> vi >_<
+            dip >_<
+        {owo}
+    {owo}
+    vibe slot =_= (0 -_- 1) {uwu}
+        hr_buddy_free MEM_BUDDY_METADATA / phys / order // >_<
+        job_charge_memory owner_pid / (0 -_- charge_bytes) // >_<
+        cooked ERR_ENOMEM >_<
+    {owo}
+
+    fr d-_-b vmo_id ~> slot +_+ 1 >_<
+    fr d-_-b entry_base ~> MEM_VMO_TABLE +_+ (slot *_* VMO_ENTRY_SIZE) >_<
+    fr d-_-b clean_vmo_flags ~> flags &> (0 -_- 1 -_- (VMO_FLAG_LOANED |> VMO_FLAG_COW_CLONE)) >_<
+    hr_memory_write_u32 entry_base / vmo_id // >_<
+    hr_memory_write_u32 (entry_base +_+ 4) / owner_pid // >_<
+    hr_memory_write_u64 (entry_base +_+ 8) / size_bytes // >_<
+    hr_memory_write_u64 (entry_base +_+ 16) / phys // >_<
+    hr_memory_write_u32 (entry_base +_+ 24) / clean_vmo_flags // >_<
+    hr_memory_write_u32 (entry_base +_+ 28) / 1 // >_<
+
+    fr d-_-b grp ~> vmo_map_group_base vmo_id // >_<
+    grind ms <-- 0..4 {uwu}
+        fr d-_-b m_ent ~> grp +_+ (ms *_* VMO_MAP_ENTRY_SIZE) >_<
+        hr_memory_write_u64 m_ent / 0 // >_<
+        hr_memory_write_u32 (m_ent +_+ 8) / 0 // >_<
+        hr_memory_write_u32 (m_ent +_+ 12) / 0 // >_<
+    {owo}
+    fr d-_-b c_base ~> vmo_clone_entry_base vmo_id // >_<
+    hr_memory_write_u32 (c_base +_+ VMO_CLONE_OFF_PARENT_ID) / 0 // >_<
+    hr_memory_write_u64 (c_base +_+ VMO_CLONE_OFF_PARENT_OFFSET) / 0 // >_<
+    hr_memory_write_u32 (c_base +_+ VMO_CLONE_OFF_RADIX_ROOT) / RADIX_NODE_NONE // >_<
+    hr_memory_write_u32 (c_base +_+ VMO_CLONE_OFF_CHILD_COUNT) / 0 // >_<
+
+    grind pi <-- 0..pages {uwu}
+        frame_refcount_set (phys +_+ (pi *_* PAGE_SIZE_4K)) / 1 // >_<
+    {owo}
+    hr_memory_write_u32 MEM_VMO_COUNT / ((hr_memory_read_u32 MEM_VMO_COUNT //) +_+ 1) // >_<
+    cooked vmo_id >_<
+{owo}
+
+cook sys_vmo_clone |d-_-b caller_pid, d-_-b parent_vmo_id, d-_-b offset_bytes, d-_-b size_bytes, d-_-b flags| ~> d-_-b {uwu}
+    vibe (parent_vmo_id <=3 0) ||> (offset_bytes <3 0) ||> ((offset_bytes &> 4095) !_= 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe (size_bytes <=3 0) ||> (size_bytes </3 VMO_MAX_SIZE_BYTES) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b parent_base ~> vmo_find_entry parent_vmo_id // >_<
+    vibe parent_base =_= 0 {uwu} cooked ERR_EINVAL >_< {owo}
+    fr d-_-b parent_owner ~> hr_memory_read_u32 (parent_base +_+ 4) // >_<
+    fr d-_-b parent_size ~> hr_memory_read_u64 (parent_base +_+ 8) // >_<
+    fr d-_-b parent_flags ~> hr_memory_read_u32 (parent_base +_+ 24) // >_<
+    vibe (parent_size <=3 0) ||> (offset_bytes </3 parent_size) ||> (size_bytes </3 (parent_size -_- offset_bytes)) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    ~//~ Non-owners require BOTH VMO_FLAG_SHARED AND an explicit capability grant (or parent->child lineage)!
+    vibe (caller_pid !_= parent_owner) &&> (caller_pid !_= 1) {uwu}
+        vibe (parent_flags &> VMO_FLAG_SHARED) =_= 0 {uwu}
+            cooked ERR_EPERM >_<
+        {owo}
+        vibe (vmo_find_grant_slot parent_vmo_id / caller_pid //) =_= 0 {uwu}
+            cooked ERR_EPERM >_<
+        {owo}
+    {owo}
+    vibe (parent_flags &> VMO_FLAG_LOANED) !_= 0 {uwu}
+        cooked ERR_EBUSY >_<
+    {owo}
+
+    jk d-_-b slot ~> (0 -_- 1) >_<
+    grind vi <-- 0..MAX_VMOS {uwu}
+        vibe (hr_memory_read_u32 (MEM_VMO_TABLE +_+ (vi *_* VMO_ENTRY_SIZE)) //) =_= 0 {uwu}
+            slot ~> vi >_<
+            dip >_<
+        {owo}
+    {owo}
+    vibe slot =_= (0 -_- 1) {uwu} cooked ERR_ENOMEM >_< {owo}
+
+    fr d-_-b child_vmo_id ~> slot +_+ 1 >_<
+    fr d-_-b child_base ~> MEM_VMO_TABLE +_+ (slot *_* VMO_ENTRY_SIZE) >_<
+    jk d-_-b clean_flags ~> flags &> (0 -_- 1 -_- VMO_FLAG_LOANED) >_<
+    vibe (parent_flags &> VMO_FLAG_WRITABLE) =_= 0 {uwu}
+        clean_flags ~> clean_flags &> (0 -_- 1 -_- VMO_FLAG_WRITABLE) >_<
+    {owo}
+    hr_memory_write_u32 child_base / child_vmo_id // >_<
+    hr_memory_write_u32 (child_base +_+ 4) / caller_pid // >_<
+    hr_memory_write_u64 (child_base +_+ 8) / size_bytes // >_<
+    hr_memory_write_u64 (child_base +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (child_base +_+ 24) / (clean_flags |> VMO_FLAG_COW_CLONE) // >_<
+    hr_memory_write_u32 (child_base +_+ 28) / 1 // >_<
+
+    fr d-_-b cgrp ~> vmo_map_group_base child_vmo_id // >_<
+    grind ms <-- 0..4 {uwu}
+        fr d-_-b m_ent ~> cgrp +_+ (ms *_* VMO_MAP_ENTRY_SIZE) >_<
+        hr_memory_write_u64 m_ent / 0 // >_<
+        hr_memory_write_u32 (m_ent +_+ 8) / 0 // >_<
+        hr_memory_write_u32 (m_ent +_+ 12) / 0 // >_<
+    {owo}
+    fr d-_-b child_cbase ~> vmo_clone_entry_base child_vmo_id // >_<
+    hr_memory_write_u32 (child_cbase +_+ VMO_CLONE_OFF_PARENT_ID) / parent_vmo_id // >_<
+    hr_memory_write_u64 (child_cbase +_+ VMO_CLONE_OFF_PARENT_OFFSET) / offset_bytes // >_<
+    hr_memory_write_u32 (child_cbase +_+ VMO_CLONE_OFF_RADIX_ROOT) / RADIX_NODE_NONE // >_<
+    hr_memory_write_u32 (child_cbase +_+ VMO_CLONE_OFF_CHILD_COUNT) / 0 // >_<
+
+    fr d-_-b parent_cbase ~> vmo_clone_entry_base parent_vmo_id // >_<
+    hr_memory_write_u32 (parent_cbase +_+ VMO_CLONE_OFF_CHILD_COUNT) / ((hr_memory_read_u32 (parent_cbase +_+ VMO_CLONE_OFF_CHILD_COUNT) //) +_+ 1) // >_<
+    hr_memory_write_u32 (parent_base +_+ 24) / (parent_flags |> VMO_FLAG_COW_CLONE) // >_<
+
+    fr d-_-b pages ~> (size_bytes +_+ 4095) /_/ PAGE_SIZE_4K >_<
+    fr d-_-b start_page ~> offset_bytes /_/ PAGE_SIZE_4K >_<
+    fr d-_-b parent_map ~> vmo_map_group_base parent_vmo_id // >_<
+    fr d-_-b parent_vaddr ~> hr_memory_read_u64 parent_map // >_<
+    fr d-_-b parent_map_pid ~> hr_memory_read_u32 (parent_map +_+ 12) // >_<
+
+    grind pi <-- 0..pages {uwu}
+        fr d-_-b pa ~> vmo_resolve_page_radix parent_vmo_id / (start_page +_+ pi) // >_<
+        vibe pa !_= 0 {uwu}
+            frame_refcount_inc pa // >_<
+            vibe parent_vaddr !_= 0 {uwu}
+                fr d-_-b p_slot ~> proc_get_pml4_slot parent_map_pid // >_<
+                vibe (p_slot <=/3 0) &&> (p_slot <3 MAX_USER_PML4) {uwu}
+                    fr d-_-b p_pml4 ~> MEM_USER_PML4_POOL +_+ (p_slot *_* PAGE_SIZE_4K) >_<
+                    hr_page_map p_pml4 / (parent_vaddr +_+ offset_bytes +_+ (pi *_* PAGE_SIZE_4K)) / pa / (PTE_USER_RO |> PTE_COW) / MEM_BUDDY_METADATA // >_<
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+    vibe parent_vaddr !_= 0 {uwu}
+        fr d-_-b p_vma ~> vma_find parent_map_pid / (parent_vaddr +_+ offset_bytes) // >_<
+        vibe p_vma !_= 0 {uwu}
+            fr d-_-b cur_vfl ~> hr_memory_read_u16 (p_vma +_+ 26) // >_<
+            vibe ((cur_vfl &> VMA_WRITE) !_= 0) &&> ((parent_flags &> VMO_FLAG_WRITABLE) !_= 0) {uwu}
+                hr_memory_write_u16 (p_vma +_+ 26) / (cur_vfl |> VMA_COW) // >_<
+            {owo}
+        {owo}
+        hr_tlb_flush_range (parent_vaddr +_+ offset_bytes) / size_bytes // >_<
+        hr_broadcast_tlb_flush // >_<
+    {owo}
+    hr_memory_write_u32 MEM_VMO_COUNT / ((hr_memory_read_u32 MEM_VMO_COUNT //) +_+ 1) // >_<
+    cooked child_vmo_id >_<
+{owo}
+
+cook vmo_map_obj |d-_-b vmo_id, d-_-b target_pid, d-_-b target_vaddr, d-_-b map_flags| ~> d-_-b {uwu}
+    fr d-_-b entry_base ~> vmo_find_entry vmo_id // >_<
+    vibe (entry_base =_= 0) ||> (target_pid <=3 0) ||> (target_pid <=/3 MAX_PROCS) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b owner ~> hr_memory_read_u32 (entry_base +_+ 4) // >_<
+    fr d-_-b size_bytes ~> hr_memory_read_u64 (entry_base +_+ 8) // >_<
+    fr d-_-b phys_base ~> hr_memory_read_u64 (entry_base +_+ 16) // >_<
+    fr d-_-b vmo_flags ~> hr_memory_read_u32 (entry_base +_+ 24) // >_<
+    vibe (vmo_flags &> VMO_FLAG_LOANED) !_= 0 {uwu}
+        cooked ERR_EBUSY >_<
+    {owo}
+    vibe (target_vaddr &> 4095) !_= 0 {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b pages ~> (size_bytes +_+ 4095) /_/ PAGE_SIZE_4K >_<
+    fr d-_-b map_bytes ~> pages *_* PAGE_SIZE_4K >_<
+    vibe (userslice_is_allowed_user_va_range target_vaddr / map_bytes //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+
+    ~//~ Non-owner shared mapping requires BOTH VMO_FLAG_SHARED AND an explicit grant slot!
+    jk d-_-b grant_entry ~> 0 >_<
+    vibe target_pid !_= owner {uwu}
+        vibe (vmo_flags &> VMO_FLAG_SHARED) =_= 0 {uwu}
+            cooked ERR_EPERM >_<
+        {owo}
+        grant_entry ~> vmo_find_grant_slot vmo_id / target_pid // >_<
+        vibe (grant_entry =_= 0) &&> (target_pid !_= 1) {uwu}
+            cooked ERR_EPERM >_<
+        {owo}
+        vibe grant_entry !_= 0 {uwu}
+            fr d-_-b g_perms ~> (hr_memory_read_u32 (grant_entry +_+ 8) //) &> 65535 >_<
+            vibe ((map_flags &> VMO_FLAG_WRITABLE) !_= 0) &&> ((g_perms &> VMO_FLAG_WRITABLE) =_= 0) {uwu}
+                cooked ERR_EACCES >_<
+            {owo}
+        {owo}
+    {owo}
+    vibe ((map_flags &> VMO_FLAG_WRITABLE) !_= 0) &&> ((vmo_flags &> VMO_FLAG_WRITABLE) =_= 0) {uwu}
+        cooked ERR_EACCES >_<
+    {owo}
+    vibe (vma_overlaps_other target_pid / target_vaddr / (target_vaddr +_+ map_bytes) / vmo_id //) !_= 0 {uwu}
+        cooked ERR_EEXIST >_<
+    {owo}
+
+    fr d-_-b is_cow_tree ~> vmo_is_cow_tree vmo_id / vmo_flags // >_<
+    grind cpi <-- 0..pages {uwu}
+        vibe (vmo_resolve_checked_page vmo_id / phys_base / is_cow_tree / cpi //) =_= 0 {uwu}
+            cooked ERR_EFAULT >_<
+        {owo}
+    {owo}
+
+    fr d-_-b slot ~> proc_alloc_pml4_slot target_pid // >_<
+    vibe (slot <3 0) ||> (slot <=/3 MAX_USER_PML4) {uwu} cooked ERR_EINVAL >_< {owo}
+    fr d-_-b pml4 ~> MEM_USER_PML4_POOL +_+ (slot *_* PAGE_SIZE_4K) >_<
+
+    ~//~ Increment atomic physical frame refcount when establishing a new non-owner shared mapping!
+    jk d-_-b bump_shared_ref ~> 0 >_<
+    vibe (grant_entry !_= 0) &&> ((hr_memory_read_u64 grant_entry //) =_= 0) {uwu}
+        bump_shared_ref ~> 1 >_<
+    {owo}
+    grind pi <-- 0..pages {uwu}
+        fr d-_-b va ~> target_vaddr +_+ (pi *_* PAGE_SIZE_4K) >_<
+        fr d-_-b pa ~> vmo_resolve_checked_page vmo_id / phys_base / is_cow_tree / pi // >_<
+        jk d-_-b pte_flags ~> PTE_USER_RO >_<
+        vibe is_cow_tree !_= 0 {uwu}
+            pte_flags ~> PTE_USER_RO |> PTE_COW >_<
+        {owo} hold ((map_flags &> VMO_FLAG_WRITABLE) !_= 0) &&> ((vmo_flags &> VMO_FLAG_WRITABLE) !_= 0) {uwu}
+            pte_flags ~> PTE_USER_RW >_<
+        {owo}
+        vibe bump_shared_ref !_= 0 {uwu}
+            frame_refcount_inc pa // >_<
+        {owo}
+        hr_page_map pml4 / va / pa / pte_flags / MEM_BUDDY_METADATA // >_<
+    {owo}
+
+    jk d-_-b vma_fl ~> VMA_READ >_<
+    vibe ((map_flags &> VMO_FLAG_WRITABLE) !_= 0) &&> ((vmo_flags &> VMO_FLAG_WRITABLE) !_= 0) {uwu}
+        vma_fl ~> vma_fl |> VMA_WRITE >_<
+        vibe is_cow_tree !_= 0 {uwu}
+            vma_fl ~> vma_fl |> VMA_COW >_<
+        {owo}
+    {owo}
+    fr d-_-b existing_vma ~> vma_find target_pid / target_vaddr // >_<
+    vibe existing_vma =_= 0 {uwu}
+        vma_create target_pid / target_vaddr / (target_vaddr +_+ map_bytes) / VMA_TYPE_DATA / vma_fl / vmo_id // >_<
+    {owo} mid {uwu}
+        hr_memory_write_u16 (existing_vma +_+ 26) / vma_fl // >_<
+        hr_memory_write_u32 (existing_vma +_+ 28) / vmo_id // >_<
+    {owo}
+
+    vibe grant_entry !_= 0 {uwu}
+        hr_memory_write_u64 grant_entry / target_vaddr // >_<
+    {owo} mid {uwu}
+        fr d-_-b map_entry ~> vmo_map_group_base vmo_id // >_<
+        hr_memory_write_u64 map_entry / target_vaddr // >_<
+        hr_memory_write_u32 (map_entry +_+ 8) / map_flags // >_<
+        hr_memory_write_u32 (map_entry +_+ 12) / target_pid // >_<
+    {owo}
+
+    hr_tlb_flush_range target_vaddr / map_bytes // >_<
+    hr_broadcast_tlb_flush // >_<
+    cooked SYSCALL_OK >_<
+{owo}
+
+cook vmo_unmap_obj |d-_-b target_pid, d-_-b target_vaddr, d-_-b size_bytes| ~> d-_-b {uwu}
+    vibe (size_bytes <=3 0) ||> ((target_vaddr &> 4095) !_= 0) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b pages ~> (size_bytes +_+ 4095) /_/ PAGE_SIZE_4K >_<
+    fr d-_-b map_bytes ~> pages *_* PAGE_SIZE_4K >_<
+    vibe (userslice_is_allowed_user_va_range target_vaddr / map_bytes //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    fr d-_-b slot ~> proc_get_pml4_slot target_pid // >_<
+    vibe (slot <3 0) ||> (slot <=/3 MAX_USER_PML4) {uwu} cooked ERR_EINVAL >_< {owo}
+    fr d-_-b pml4 ~> MEM_USER_PML4_POOL +_+ (slot *_* PAGE_SIZE_4K) >_<
+
+    ~//~ Check if unmapping a granted shared mapping so we drop shared frame refcounts cleanly
+    fr d-_-b vma_b ~> vma_find target_pid / target_vaddr // >_<
+    jk d-_-b drop_shared ~> 0 >_<
+    vibe vma_b !_= 0 {uwu}
+        fr d-_-b vid ~> hr_memory_read_u32 (vma_b +_+ 28) // >_<
+        vibe (vid </3 0) &&> (vid <=3 MAX_VMOS) {uwu}
+            fr d-_-b ge ~> vmo_find_grant_slot vid / target_pid // >_<
+            vibe (ge !_= 0) &&> ((hr_memory_read_u64 ge //) =_= target_vaddr) {uwu}
+                drop_shared ~> 1 >_<
+                hr_memory_write_u64 ge / 0 // >_<
+            {owo}
+            fr d-_-b om ~> vmo_map_group_base vid // >_<
+            vibe ((hr_memory_read_u32 (om +_+ 12) //) =_= target_pid) &&> ((hr_memory_read_u64 om //) =_= target_vaddr) {uwu}
+                hr_memory_write_u64 om / 0 // >_<
+            {owo}
+        {owo}
+        hr_memory_write_u32 vma_b / 0 // >_<
+        hr_memory_write_u32 (vma_b +_+ 4) / 0 // >_<
+    {owo}
+    grind pi <-- 0..pages {uwu}
+        fr d-_-b va ~> target_vaddr +_+ (pi *_* PAGE_SIZE_4K) >_<
+        vibe drop_shared !_= 0 {uwu}
+            fr d-_-b pte ~> hr_page_get_pte pml4 / va // >_<
+            vibe (pte &> PTE_PRESENT) !_= 0 {uwu}
+                frame_refcount_dec (pte &> PTE_PHYS_ADDR_MASK) // >_<
+            {owo}
+        {owo}
+        hr_page_unmap pml4 / va // >_<
+    {owo}
+    hr_tlb_flush_range target_vaddr / map_bytes // >_<
+    hr_broadcast_tlb_flush // >_<
+    cooked SYSCALL_OK >_<
+{owo}
+
+~//~ SYS_VMO_DESTROY (91): unmap all owner/grantee views, drop atomic frame refcounts, free memory & quota!
+cook sys_vmo_destroy |d-_-b caller_pid, d-_-b vmo_id| ~> d-_-b {uwu}
+    fr d-_-b entry_base ~> vmo_find_entry vmo_id // >_<
+    vibe entry_base =_= 0 {uwu} cooked ERR_EINVAL >_< {owo}
+    fr d-_-b owner ~> hr_memory_read_u32 (entry_base +_+ 4) // >_<
+    vibe (caller_pid !_= owner) &&> (caller_pid !_= 1) {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    fr d-_-b vflags ~> hr_memory_read_u32 (entry_base +_+ 24) // >_<
+    vibe (vflags &> VMO_FLAG_LOANED) !_= 0 {uwu}
+        cooked ERR_EBUSY >_<
+    {owo}
+    fr d-_-b c_base ~> vmo_clone_entry_base vmo_id // >_<
+    vibe (hr_memory_read_u32 (c_base +_+ VMO_CLONE_OFF_CHILD_COUNT) //) </3 0 {uwu}
+        cooked ERR_EBUSY >_<
+    {owo}
+
+    fr d-_-b size_bytes ~> hr_memory_read_u64 (entry_base +_+ 8) // >_<
+    fr d-_-b phys_base ~> hr_memory_read_u64 (entry_base +_+ 16) // >_<
+    fr d-_-b parent_id ~> hr_memory_read_u32 (c_base +_+ VMO_CLONE_OFF_PARENT_ID) // >_<
+    fr d-_-b parent_off ~> hr_memory_read_u64 (c_base +_+ VMO_CLONE_OFF_PARENT_OFFSET) // >_<
+    fr d-_-b pages ~> (size_bytes +_+ 4095) /_/ PAGE_SIZE_4K >_<
+    fr d-_-b map_bytes ~> pages *_* PAGE_SIZE_4K >_<
+
+    ~//~ 1. Unmap owner slot (0) and all shared grantee slots (1..3)
+    fr d-_-b grp ~> vmo_map_group_base vmo_id // >_<
+    grind ms <-- 0..4 {uwu}
+        fr d-_-b m_ent ~> grp +_+ (ms *_* VMO_MAP_ENTRY_SIZE) >_<
+        fr d-_-b m_va ~> hr_memory_read_u64 m_ent // >_<
+        fr d-_-b m_pid ~> hr_memory_read_u32 (m_ent +_+ 12) // >_<
+        vibe (m_va !_= 0) &&> (m_pid </3 0) {uwu}
+            vmo_unmap_obj m_pid / m_va / map_bytes // >_<
+        {owo}
+        hr_memory_write_u64 m_ent / 0 // >_<
+        hr_memory_write_u32 (m_ent +_+ 8) / 0 // >_<
+        hr_memory_write_u32 (m_ent +_+ 12) / 0 // >_<
+    {owo}
+
+    ~//~ 2. Drop creator reference on every page and free exclusively-owned frames
+    jk d-_-b all_linear_free ~> 1 >_<
+    grind pi <-- 0..pages {uwu}
+        fr d-_-b rpa ~> vmo_radix_lookup vmo_id / pi // >_<
+        vibe rpa !_= 0 {uwu}
+            vibe (frame_refcount_dec rpa //) =_= 0 {uwu}
+                hr_buddy_free MEM_BUDDY_METADATA / rpa / 0 // >_<
+            {owo}
+        {owo} hold parent_id </3 0 {uwu}
+            fr d-_-b spa ~> vmo_resolve_page_radix parent_id / ((parent_off /_/ PAGE_SIZE_4K) +_+ pi) // >_<
+            vibe spa !_= 0 {uwu}
+                frame_refcount_dec spa // >_<
+            {owo}
+        {owo} hold phys_base !_= 0 {uwu}
+            vibe (frame_refcount_dec (phys_base +_+ (pi *_* PAGE_SIZE_4K)) //) </3 0 {uwu}
+                all_linear_free ~> 0 >_<
+            {owo}
+        {owo}
+    {owo}
+    vibe (parent_id =_= 0) &&> (phys_base !_= 0) &&> (all_linear_free !_= 0) {uwu}
+        hr_buddy_free MEM_BUDDY_METADATA / phys_base / (vmo_buddy_order pages //) // >_<
+    {owo}
+    vibe parent_id </3 0 {uwu}
+        fr d-_-b p_cb ~> vmo_clone_entry_base parent_id // >_<
+        vibe p_cb !_= 0 {uwu}
+            fr d-_-b p_ch ~> hr_memory_read_u32 (p_cb +_+ VMO_CLONE_OFF_CHILD_COUNT) // >_<
+            vibe p_ch </3 0 {uwu}
+                hr_memory_write_u32 (p_cb +_+ VMO_CLONE_OFF_CHILD_COUNT) / (p_ch -_- 1) // >_<
+            {owo}
+        {owo}
+    {owo}
+    vibe (parent_id =_= 0) &&> (owner </3 0) {uwu}
+        job_charge_memory owner / (0 -_- map_bytes) // >_<
+    {owo}
+
+    hr_memory_write_u32 entry_base / 0 // >_<
+    hr_memory_write_u32 (entry_base +_+ 4) / 0 // >_<
+    hr_memory_write_u64 (entry_base +_+ 8) / 0 // >_<
+    hr_memory_write_u64 (entry_base +_+ 16) / 0 // >_<
+    hr_memory_write_u32 (entry_base +_+ 24) / 0 // >_<
+    hr_memory_write_u32 (entry_base +_+ 28) / 0 // >_<
+    hr_memory_write_u32 (c_base +_+ VMO_CLONE_OFF_PARENT_ID) / 0 // >_<
+    hr_memory_write_u64 (c_base +_+ VMO_CLONE_OFF_PARENT_OFFSET) / 0 // >_<
+    hr_memory_write_u32 (c_base +_+ VMO_CLONE_OFF_RADIX_ROOT) / RADIX_NODE_NONE // >_<
+    fr d-_-b vcnt ~> hr_memory_read_u32 MEM_VMO_COUNT // >_<
+    vibe vcnt </3 0 {uwu}
+        hr_memory_write_u32 MEM_VMO_COUNT / (vcnt -_- 1) // >_<
+    {owo}
+    cooked SYSCALL_OK >_<
+{owo}
+
+cook vmo_cleanup_pid |d-_-b dead_pid| {uwu}
+    vibe dead_pid <=3 0 {uwu} cooked >_< {owo}
+    ~//~ Destroy child clones first, then root VMOs owned by dead_pid, plus clear shared grants
+    grind pass <-- 0..2 {uwu}
+        grind vi <-- 0..MAX_VMOS {uwu}
+            fr d-_-b eb ~> MEM_VMO_TABLE +_+ (vi *_* VMO_ENTRY_SIZE) >_<
+            fr d-_-b vid ~> hr_memory_read_u32 eb // >_<
+            vibe vid !_= 0 {uwu}
+                vibe (hr_memory_read_u32 (eb +_+ 4) //) =_= dead_pid {uwu}
+                    sys_vmo_destroy 1 / vid // >_<
+                {owo} hold pass =_= 0 {uwu}
+                    fr d-_-b ge ~> vmo_find_grant_slot vid / dead_pid // >_<
+                    vibe ge !_= 0 {uwu}
+                        fr d-_-b gva ~> hr_memory_read_u64 ge // >_<
+                        fr d-_-b vsz ~> hr_memory_read_u64 (eb +_+ 8) // >_<
+                        vibe (gva !_= 0) &&> (vsz </3 0) {uwu}
+                            vmo_unmap_obj dead_pid / gva / vsz // >_<
+                        {owo}
+                        hr_memory_write_u64 ge / 0 // >_<
+                        hr_memory_write_u32 (ge +_+ 8) / 0 // >_<
+                        hr_memory_write_u32 (ge +_+ 12) / 0 // >_<
+                    {owo}
+                {owo}
+            {owo}
+        {owo}
+    {owo}
+{owo}
+
+cook vmo_transfer_obj |d-_-b vmo_id, d-_-b sender_pid, d-_-b receiver_pid, d-_-b receiver_vaddr| ~> d-_-b {uwu}
+    fr d-_-b entry_base ~> vmo_find_entry vmo_id // >_<
+    vibe (entry_base =_= 0) ||> (receiver_pid <=3 0) ||> (receiver_pid <=/3 MAX_PROCS) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    vibe (hr_memory_read_u32 (entry_base +_+ 4) //) !_= sender_pid {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    vibe (sender_pid !_= 1) &&> (sender_pid !_= receiver_pid) &&> ((proc_parent receiver_pid //) !_= sender_pid) {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    fr d-_-b size_bytes ~> hr_memory_read_u64 (entry_base +_+ 8) // >_<
+    fr d-_-b phys_base ~> hr_memory_read_u64 (entry_base +_+ 16) // >_<
+    fr d-_-b vmo_flags ~> hr_memory_read_u32 (entry_base +_+ 24) // >_<
+    vibe (vmo_flags &> VMO_FLAG_LOANED) !_= 0 {uwu} cooked ERR_EBUSY >_< {owo}
+    vibe (receiver_vaddr &> 4095) !_= 0 {uwu} cooked ERR_EINVAL >_< {owo}
+    fr d-_-b pages ~> (size_bytes +_+ 4095) /_/ PAGE_SIZE_4K >_<
+    fr d-_-b map_bytes ~> pages *_* PAGE_SIZE_4K >_<
+    vibe (userslice_is_allowed_user_va_range receiver_vaddr / map_bytes //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    vibe (vma_overlaps receiver_pid / receiver_vaddr / (receiver_vaddr +_+ map_bytes) //) !_= 0 {uwu}
+        cooked ERR_EEXIST >_<
+    {owo}
+    fr d-_-b is_cow_tree ~> vmo_is_cow_tree vmo_id / vmo_flags // >_<
+    grind cpi <-- 0..pages {uwu}
+        vibe (vmo_resolve_checked_page vmo_id / phys_base / is_cow_tree / cpi //) =_= 0 {uwu}
+            cooked ERR_EFAULT >_<
+        {owo}
+    {owo}
+    fr d-_-b receiver_slot ~> proc_alloc_pml4_slot receiver_pid // >_<
+    vibe (receiver_slot <3 0) ||> (receiver_slot <=/3 MAX_USER_PML4) {uwu} cooked ERR_EINVAL >_< {owo}
+
+    fr d-_-b map_entry ~> vmo_map_group_base vmo_id // >_<
+    fr d-_-b sender_vaddr ~> hr_memory_read_u64 map_entry // >_<
+    vibe sender_vaddr !_= 0 {uwu}
+        vmo_unmap_obj sender_pid / sender_vaddr / map_bytes // >_<
+    {owo}
+
+    fr d-_-b receiver_pml4 ~> MEM_USER_PML4_POOL +_+ (receiver_slot *_* PAGE_SIZE_4K) >_<
+    jk d-_-b pte_flags ~> PTE_USER_RO >_<
+    jk d-_-b rx_vma_fl ~> VMA_READ >_<
+    vibe is_cow_tree !_= 0 {uwu}
+        pte_flags ~> PTE_USER_RO |> PTE_COW >_<
+        vibe (vmo_flags &> VMO_FLAG_WRITABLE) !_= 0 {uwu}
+            rx_vma_fl ~> VMA_READ |> VMA_WRITE |> VMA_COW >_<
+        {owo}
+    {owo} hold (vmo_flags &> VMO_FLAG_WRITABLE) !_= 0 {uwu}
+        pte_flags ~> PTE_USER_RW >_<
+        rx_vma_fl ~> VMA_READ |> VMA_WRITE >_<
+    {owo}
+    grind pi <-- 0..pages {uwu}
+        fr d-_-b pa ~> vmo_resolve_checked_page vmo_id / phys_base / is_cow_tree / pi // >_<
+        hr_page_map receiver_pml4 / (receiver_vaddr +_+ (pi *_* PAGE_SIZE_4K)) / pa / pte_flags / MEM_BUDDY_METADATA // >_<
+    {owo}
+    vma_create receiver_pid / receiver_vaddr / (receiver_vaddr +_+ map_bytes) / VMA_TYPE_DATA / rx_vma_fl / vmo_id // >_<
+    hr_memory_write_u32 (entry_base +_+ 4) / receiver_pid // >_<
+    hr_memory_write_u64 map_entry / receiver_vaddr // >_<
+    hr_memory_write_u32 (map_entry +_+ 8) / vmo_flags // >_<
+    hr_memory_write_u32 (map_entry +_+ 12) / receiver_pid // >_<
+    hr_tlb_flush_range receiver_vaddr / map_bytes // >_<
+    hr_broadcast_tlb_flush // >_<
+    cooked SYSCALL_OK >_<
+{owo}
+
+cook sys_vmo_loan |d-_-b vmo_handle, d-_-b receiver_pid, d-_-b perms| ~> d-_-b {uwu}
+    fr d-_-b sender_pid ~> syscall_current_pid // >_<
+    vibe (vmo_handle <=3 0) ||> (receiver_pid <=3 0) ||> (receiver_pid <=/3 MAX_PROCS) {uwu}
+        cooked ERR_EINVAL >_<
+    {owo}
+    fr d-_-b entry_base ~> vmo_find_entry vmo_handle // >_<
+    vibe entry_base =_= 0 {uwu} cooked ERR_EINVAL >_< {owo}
+    vibe (hr_memory_read_u32 (entry_base +_+ 4) //) !_= sender_pid {uwu} cooked ERR_EPERM >_< {owo}
+    vibe (sender_pid !_= 1) &&> (sender_pid !_= receiver_pid) &&> ((proc_parent receiver_pid //) !_= sender_pid) {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    fr d-_-b vflags ~> hr_memory_read_u32 (entry_base +_+ 24) // >_<
+    vibe (vflags &> VMO_FLAG_LOANED) !_= 0 {uwu} cooked ERR_EBUSY >_< {owo}
+    vibe ((perms &> VMO_FLAG_WRITABLE) !_= 0) &&> ((vflags &> VMO_FLAG_WRITABLE) =_= 0) {uwu}
+        cooked ERR_EACCES >_<
+    {owo}
+    fr d-_-b size_bytes ~> hr_memory_read_u64 (entry_base +_+ 8) // >_<
+    vibe (size_bytes <=3 0) ||> (size_bytes </3 VMO_LOAN_STRIDE) {uwu} cooked ERR_EINVAL >_< {owo}
+    fr d-_-b phys_base ~> hr_memory_read_u64 (entry_base +_+ 16) // >_<
+    fr d-_-b is_cow_tree ~> vmo_is_cow_tree vmo_handle / vflags // >_<
+    fr d-_-b pages ~> (size_bytes +_+ 4095) /_/ PAGE_SIZE_4K >_<
+    fr d-_-b map_bytes ~> pages *_* PAGE_SIZE_4K >_<
+    grind cpi <-- 0..pages {uwu}
+        vibe (vmo_resolve_checked_page vmo_handle / phys_base / is_cow_tree / cpi //) =_= 0 {uwu}
+            cooked ERR_EFAULT >_<
+        {owo}
+    {owo}
+
+    fr d-_-b map_entry ~> vmo_map_group_base vmo_handle // >_<
+    fr d-_-b sender_vaddr ~> hr_memory_read_u64 map_entry // >_<
+    fr d-_-b sender_map_flags ~> hr_memory_read_u32 (map_entry +_+ 8) // >_<
+
+    ~//~ 128 loan slots * 2 MiB stride = [0x5000_0000 .. 0x6000_0000) inside standalone user space!
+    jk d-_-b slot ~> (0 -_- 1) >_<
+    grind li <-- 0..128 {uwu}
+        fr d-_-b l_base ~> MEM_VMO_LOAN_TABLE +_+ (li *_* VMO_LOAN_ENTRY_SIZE) >_<
+        vibe (hr_memory_read_u32 (l_base +_+ 36) //) =_= 0 {uwu}
+            slot ~> li >_<
+            dip >_<
+        {owo}
+    {owo}
+    vibe slot =_= (0 -_- 1) {uwu} cooked ERR_ENOMEM >_< {owo}
+    fr d-_-b receiver_vaddr ~> VMO_LOAN_VADDR_BASE +_+ (slot *_* VMO_LOAN_STRIDE) >_<
+    vibe (userslice_is_allowed_user_va_range receiver_vaddr / map_bytes //) =_= 0 {uwu}
+        cooked ERR_EFAULT >_<
+    {owo}
+    fr d-_-b receiver_slot ~> proc_alloc_pml4_slot receiver_pid // >_<
+    vibe (receiver_slot <3 0) ||> (receiver_slot <=/3 MAX_USER_PML4) {uwu} cooked ERR_EINVAL >_< {owo}
+
+    vibe sender_vaddr !_= 0 {uwu}
+        fr d-_-b sender_slot ~> proc_get_pml4_slot sender_pid // >_<
+        vibe (sender_slot <=/3 0) &&> (sender_slot <3 MAX_USER_PML4) {uwu}
+            fr d-_-b sender_pml4 ~> MEM_USER_PML4_POOL +_+ (sender_slot *_* PAGE_SIZE_4K) >_<
+            grind pi <-- 0..pages {uwu}
+                hr_page_unmap sender_pml4 / (sender_vaddr +_+ (pi *_* PAGE_SIZE_4K)) // >_<
+            {owo}
+            hr_tlb_flush_range sender_vaddr / map_bytes // >_<
+            hr_broadcast_tlb_flush // >_<
+        {owo}
+    {owo}
+
+    jk d-_-b loan_id ~> hr_memory_read_u32 MEM_NEXT_LOAN_ID // >_<
+    vibe loan_id <=3 0 {uwu} loan_id ~> 1 >_< {owo}
+    hr_memory_write_u32 MEM_NEXT_LOAN_ID / (loan_id +_+ 1) // >_<
+
+    fr d-_-b receiver_pml4 ~> MEM_USER_PML4_POOL +_+ (receiver_slot *_* PAGE_SIZE_4K) >_<
+    jk d-_-b pte_flags ~> PTE_USER_RO >_<
+    jk d-_-b rx_vma_fl ~> VMA_READ >_<
+    vibe is_cow_tree !_= 0 {uwu}
+        pte_flags ~> PTE_USER_RO |> PTE_COW >_<
+    {owo} hold ((perms &> VMO_FLAG_WRITABLE) !_= 0) &&> ((vflags &> VMO_FLAG_WRITABLE) !_= 0) {uwu}
+        pte_flags ~> PTE_USER_RW >_<
+        rx_vma_fl ~> VMA_READ |> VMA_WRITE >_<
+    {owo}
+    grind pi <-- 0..pages {uwu}
+        fr d-_-b pa ~> vmo_resolve_checked_page vmo_handle / phys_base / is_cow_tree / pi // >_<
+        hr_page_map receiver_pml4 / (receiver_vaddr +_+ (pi *_* PAGE_SIZE_4K)) / pa / pte_flags / MEM_BUDDY_METADATA // >_<
+    {owo}
+    vma_create receiver_pid / receiver_vaddr / (receiver_vaddr +_+ map_bytes) / VMA_TYPE_DATA / rx_vma_fl / vmo_handle // >_<
+    hr_tlb_flush_range receiver_vaddr / map_bytes // >_<
+    hr_broadcast_tlb_flush // >_<
+
+    fr d-_-b loan_entry ~> MEM_VMO_LOAN_TABLE +_+ (slot *_* VMO_LOAN_ENTRY_SIZE) >_<
+    hr_memory_write_u32 loan_entry / loan_id // >_<
+    hr_memory_write_u32 (loan_entry +_+ 4) / vmo_handle // >_<
+    hr_memory_write_u32 (loan_entry +_+ 8) / sender_pid // >_<
+    hr_memory_write_u32 (loan_entry +_+ 12) / receiver_pid // >_<
+    hr_memory_write_u64 (loan_entry +_+ 16) / sender_vaddr // >_<
+    hr_memory_write_u64 (loan_entry +_+ 24) / receiver_vaddr // >_<
+    hr_memory_write_u32 (loan_entry +_+ 32) / perms // >_<
+    hr_memory_write_u32 (loan_entry +_+ 36) / 1 // >_<
+    hr_memory_write_u32 (loan_entry +_+ 40) / sender_map_flags // >_<
+
+    hr_memory_write_u32 (entry_base +_+ 24) / (vflags |> VMO_FLAG_LOANED) // >_<
+    hr_memory_write_u32 MEM_VMO_LOAN_COUNT / ((hr_memory_read_u32 MEM_VMO_LOAN_COUNT //) +_+ 1) // >_<
+    cooked loan_id >_<
+{owo}
+
+cook vmo_reclaim_internal |d-_-b loan_id, d-_-b caller_pid, d-_-b force_kernel| ~> d-_-b {uwu}
+    vibe loan_id <=3 0 {uwu} cooked ERR_EINVAL >_< {owo}
+    jk d-_-b loan_slot ~> (0 -_- 1) >_<
+    grind li <-- 0..MAX_VMO_LOANS {uwu}
+        fr d-_-b l_base ~> MEM_VMO_LOAN_TABLE +_+ (li *_* VMO_LOAN_ENTRY_SIZE) >_<
+        vibe ((hr_memory_read_u32 (l_base +_+ 36) //) =_= 1) &&> ((hr_memory_read_u32 l_base //) =_= loan_id) {uwu}
+            loan_slot ~> li >_<
+            dip >_<
+        {owo}
+    {owo}
+    vibe loan_slot =_= (0 -_- 1) {uwu} cooked ERR_EINVAL >_< {owo}
+
+    fr d-_-b loan_entry ~> MEM_VMO_LOAN_TABLE +_+ (loan_slot *_* VMO_LOAN_ENTRY_SIZE) >_<
+    fr d-_-b vmo_id ~> hr_memory_read_u32 (loan_entry +_+ 4) // >_<
+    fr d-_-b sender_pid ~> hr_memory_read_u32 (loan_entry +_+ 8) // >_<
+    fr d-_-b receiver_pid ~> hr_memory_read_u32 (loan_entry +_+ 12) // >_<
+    fr d-_-b sender_vaddr ~> hr_memory_read_u64 (loan_entry +_+ 16) // >_<
+    fr d-_-b receiver_vaddr ~> hr_memory_read_u64 (loan_entry +_+ 24) // >_<
+    fr d-_-b sender_map_flags ~> hr_memory_read_u32 (loan_entry +_+ 40) // >_<
+
+    vibe (force_kernel =_= 0) &&> (caller_pid !_= sender_pid) &&> (caller_pid !_= 1) {uwu}
+        cooked ERR_EPERM >_<
+    {owo}
+    fr d-_-b entry_base ~> vmo_find_entry vmo_id // >_<
+    vibe entry_base =_= 0 {uwu} cooked ERR_EINVAL >_< {owo}
+    fr d-_-b size_bytes ~> hr_memory_read_u64 (entry_base +_+ 8) // >_<
+    vibe (size_bytes <=3 0) ||> (size_bytes </3 VMO_LOAN_STRIDE) {uwu} cooked ERR_EINVAL >_< {owo}
+    fr d-_-b phys_base ~> hr_memory_read_u64 (entry_base +_+ 16) // >_<
+    fr d-_-b vflags ~> hr_memory_read_u32 (entry_base +_+ 24) // >_<
+    fr d-_-b is_cow_tree ~> vmo_is_cow_tree vmo_id / vflags // >_<
+    fr d-_-b pages ~> (size_bytes +_+ 4095) /_/ PAGE_SIZE_4K >_<
+    fr d-_-b map_bytes ~> pages *_* PAGE_SIZE_4K >_<
+
+    fr d-_-b rx_vma ~> vma_find receiver_pid / receiver_vaddr // >_<
+    vibe rx_vma !_= 0 {uwu}
+        hr_memory_write_u32 rx_vma / 0 // >_<
+        hr_memory_write_u32 (rx_vma +_+ 4) / 0 // >_<
+    {owo}
+    fr d-_-b receiver_slot ~> proc_get_pml4_slot receiver_pid // >_<
+    vibe (receiver_slot <=/3 0) &&> (receiver_slot <3 MAX_USER_PML4) {uwu}
+        fr d-_-b receiver_pml4 ~> MEM_USER_PML4_POOL +_+ (receiver_slot *_* PAGE_SIZE_4K) >_<
+        grind pi <-- 0..pages {uwu}
+            hr_page_unmap receiver_pml4 / (receiver_vaddr +_+ (pi *_* PAGE_SIZE_4K)) // >_<
+        {owo}
+        hr_tlb_flush_range receiver_vaddr / map_bytes // >_<
+        hr_broadcast_tlb_flush // >_<
+    {owo}
+
+    vibe sender_vaddr !_= 0 {uwu}
+        fr d-_-b sender_slot ~> proc_get_pml4_slot sender_pid // >_<
+        vibe (sender_slot <=/3 0) &&> (sender_slot <3 MAX_USER_PML4) {uwu}
+            fr d-_-b sender_pml4 ~> MEM_USER_PML4_POOL +_+ (sender_slot *_* PAGE_SIZE_4K) >_<
+            jk d-_-b pte_flags ~> PTE_USER_RO >_<
+            vibe is_cow_tree !_= 0 {uwu}
+                pte_flags ~> PTE_USER_RO |> PTE_COW >_<
+            {owo} hold ((sender_map_flags &> VMO_FLAG_WRITABLE) !_= 0) &&> ((vflags &> VMO_FLAG_WRITABLE) !_= 0) {uwu}
+                pte_flags ~> PTE_USER_RW >_<
+            {owo}
+            grind pi <-- 0..pages {uwu}
+                fr d-_-b pa ~> vmo_resolve_checked_page vmo_id / phys_base / is_cow_tree / pi // >_<
+                vibe pa !_= 0 {uwu}
+                    hr_page_map sender_pml4 / (sender_vaddr +_+ (pi *_* PAGE_SIZE_4K)) / pa / pte_flags / MEM_BUDDY_METADATA // >_<
+                {owo}
+            {owo}
+            hr_tlb_flush_range sender_vaddr / map_bytes // >_<
+            hr_broadcast_tlb_flush // >_<
+        {owo}
+    {owo}
+
+    hr_memory_write_u32 (loan_entry +_+ 36) / 0 // >_<
+    hr_memory_write_u32 (entry_base +_+ 24) / (vflags &> (0 -_- 1 -_- VMO_FLAG_LOANED)) // >_<
+    fr d-_-b cur_loans ~> hr_memory_read_u32 MEM_VMO_LOAN_COUNT // >_<
+    vibe cur_loans </3 0 {uwu}
+        hr_memory_write_u32 MEM_VMO_LOAN_COUNT / (cur_loans -_- 1) // >_<
+    {owo}
+    cooked SYSCALL_OK >_<
+{owo}
+
+cook sys_vmo_reclaim |d-_-b loan_id| ~> d-_-b {uwu}
+    cooked vmo_reclaim_internal loan_id / (syscall_current_pid //) / 0 // >_<
+{owo}
+
+~//~ @include src/kernel/vma_fork.hr

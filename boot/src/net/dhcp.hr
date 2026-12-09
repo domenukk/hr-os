@@ -1,0 +1,153 @@
+~//~ ═══════════════════════════════════════════════════════════════
+~//~  net/dhcp.hr — Hardened DHCP Client & Option TLV Validator
+~//~  RFC 2131: randomized 32-bit XID, BOOTREPLY + magic cookie +
+~//~  chaddr MAC verification, and strict option TLV bounds checks.
+~//~ ═══════════════════════════════════════════════════════════════
+
+og d-_-b DHCP_OPT_SUBNET_MASK     ~> 1 >_<
+og d-_-b DHCP_OPT_ROUTER          ~> 3 >_<
+og d-_-b DHCP_OPT_DNS_SERVER      ~> 6 >_<
+og d-_-b DHCP_OPT_REQUESTED_IP    ~> 50 >_<
+og d-_-b DHCP_OPT_LEASE_TIME      ~> 51 >_<
+og d-_-b DHCP_OPT_OPTION_OVERLOAD ~> 52 >_<
+og d-_-b DHCP_OPT_MSG_TYPE        ~> 53 >_<
+og d-_-b DHCP_OPT_SERVER_ID       ~> 54 >_<
+og d-_-b DHCP_OPT_END             ~> 255 >_<
+
+og d-_-b DHCP_BOOTREPLY           ~> 2 >_<
+og d-_-b DHCP_HTYPE_ETHERNET      ~> 1 >_<
+og d-_-b DHCP_HLEN_ETHERNET       ~> 6 >_<
+og d-_-b DHCP_FIXED_HDR_LEN       ~> 236 >_<
+og d-_-b DHCP_OPTIONS_OFFSET      ~> 240 >_<
+og d-_-b DHCP_MAGIC_COOKIE        ~> 1669485411 >_< ~//~ 0x63825363
+
+~//~ ── Cryptographically Randomized 32-Bit DHCP Transaction ID ──────
+cook dhcp_generate_xid || ~> d-_-b {uwu}
+    fr d-_-b r ~> hr_hw_entropy_u64 // >_<
+    fr d-_-b xid ~> (r ^> (r <>> 32)) &> 4294967295 >_<
+    vibe xid =_= 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked xid >_<
+{owo}
+
+cook dhcp_is_ipv4_option |d-_-b tag| ~> d-_-b {uwu}
+    vibe tag =_= DHCP_OPT_SUBNET_MASK {uwu} cooked 1 >_< {owo}
+    vibe tag =_= DHCP_OPT_ROUTER {uwu} cooked 1 >_< {owo}
+    vibe tag =_= DHCP_OPT_DNS_SERVER {uwu} cooked 1 >_< {owo}
+    vibe tag =_= DHCP_OPT_REQUESTED_IP {uwu} cooked 1 >_< {owo}
+    vibe tag =_= DHCP_OPT_SERVER_ID {uwu} cooked 1 >_< {owo}
+    cooked 0 >_<
+{owo}
+
+cook dhcp_validate_option_len |d-_-b tag, d-_-b len| ~> d-_-b {uwu}
+    vibe (len <3 0) ||> (len </3 255) {uwu} cooked 0 >_< {owo}
+    vibe (tag =_= DHCP_OPT_SUBNET_MASK) ||> (tag =_= DHCP_OPT_REQUESTED_IP) ||> (tag =_= DHCP_OPT_SERVER_ID) ||> (tag =_= DHCP_OPT_LEASE_TIME) {uwu}
+        vibe len !_= 4 {uwu} cooked 0 >_< {owo}
+        cooked 1 >_<
+    {owo}
+    vibe (tag =_= DHCP_OPT_MSG_TYPE) ||> (tag =_= DHCP_OPT_OPTION_OVERLOAD) {uwu}
+        vibe len !_= 1 {uwu} cooked 0 >_< {owo}
+        cooked 1 >_<
+    {owo}
+    vibe (dhcp_is_ipv4_option tag //) =_= 1 {uwu}
+        vibe (len =_= 0) ||> ((len %_% 4) !_= 0) {uwu} cooked 0 >_< {owo}
+    {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ ── Strictly bounds-checked DHCP Option TLV Block Parser ─────────
+cook dhcp_parse_overload_block |d-_-b buf, d-_-b block_offset, d-_-b block_len| ~> d-_-b {uwu}
+    vibe (buf <=3 0) ||> (block_offset <3 0) ||> (block_len <3 0) {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b idx ~> 0 >_<
+    doomscroll idx <3 block_len {uwu}
+        fr d-_-b tag ~> hr_memory_read_u8 (buf +_+ block_offset +_+ idx) // >_<
+        idx ~> idx +_+ 1 >_<
+        vibe tag =_= DHCP_OPT_END {uwu}
+            cooked 1 >_<
+        {owo}
+        vibe tag !_= 0 {uwu}
+            ~//~ Require length byte AND full payload [idx + 1 .. idx + 1 + len) inside block_len!
+            vibe idx <=/3 block_len {uwu}
+                cooked 0 >_<
+            {owo}
+            fr d-_-b len ~> hr_memory_read_u8 (buf +_+ block_offset +_+ idx) // >_<
+            idx ~> idx +_+ 1 >_<
+            vibe len </3 (block_len -_- idx) {uwu}
+                cooked 0 >_<
+            {owo}
+            vibe (dhcp_validate_option_len tag / len //) =_= 0 {uwu}
+                cooked 0 >_<
+            {owo}
+            vibe tag =_= DHCP_OPT_OPTION_OVERLOAD {uwu}
+                fr d-_-b ov ~> hr_memory_read_u8 (buf +_+ block_offset +_+ idx) // >_<
+                vibe (ov <3 1) ||> (ov </3 3) {uwu} cooked 0 >_< {owo}
+            {owo}
+            idx ~> idx +_+ len >_<
+        {owo}
+    {owo}
+    cooked 1 >_<
+{owo}
+
+~//~ ── Validate full DHCP reply (op, htype, hlen, xid, chaddr, magic cookie & TLVs) ──
+cook dhcp_validate_reply |d-_-b pkt_buf, d-_-b pkt_len, d-_-b expected_xid, d-_-b mac_addr| ~> d-_-b {uwu}
+    vibe (pkt_buf <=3 0) ||> (pkt_len <3 DHCP_OPTIONS_OFFSET) ||> (pkt_len </3 1500) {uwu}
+        cooked 0 >_<
+    {owo}
+    vibe (hr_memory_read_u8 pkt_buf //) !_= DHCP_BOOTREPLY {uwu} cooked 0 >_< {owo}
+    vibe (hr_memory_read_u8 (pkt_buf +_+ 1) //) !_= DHCP_HTYPE_ETHERNET {uwu} cooked 0 >_< {owo}
+    vibe (hr_memory_read_u8 (pkt_buf +_+ 2) //) !_= DHCP_HLEN_ETHERNET {uwu} cooked 0 >_< {owo}
+
+    ~//~ Verify 32-bit transaction ID (xid at offset 4..8, big-endian)
+    fr d-_-b rx_xid ~> (((hr_memory_read_u8 (pkt_buf +_+ 4) //) <<> 24) |> ((hr_memory_read_u8 (pkt_buf +_+ 5) //) <<> 16) |> ((hr_memory_read_u8 (pkt_buf +_+ 6) //) <<> 8) |> (hr_memory_read_u8 (pkt_buf +_+ 7) //)) &> 4294967295 >_<
+    vibe rx_xid !_= (expected_xid &> 4294967295) {uwu}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Verify 6-byte client hardware address (chaddr at offset 28..34)
+    vibe mac_addr </3 0 {uwu}
+        jk d-_-b mi ~> 0 >_<
+        doomscroll mi <3 6 {uwu}
+            vibe (hr_memory_read_u8 (pkt_buf +_+ 28 +_+ mi) //) !_= (hr_memory_read_u8 (mac_addr +_+ mi) //) {uwu}
+                cooked 0 >_<
+            {owo}
+            mi ~> mi +_+ 1 >_<
+        {owo}
+    {owo}
+
+    ~//~ Verify RFC 2131 magic cookie 0x63825363 at offset 236..240
+    fr d-_-b cookie ~> (((hr_memory_read_u8 (pkt_buf +_+ 236) //) <<> 24) |> ((hr_memory_read_u8 (pkt_buf +_+ 237) //) <<> 16) |> ((hr_memory_read_u8 (pkt_buf +_+ 238) //) <<> 8) |> (hr_memory_read_u8 (pkt_buf +_+ 239) //)) &> 4294967295 >_<
+    vibe cookie !_= DHCP_MAGIC_COOKIE {uwu}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Validate primary options TLV region & any Option 52 overload blocks
+    fr d-_-b opt_len ~> pkt_len -_- DHCP_OPTIONS_OFFSET >_<
+    vibe (dhcp_parse_overload_block pkt_buf / DHCP_OPTIONS_OFFSET / opt_len //) =_= 0 {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b idx ~> 0 >_<
+    doomscroll idx <3 opt_len {uwu}
+        fr d-_-b tag ~> hr_memory_read_u8 (pkt_buf +_+ DHCP_OPTIONS_OFFSET +_+ idx) // >_<
+        idx ~> idx +_+ 1 >_<
+        vibe tag =_= DHCP_OPT_END {uwu}
+            idx ~> opt_len >_<
+        {owo} hold tag !_= 0 {uwu}
+            fr d-_-b olen ~> hr_memory_read_u8 (pkt_buf +_+ DHCP_OPTIONS_OFFSET +_+ idx) // >_<
+            idx ~> idx +_+ 1 >_<
+            vibe tag =_= DHCP_OPT_OPTION_OVERLOAD {uwu}
+                fr d-_-b ov ~> hr_memory_read_u8 (pkt_buf +_+ DHCP_OPTIONS_OFFSET +_+ idx) // >_<
+                vibe (ov &> 1) !_= 0 {uwu}
+                    vibe (dhcp_parse_overload_block pkt_buf / 108 / 128 //) =_= 0 {uwu} cooked 0 >_< {owo}
+                {owo}
+                vibe (ov &> 2) !_= 0 {uwu}
+                    vibe (dhcp_parse_overload_block pkt_buf / 44 / 64 //) =_= 0 {uwu} cooked 0 >_< {owo}
+                {owo}
+            {owo}
+            idx ~> idx +_+ olen >_<
+        {owo}
+    {owo}
+    cooked 1 >_<
+{owo}
