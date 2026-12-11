@@ -508,7 +508,8 @@ function parseDriverEntry(raw: unknown): KernelDriverEntry | null {
  * `EL0t` microkernel ExFAT driver (`/api/kernel/exfat/list?dir=...`).
  */
 export async function hydrateExfatDirectoryFromKernel(dirPath: string = '/mnt/exfat'): Promise<number> {
-  if (typeof fetch !== 'function') return 0;
+  const canQueryKernel = KERNEL_EXFAT_SYNCED || (typeof hasLiveKernelGateway === 'function' && hasLiveKernelGateway());
+  if (!canQueryKernel || typeof fetch !== 'function') return 0;
   const rel = extractExfatRelPath(dirPath, true);
   if (rel === null) return 0;
   try {
@@ -741,7 +742,8 @@ export async function renameKernelExfatAsync(
  * Queries live microkernel driver telemetry (`HROS_SYS_DRV_INFO`) via `/api/kernel/drivers`.
  */
 export async function fetchKernelDriversAsync(): Promise<KernelDriversSnapshot | null> {
-  if (typeof fetch !== 'function') return null;
+  const canQueryKernel = KERNEL_EXFAT_SYNCED || (typeof hasLiveKernelGateway === 'function' && hasLiveKernelGateway());
+  if (!canQueryKernel || typeof fetch !== 'function') return null;
   try {
     const resp = await fetch('/api/kernel/drivers');
     if (!resp.ok) return null;

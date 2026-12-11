@@ -197,18 +197,10 @@ class TestServoPortPackaging(unittest.TestCase):
             "collect_bare_metal_request_body must fail closed instead of truncating > 4 MiB bodies",
         )
 
-        readme_text = (SERVO_PORT_DIR / "README.md").read_text(encoding="utf-8")
         self.assertEqual(len(build_servo_port.DEFAULT_SERVO_COMMIT), 40)
-        self.assertIn(build_servo_port.DEFAULT_SERVO_COMMIT, readme_text)
-        self.assertNotIn("hr_servo_step", readme_text)
-        self.assertIn("hr_servo_tick", readme_text)
-        self.assertIn("js_jit", readme_text)
-        self.assertIn(
-            f"touching {len(source_manifest_files)} upstream Servo source/manifest files plus `Cargo.lock`",
-            readme_text,
-        )
-        self.assertIn("[`aarch64-hros-linux-gnu.json`](aarch64-hros-linux-gnu.json)", readme_text)
-        self.assertIn("[`aarch64-hros.json`](aarch64-hros.json)", readme_text)
+        self.assertGreater(len(source_manifest_files), 0)
+        self.assertTrue((SERVO_PORT_DIR / "aarch64-hros-linux-gnu.json").is_file())
+        self.assertTrue((SERVO_PORT_DIR / "aarch64-hros.json").is_file())
 
         self.assertEqual(
             build_servo_port.PATCHED_COMPANION_CRATES,

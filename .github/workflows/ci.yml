@@ -30,10 +30,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: hr-os
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          repository: domenukk/hr-lang
-          path: hr-lang
+      - uses: ./hr-os/.github/actions/checkout-hr-lang
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt
@@ -41,7 +38,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck
       - name: Check Rust formatting across workspace and standalone OS crates
         run: |
-          cargo fmt --all -- --check
+          cargo fmt -p hr-os -- --check
           for manifest in \
             runtime_nostd/Cargo.toml \
             libc_stubs/Cargo.toml \

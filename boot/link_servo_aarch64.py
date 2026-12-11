@@ -56,13 +56,19 @@ class _Aarch64ServoArtifacts(NamedTuple):
 
 
 def _resolve_aa64_tool(tool_suffix: str, llvm_name: str, fallback: str) -> str:
-    for cand in (
-        f"/tmp/jetski/bin/aarch64-linux-gnu-{tool_suffix}",
-        shutil.which(f"aarch64-linux-gnu-{tool_suffix}"),
-        f"/usr/bin/{llvm_name}-21",
-        f"/usr/bin/{llvm_name}",
-        _resolve_bin(llvm_name, fallback),
-    ):
+    bin_dir = os.environ.get("HROS_AARCH64_BIN_DIR", "").strip()
+    candidates: list[str | None] = []
+    if bin_dir:
+        candidates.append(str(pathlib.Path(bin_dir) / f"aarch64-linux-gnu-{tool_suffix}"))
+    candidates.extend(
+        (
+            shutil.which(f"aarch64-linux-gnu-{tool_suffix}"),
+            f"/usr/bin/{llvm_name}-21",
+            f"/usr/bin/{llvm_name}",
+            _resolve_bin(llvm_name, fallback),
+        )
+    )
+    for cand in candidates:
         if cand and pathlib.Path(cand).is_file() and os.access(cand, os.X_OK):
             return str(cand)
     return fallback
@@ -77,14 +83,9 @@ def _discover_aa64_target_dirs() -> list[pathlib.Path]:
     env_tdir = os.environ.get("HROS_SERVO_AARCH64_TARGET_DIR", "").strip()
     if env_tdir:
         dirs.append(pathlib.Path(env_tdir))
-    dirs.extend(
-        [
-            pathlib.Path(
-                "/tmp/jetski/servo_aarch64_target/aarch64-hros-linux-gnu/production-stripped"
-            ),
-            PROJECT_ROOT
-            / "target/servo_upstream/target/aarch64-hros-linux-gnu/production-stripped",
-        ]
+    dirs.append(
+        PROJECT_ROOT
+        / "target/servo_upstream/target/aarch64-hros-linux-gnu/production-stripped"
     )
     return [d for d in dirs if d.is_dir()]
 
@@ -98,11 +99,20 @@ def _pick_newest_glob(roots: list[pathlib.Path], pattern: str) -> pathlib.Path |
     return newest
 
 
+def _gcc_cross_version_key(path: pathlib.Path) -> tuple[tuple[int, ...], str]:
+    return (tuple(int(part) for part in re.findall(r"\d+", path.parent.name)), path.parent.name)
+
+
 def _resolve_arm64_toolchain_archive(lib_name: str) -> pathlib.Path | None:
     local_cand = PROJECT_ROOT / "boot/vendor_libs" / lib_name.replace(".a", "_aarch64.a")
     if local_cand.is_file():
         return local_cand
-    for gxx in ("/tmp/jetski/bin/aarch64-linux-gnu-g++", shutil.which("aarch64-linux-gnu-g++")):
+    bin_dir = os.environ.get("HROS_AARCH64_BIN_DIR", "").strip()
+    gxx_candidates: list[str | None] = []
+    if bin_dir:
+        gxx_candidates.append(str(pathlib.Path(bin_dir) / "aarch64-linux-gnu-g++"))
+    gxx_candidates.append(shutil.which("aarch64-linux-gnu-g++"))
+    for gxx in gxx_candidates:
         if gxx and pathlib.Path(gxx).is_file():
             res = subprocess.run(
                 [str(gxx), f"-print-file-name={lib_name}"],
@@ -115,13 +125,32 @@ def _resolve_arm64_toolchain_archive(lib_name: str) -> pathlib.Path | None:
                 p = pathlib.Path(printed)
                 if p.is_file():
                     return p
-    for cand in (
-        pathlib.Path("/tmp/jetski/arm64_sysroot/usr/lib/gcc-cross/aarch64-linux-gnu/15")
-        / lib_name,
-        pathlib.Path("/tmp/jetski/arm64_sysroot/usr/aarch64-linux-gnu/lib") / lib_name,
-        pathlib.Path("/usr/lib/gcc-cross/aarch64-linux-gnu") / lib_name,
-        pathlib.Path("/usr/aarch64-linux-gnu/lib") / lib_name,
-    ):
+    sysroot_env = os.environ.get("HROS_ARM64_SYSROOT", "").strip()
+    search_paths: list[pathlib.Path] = []
+    if sysroot_env:
+        sr = pathlib.Path(sysroot_env)
+        search_paths.extend(
+            (
+                *sorted(
+                    (sr / "usr/lib/gcc-cross/aarch64-linux-gnu").glob(f"*/{lib_name}"),
+                    key=_gcc_cross_version_key,
+                    reverse=True,
+                ),
+                sr / "usr/aarch64-linux-gnu/lib" / lib_name,
+            )
+        )
+    search_paths.extend(
+        (
+            *sorted(
+                pathlib.Path("/usr/lib/gcc-cross/aarch64-linux-gnu").glob(f"*/{lib_name}"),
+                key=_gcc_cross_version_key,
+                reverse=True,
+            ),
+            pathlib.Path("/usr/lib/gcc-cross/aarch64-linux-gnu") / lib_name,
+            pathlib.Path("/usr/aarch64-linux-gnu/lib") / lib_name,
+        )
+    )
+    for cand in search_paths:
         if cand.is_file():
             return cand
     return None
@@ -209,8 +238,6 @@ def _cargo_tool_env() -> dict[str, str]:
     cur_path = env.get("PATH", "")
     if cargo_bin.is_dir() and str(cargo_bin) not in cur_path.split(os.pathsep):
         env["PATH"] = f"{cargo_bin}{os.pathsep}{cur_path}" if cur_path else str(cargo_bin)
-    if not env.get("CARGO_HOME") and pathlib.Path("/tmp/jetski/cargo_home").is_dir():
-        env["CARGO_HOME"] = "/tmp/jetski/cargo_home"
     env["RUSTC_WRAPPER"] = ""
     return env
 
@@ -382,11 +409,9 @@ def build_servo_user_aarch64(args: list[str]) -> int:
                 alloc_defsyms.append(f"--defsym={sym}={suffix[1:]}")
                 break
 
-    lld_bin = (
-        "/tmp/jetski/bin/ld.lld"
-        if pathlib.Path("/tmp/jetski/bin/ld.lld").is_file()
-        else _resolve_bin("ld.lld", "ld")
-    )
+    bin_dir = os.environ.get("HROS_AARCH64_BIN_DIR", "").strip()
+    env_lld = pathlib.Path(bin_dir) / "ld.lld" if bin_dir else None
+    lld_bin = str(env_lld) if env_lld and env_lld.is_file() else _resolve_bin("ld.lld", "ld")
     link_cmd = [
         lld_bin,
         "-m",

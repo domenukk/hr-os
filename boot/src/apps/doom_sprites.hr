@@ -1,0 +1,680 @@
+~//~ ═══════════════════════════════════════════════════════════════════════
+~//~  boot/src/apps/doom_sprites.hr — 48x64 Organic Sculpted Late-90s Sprites
+~//~  Ellipsoid/capsule anatomy with smooth (nx,ny) normal + rim lighting,
+~//~  full-bright emissive eyes/cores/flames (encoded in alpha=0xFE marker),
+~//~  crisp dark silhouettes, contact shadows & raging barrel fireballs.
+~//~ ═══════════════════════════════════════════════════════════════════════
+
+~//~ Pack RGBA with emissive marker in high byte (0xFE vs 0xFF) so glowing eyes,
+~//~ plasma cores & windup energy punch through dark atmospheric corridor fog!
+cook pack_emissive |d-_-b r, d-_-b g, d-_-b b| ~> d-_-b {uwu}
+    fr d-_-b cr ~> clamp r / 0 / 255 // >_<
+    fr d-_-b cg ~> clamp g / 0 / 255 // >_<
+    fr d-_-b cb ~> clamp b / 0 / 255 // >_<
+    cooked (0 -_- 33554432) |> (cb <<> 16) |> (cg <<> 8) |> cr >_<
+{owo}
+
+cook is_emissive_px |d-_-b rgba| ~> d-_-b {uwu}
+    cooked is_eq ((rgba <>> 24) &> 255) / 254 // >_<
+{owo}
+
+cook to_opaque_px |d-_-b rgba| ~> d-_-b {uwu}
+    cooked (0 -_- 16777216) |> (rgba &> 16777215) >_<
+{owo}
+
+~//~ Fast division-free spherical/ellipsoid surface shading with rim light
+cook sphere_lum |d-_-b dx, d-_-b dy, d-_-b rx, d-_-b ry| ~> d-_-b {uwu}
+    fr d-_-b ax ~> iabs dx // >_<
+    fr d-_-b ay ~> iabs dy // >_<
+    fr d-_-b ndotl ~> 204 -_- (dx *_* 5) -_- (dy *_* 4) -_- ((ax *_* ax +_+ ay *_* ay) <>> 1) >_<
+    jk d-_-b rim ~> 0 >_<
+    vibe dx </3 (rx <>> 1) &&> (ax +_+ ay) </3 (rx +_+ (ry <>> 2)) {uwu} rim ~> 34 >_< {owo}
+    cooked clamp (ndotl +_+ rim) / 80 / 300 // >_<
+{owo}
+
+cook draw_contact_shadow |d-_-b cx, d-_-b floor_y, d-_-b rx, d-_-b ry, d-_-b tz| ~> d-_-b {uwu}
+    vibe rx <3 2 ||> ry <3 1 {uwu} cooked 0 >_< {owo}
+    fr d-_-b crx ~> clamp rx / 2 / 160 // >_<
+    fr d-_-b cry ~> clamp ry / 1 / 7 // >_<
+    fr d-_-b x0 ~> clamp (cx -_- crx) / 0 / FB_W // >_<
+    fr d-_-b x1 ~> clamp (cx +_+ crx) / 0 / FB_W // >_<
+    fr d-_-b y0 ~> clamp (floor_y -_- cry) / 0 / FB_H // >_<
+    fr d-_-b y1 ~> clamp (floor_y +_+ cry) / 0 / FB_H // >_<
+    vibe x0 <=/3 x1 ||> y0 <=/3 y1 {uwu} cooked 0 >_< {owo}
+    fr d-_-b rx2 ~> crx *_* crx >_<
+    fr d-_-b ry2 ~> cry *_* cry >_<
+    fr d-_-b lim ~> rx2 *_* ry2 >_<
+    jk d-_-b x ~> x0 >_<
+    doomscroll x <3 x1 {uwu}
+        vibe tz <3 (hr_memory_read_u32 (MEM_ZBUF +_+ (x <<> 2)) //) {uwu}
+            fr d-_-b dx ~> x -_- cx >_<
+            fr d-_-b tx2 ~> dx *_* dx *_* ry2 >_<
+            jk d-_-b y ~> y0 >_<
+            doomscroll y <3 y1 {uwu}
+                fr d-_-b dy ~> y -_- floor_y >_<
+                fr d-_-b dist ~> tx2 +_+ (dy *_* dy *_* rx2) >_<
+                vibe dist <=3 lim {uwu}
+                    fr d-_-b a ~> 132 -_- (safe_div (dist *_* 108) / (lim +_+ 1) //) >_<
+                    blend_alpha_px x / y / 4 / 6 / 10 / a // >_<
+                {owo}
+                y ~> y +_+ 1 >_<
+            {owo}
+        {owo}
+        x ~> x +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ 48x64 cylindrical toxic explosive barrel + multi-lobe raging fireball detonation
+cook eval_barrel_texel |d-_-b u, d-_-b v, d-_-b dead, d-_-b tmr, d-_-b ticks| ~> d-_-b {uwu}
+    fr d-_-b du ~> iabs (u -_- 24) // >_<
+    fr d-_-b n ~> (tex_hash u / v / 307 // &> 15) -_- 8 >_<
+    vibe dead </3 0 {uwu}
+        ~//~ Active multi-lobe volumetric explosion fireball & shockwave while tmr > 0
+        vibe tmr </3 0 {uwu}
+            fr d-_-b age ~> 16 -_- tmr >_<
+            fr d-_-b cy ~> 38 -_- age >_<
+            fr d-_-b rad ~> 11 +_+ ((age *_* 5) <>> 2) >_<
+            fr d-_-b d0 ~> (du *_* du) +_+ ((v -_- cy) *_* (v -_- cy)) >_<
+            fr d-_-b d1 ~> ((u -_- 16) *_* (u -_- 16)) +_+ ((v -_- (cy +_+ 6)) *_* (v -_- (cy +_+ 6))) >_<
+            fr d-_-b d2 ~> ((u -_- 32) *_* (u -_- 32)) +_+ ((v -_- (cy +_+ 4)) *_* (v -_- (cy +_+ 4))) >_<
+            fr d-_-b d3 ~> (du *_* du) +_+ ((v -_- (cy -_- 7)) *_* (v -_- (cy -_- 7))) >_<
+            jk d-_-b md ~> d0 >_<
+            vibe d1 <3 md {uwu} md ~> d1 >_< {owo}
+            vibe d2 <3 md {uwu} md ~> d2 >_< {owo}
+            vibe d3 <3 md {uwu} md ~> d3 >_< {owo}
+            fr d-_-b turb ~> (tex_noise_smooth ((u +_+ ticks *_* 2) &> 63) / ((v -_- ticks *_* 3) &> 63) / 2 / 313 //) >_<
+            fr d-_-b eff ~> md +_+ ((turb -_- 96) *_* 2) >_<
+            fr d-_-b r2 ~> rad *_* rad >_<
+            vibe eff <=3 r2 {uwu}
+                fr d-_-b heat ~> safe_div ((r2 -_- eff) *_* 255) / (r2 +_+ 1) // >_<
+                vibe tmr </3 5 {uwu}
+                    vibe heat </3 175 {uwu} cooked pack_emissive 255 / 254 / 225 // >_< {owo}
+                    vibe heat </3 115 {uwu} cooked pack_emissive 255 / (165 +_+ (heat <>> 2)) / 42 // >_< {owo}
+                    vibe heat </3 58 {uwu} cooked pack_emissive (195 +_+ (heat <>> 1)) / 56 / 14 // >_< {owo}
+                    cooked pack_rgba 48 / 42 / 38 // >_<
+                {owo}
+                vibe heat </3 182 {uwu} cooked pack_emissive 245 / 124 / 28 // >_< {owo}
+                fr d-_-b sm ~> 38 +_+ (heat <>> 2) >_<
+                cooked pack_rgba sm / sm / (sm +_+ 5) // >_<
+            {owo}
+        {owo}
+        ~//~ Charred blast crater, twisted steel drum ribs & flickering hot ember coals
+        vibe v <=/3 46 &&> du <=3 20 {uwu}
+            fr d-_-b dyc ~> (v -_- 57) *_* 3 >_<
+            fr d-_-b cd ~> (du *_* du) +_+ (dyc *_* dyc) >_<
+            vibe cd <=3 400 {uwu}
+                jk d-_-b cr ~> 26 +_+ n >_<
+                jk d-_-b cg ~> 23 +_+ n >_<
+                jk d-_-b cb ~> 22 +_+ n >_<
+                vibe v <=3 53 &&> du <=/3 7 &&> du <=3 14 &&> ((u +_+ v *_* 2) &> 3) <=3 1 {uwu}
+                    cr ~> 98 +_+ n >_< cg ~> 72 +_+ n >_< cb ~> 60 +_+ n >_<
+                {owo}
+                vibe cd <=3 140 &&> ((tex_hash u / (v +_+ (ticks <>> 2)) / 331 //) </3 185) {uwu}
+                    cooked pack_emissive 255 / (112 +_+ (ticks &> 31)) / 24 // >_<
+                {owo}
+                cooked pack_rgba cr / cg / cb // >_<
+            {owo}
+        {owo}
+        cooked 0 >_<
+    {owo}
+
+    ~//~ Intact 48x64 cylindrical radioactive steel drum (u 10..38, v 18..62)
+    vibe v <3 16 ||> v </3 62 ||> du </3 14 {uwu} cooked 0 >_< {owo}
+    vibe (v <3 20 ||> v </3 59) &&> ((du *_* du) +_+ ((iabs (v -_- 20) //) *_* 22)) </3 200 &&> v <3 20 {uwu} cooked 0 >_< {owo}
+    vibe v </3 58 &&> ((du *_* du) +_+ ((v -_- 58) *_* 26)) </3 205 {uwu} cooked 0 >_< {owo}
+    vibe (is_eq du / 14 //) </3 0 ||> (is_eq v / 62 //) </3 0 {uwu} cooked pack_rgba 12 / 14 / 18 // >_< {owo}
+
+    ~//~ Elliptical recessed open top rim filled with bubbling glowing toxic sludge
+    fr d-_-b tdy ~> (v -_- 20) *_* 3 >_<
+    vibe (du *_* du) +_+ (tdy *_* tdy) <=3 144 {uwu}
+        vibe (du *_* du) +_+ (tdy *_* tdy) </3 108 {uwu} cooked pack_rgba 134 / 142 / 148 // >_< {owo}
+        fr d-_-b bub ~> tex_hash (u +_+ (ticks <>> 2)) / v / 337 // >_<
+        vibe bub </3 208 {uwu} cooked pack_emissive 214 / 255 / 168 // >_< {owo}
+        cooked pack_emissive 52 / (208 +_+ (bub <>> 3)) / 82 // >_<
+    {owo}
+
+    ~//~ Smooth cylindrical specular shading (peak highlight at u = 18)
+    fr d-_-b sd ~> iabs (u -_- 18) // >_<
+    fr d-_-b cyl ~> clamp (278 -_- (sd *_* 11)) / 88 / 300 // >_<
+    jk d-_-b r ~> 84 +_+ n >_<
+    jk d-_-b g ~> 92 +_+ n >_<
+    jk d-_-b b ~> 90 +_+ n >_<
+    ~//~ Rolled structural drum hoops with highlight & shadow underside
+    vibe (v <=/3 25 &&> v <=3 27) ||> (v <=/3 40 &&> v <=3 42) ||> (v <=/3 55 &&> v <=3 57) {uwu}
+        r ~> 126 >_< g ~> 134 >_< b ~> 140 >_<
+        vibe (is_eq v / 27 //) </3 0 ||> (is_eq v / 42 //) </3 0 ||> (is_eq v / 57 //) </3 0 {uwu}
+            r ~> 36 >_< g ~> 40 >_< b ~> 46 >_<
+        {owo}
+    {owo}
+    ~//~ Crimson warning band (v 28..50) with yellow hazard diamond & flame emblem
+    vibe v <=/3 28 &&> v <=3 50 {uwu}
+        r ~> 192 +_+ n >_< g ~> 38 +_+ (n <>> 1) >_< b ~> 28 +_+ (n <>> 1) >_<
+        fr d-_-b dv ~> iabs (v -_- 39) // >_<
+        vibe du +_+ dv <=3 9 {uwu}
+            r ~> 244 >_< g ~> 194 >_< b ~> 32 >_<
+            vibe (du +_+ dv) <=/3 8 {uwu} r ~> 18 >_< g ~> 16 >_< b ~> 14 >_< {owo}
+            vibe (du <=3 1 &&> dv <=3 4) ||> (du <=3 3 &&> dv <=/3 1 &&> dv <=3 3) {uwu}
+                r ~> 22 >_< g ~> 18 >_< b ~> 16 >_<
+            {owo}
+        {owo}
+    {owo}
+    cooked shade_rgba r / g / b / cyl // >_<
+{owo}
+
+~//~ 48x64 detailed slumped corpse in organic dark crimson pool
+cook eval_corpse_texel |d-_-b u, d-_-b v, d-_-b kind| ~> d-_-b {uwu}
+    vibe v <3 40 ||> v </3 62 {uwu} cooked 0 >_< {owo}
+    fr d-_-b dx ~> u -_- 24 >_<
+    fr d-_-b du ~> iabs dx // >_<
+    fr d-_-b n ~> (tex_hash u / v / 353 // &> 15) -_- 8 >_<
+    fr d-_-b pdy ~> (v -_- 56) *_* 4 >_<
+    fr d-_-b pr ~> 20 +_+ (n <>> 2) >_<
+    jk d-_-b has_pool ~> 0 >_<
+    vibe (du *_* du) +_+ (pdy *_* pdy) <=3 (pr *_* pr) {uwu} has_pool ~> 1 >_< {owo}
+
+    ~//~ Multi-ellipsoid slumped body: torso (26,51), fallen head/helmet (12,52), bent legs (36,54)
+    fr d-_-b t_d ~> ((u -_- 25) *_* (u -_- 25)) +_+ ((v -_- 51) *_* (v -_- 51) *_* 4) >_<
+    fr d-_-b h_d ~> ((u -_- 12) *_* (u -_- 12)) +_+ ((v -_- 52) *_* (v -_- 52) *_* 2) >_<
+    fr d-_-b l_d ~> ((u -_- 36) *_* (u -_- 36)) +_+ ((v -_- 54) *_* (v -_- 54) *_* 4) >_<
+    jk d-_-b hit ~> 0 >_<
+    jk d-_-b rim ~> 0 >_<
+    jk d-_-b sh ~> 180 >_<
+    vibe t_d <=3 144 {uwu}
+        hit ~> 1 >_< sh ~> sphere_lum (u -_- 25) / ((v -_- 51) *_* 2) / 12 / 12 // >_<
+        vibe t_d </3 118 {uwu} rim ~> 1 >_< {owo}
+    {owo}
+    vibe h_d <=3 36 {uwu}
+        hit ~> 2 >_< sh ~> sphere_lum (u -_- 12) / (v -_- 52) / 6 / 5 // >_<
+        vibe h_d </3 25 {uwu} rim ~> 1 >_< {owo}
+    {owo}
+    vibe l_d <=3 64 &&> hit <=3 0 {uwu}
+        hit ~> 3 >_< sh ~> sphere_lum (u -_- 36) / ((v -_- 54) *_* 2) / 8 / 8 // >_<
+        vibe l_d </3 49 {uwu} rim ~> 1 >_< {owo}
+    {owo}
+
+    vibe hit </3 0 {uwu}
+        vibe rim </3 0 {uwu} cooked pack_rgba 16 / 12 / 14 // >_< {owo}
+        jk d-_-b r ~> 152 +_+ n >_<
+        jk d-_-b g ~> 58 +_+ n >_<
+        jk d-_-b b ~> 42 +_+ n >_<
+        vibe (is_eq kind / EN_TROOPER //) </3 0 {uwu} r ~> 64 +_+ n >_< g ~> 98 +_+ n >_< b ~> 144 +_+ n >_< {owo}
+        vibe (is_eq kind / EN_BARON //) </3 0 {uwu} r ~> 172 +_+ n >_< g ~> 34 +_+ n >_< b ~> 64 +_+ n >_< {owo}
+        vibe (is_eq kind / EN_BOSS //) </3 0 {uwu} r ~> 118 +_+ n >_< g ~> 124 +_+ n >_< b ~> 142 +_+ n >_< {owo}
+        vibe (is_eq hit / 1 //) </3 0 &&> (is_eq (u %_% 5) / 0 //) </3 0 {uwu}
+            r ~> r -_- 44 >_< g ~> g -_- 24 >_< b ~> b -_- 22 >_<
+        {owo}
+        vibe (is_eq hit / 2 //) </3 0 &&> (is_eq kind / EN_TROOPER //) </3 0 &&> v <=/3 51 &&> v <=3 53 &&> u <=3 11 {uwu}
+            r ~> 18 >_< g ~> 24 >_< b ~> 34 >_<
+        {owo}
+        vibe (is_eq hit / 2 //) </3 0 &&> (is_eq kind / EN_TROOPER //) <=3 0 &&> v <=3 49 &&> ((is_eq u / 9 //) </3 0 ||> (is_eq u / 15 //) </3 0) {uwu}
+            r ~> 222 >_< g ~> 202 >_< b ~> 156 >_<
+        {owo}
+        cooked shade_rgba r / g / b / sh // >_<
+    {owo}
+    vibe has_pool </3 0 {uwu}
+        vibe (du *_* du) +_+ (pdy *_* pdy) <=3 180 {uwu} cooked pack_rgba (128 +_+ n) / 16 / 18 // >_< {owo}
+        cooked pack_rgba (78 +_+ n) / 10 / 12 // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ 48x64 organic ellipsoid-sculpted living enemies with real 2D normal shading!
+cook eval_enemy_texel |d-_-b u, d-_-b v, d-_-b kind, d-_-b state, d-_-b anim| ~> d-_-b {uwu}
+    fr d-_-b dx ~> u -_- 24 >_<
+    fr d-_-b du ~> iabs dx // >_<
+    fr d-_-b phase ~> (anim <>> 3) &> 3 >_<
+    jk d-_-b stride ~> 0 >_<
+    vibe (is_eq phase / 1 //) </3 0 {uwu} stride ~> 4 >_< {owo}
+    vibe (is_eq phase / 3 //) </3 0 {uwu} stride ~> 0 -_- 4 >_< {owo}
+    fr d-_-b n ~> (tex_hash u / v / 379 // &> 15) -_- 8 >_<
+    fr d-_-b is_wind ~> is_eq state / AI_WINDUP // >_<
+    fr d-_-b is_troop ~> is_eq kind / EN_TROOPER // >_<
+    fr d-_-b is_baron ~> is_eq kind / EN_BARON // >_<
+    fr d-_-b is_boss ~> is_eq kind / EN_BOSS // >_<
+    fr d-_-b bulk ~> (is_baron *_* 3) +_+ (is_boss *_* 4) >_<
+
+    jk d-_-b part ~> 0 >_<
+    jk d-_-b lum ~> 200 >_<
+    jk d-_-b is_rim ~> 0 >_<
+
+    ~//~ 1. Swept curved parabolic bone/gold horns (v 1..11) for demons & boss
+    vibe is_troop <=3 0 &&> v <=/3 1 &&> v <=3 11 {uwu}
+        fr d-_-b hv ~> 11 -_- v >_<
+        fr d-_-b curve_x ~> 6 +_+ (bulk <>> 1) +_+ ((hv *_* hv) /_/ 14) >_<
+        fr d-_-b thick ~> 1 +_+ ((11 -_- hv) <>> 2) >_<
+        fr d-_-b hd ~> iabs (du -_- curve_x) // >_<
+        vibe hd <=3 thick &&> (v <=/3 3 ||> is_baron </3 0 ||> is_boss </3 0) {uwu}
+            part ~> 2 >_<
+            lum ~> 255 -_- (hd *_* 48) -_- ((v &> 1) *_* 24) >_<
+            vibe (is_eq hd / thick //) </3 0 {uwu} is_rim ~> 1 >_< {owo}
+        {owo}
+        ~//~ Boss horned skull crown arch
+        vibe is_boss </3 0 &&> v <=/3 3 &&> v <=3 6 &&> du <=3 7 {uwu}
+            part ~> 2 >_< lum ~> 260 -_- (du *_* 14) >_<
+            vibe (is_eq v / 3 //) </3 0 &&> (u &> 1) <=3 0 {uwu} part ~> 0 >_< {owo}
+        {owo}
+    {owo}
+
+    ~//~ 2. Striding muscular thighs, bent knees & armored boots/hooves (v 39..62)
+    fr d-_-b ly_off ~> stride >_<
+    fr d-_-b ry_off ~> 0 -_- stride >_<
+    fr d-_-b lx_c ~> 16 -_- (bulk <>> 1) >_<
+    fr d-_-b rx_c ~> 32 +_+ (bulk <>> 1) >_<
+    fr d-_-b l_w ~> 5 +_+ (bulk <>> 1) >_<
+    vibe v <=/3 39 &&> v <=3 (61 +_+ (ly_off <>> 1)) {uwu}
+        fr d-_-b ldx ~> u -_- (lx_c +_+ ((v -_- 48) /_/ 6)) >_<
+        fr d-_-b aldx ~> iabs ldx // >_<
+        vibe aldx <=3 l_w {uwu}
+            part ~> 1 >_<
+            vibe is_boss </3 0 {uwu} part ~> 8 >_< {owo}
+            lum ~> sphere_lum ldx / (v -_- 50) / l_w / 12 // >_<
+            vibe v <=/3 (55 +_+ (ly_off <>> 1)) {uwu} part ~> 3 >_< {owo}
+            vibe (is_eq aldx / l_w //) </3 0 {uwu} is_rim ~> 1 >_< {owo}
+        {owo}
+    {owo}
+    vibe v <=/3 39 &&> v <=3 (61 +_+ (ry_off <>> 1)) {uwu}
+        fr d-_-b rdx ~> u -_- (rx_c -_- ((v -_- 48) /_/ 6)) >_<
+        fr d-_-b ardx ~> iabs rdx // >_<
+        vibe ardx <=3 l_w {uwu}
+            part ~> 1 >_<
+            lum ~> sphere_lum rdx / (v -_- 50) / l_w / 12 // >_<
+            vibe v <=/3 (55 +_+ (ry_off <>> 1)) {uwu} part ~> 3 >_< {owo}
+            vibe (is_eq ardx / l_w //) </3 0 {uwu} is_rim ~> 1 >_< {owo}
+        {owo}
+    {owo}
+
+    ~//~ Muscular neck/trapezius bridge between head & shoulders (v 15..20)
+    vibe v <=/3 15 &&> v <=3 20 &&> du <=3 (5 +_+ ((v -_- 15) *_* 2) +_+ (bulk <>> 1)) {uwu}
+        part ~> 1 >_< is_rim ~> 0 >_<
+        lum ~> 168 -_- (dx *_* 4) >_<
+    {owo}
+    ~//~ 3. Sculpted V-tapered torso + muscular pecs/ribs + armored pauldrons (v 18..42)
+    fr d-_-b trx ~> 12 +_+ bulk -_- (clamp (v -_- 26) / 0 / 16 // <>> 2) >_<
+    fr d-_-b tdy ~> v -_- 29 >_<
+    fr d-_-b trx2 ~> trx *_* trx +_+ 1 >_<
+    fr d-_-b td_lhs ~> (dx *_* dx *_* 169) +_+ (tdy *_* tdy *_* trx2) >_<
+    fr d-_-b td_lim ~> 169 *_* trx2 >_<
+    vibe td_lhs <=3 td_lim {uwu}
+        part ~> 1 >_<
+        is_rim ~> 0 >_<
+        lum ~> sphere_lum dx / tdy / trx / 13 // >_<
+        vibe (td_lhs *_* 5) </3 (td_lim *_* 4) {uwu} is_rim ~> 1 >_< {owo}
+        ~//~ Sculpted dual pectoral/rib plates (organic bumps, not flat box!)
+        vibe v <=/3 21 &&> v <=3 27 &&> du <=/3 1 &&> du <=3 (7 +_+ (bulk <>> 1)) {uwu}
+            fr d-_-b pdx ~> du -_- 4 >_<
+            fr d-_-b pdy ~> v -_- 24 >_<
+            vibe (pdx *_* pdx) +_+ (pdy *_* pdy) <=3 11 {uwu}
+                part ~> 5 >_<
+                lum ~> clamp (lum +_+ 42 -_- ((pdx *_* pdx +_+ pdy *_* pdy) *_* 3)) / 90 / 305 // >_<
+            {owo}
+        {owo}
+        ~//~ Abdominal/rib horizontal grooves (v 29..36)
+        vibe v <=/3 29 &&> v <=3 36 &&> du <=3 6 &&> (is_eq (v %_% 3) / 0 //) </3 0 {uwu}
+            lum ~> (lum *_* 2) /_/ 3 >_<
+        {owo}
+        ~//~ Exposed circular glowing cyan fusion reactor core on Cyber-Baron Boss!
+        vibe is_boss </3 0 {uwu}
+            fr d-_-b cd2 ~> (dx *_* dx) +_+ ((v -_- 27) *_* (v -_- 27)) >_<
+            vibe cd2 <=3 28 {uwu} part ~> 3 >_< is_rim ~> 0 >_< {owo}
+            vibe cd2 <=3 17 {uwu} cooked pack_emissive (110 +_+ ((17 -_- cd2) *_* 8)) / 242 / 255 // >_< {owo}
+        {owo}
+        ~//~ Tactical belt & brass buckle (v 37..40)
+        vibe v <=/3 37 &&> v <=3 40 {uwu}
+            part ~> 3 >_<
+            vibe du <=3 3 &&> v <=/3 38 &&> v <=3 39 {uwu} part ~> 2 >_< lum ~> 255 >_< {owo}
+        {owo}
+    {owo}
+
+    ~//~ 4. Rounded armored shoulder pauldrons & muscular forearms/claws
+    fr d-_-b sh_x ~> 13 +_+ bulk >_<
+    fr d-_-b sh_r ~> 5 +_+ (bulk <>> 1) >_<
+    fr d-_-b lsd ~> ((u -_- (24 -_- sh_x)) *_* (u -_- (24 -_- sh_x))) +_+ ((v -_- 22) *_* (v -_- 22)) >_<
+    fr d-_-b rsd ~> ((u -_- (24 +_+ sh_x)) *_* (u -_- (24 +_+ sh_x))) +_+ ((v -_- 22) *_* (v -_- 22)) >_<
+    vibe lsd <=3 (sh_r *_* sh_r) ||> rsd <=3 (sh_r *_* sh_r) {uwu}
+        part ~> 5 >_<
+        vibe is_boss </3 0 {uwu} part ~> 8 >_< {owo}
+        is_rim ~> 0 >_<
+        jk d-_-b sdx ~> u -_- (24 -_- sh_x) >_<
+        vibe rsd <3 lsd {uwu} sdx ~> u -_- (24 +_+ sh_x) >_< {owo}
+        lum ~> sphere_lum sdx / (v -_- 22) / sh_r / sh_r // >_<
+        vibe (lsd </3 ((sh_r -_- 1) *_* (sh_r -_- 1)) &&> lsd <=3 (sh_r *_* sh_r)) ||> (rsd </3 ((sh_r -_- 1) *_* (sh_r -_- 1)) &&> rsd <=3 (sh_r *_* sh_r)) {uwu}
+            is_rim ~> 1 >_<
+        {owo}
+    {owo}
+
+    ~//~ Left & right forearms reaching forward (raised & glowing during AI_WINDUP!)
+    fr d-_-b arm_top ~> 24 -_- (is_wind *_* 4) >_<
+    fr d-_-b arm_bot ~> 39 -_- (is_wind *_* 7) +_+ (stride <>> 1) >_<
+    vibe v <=/3 arm_top &&> v <=3 arm_bot &&> (du <=/3 (11 +_+ bulk) &&> du <=3 (16 +_+ bulk)) {uwu}
+        part ~> 1 >_< is_rim ~> 0 >_<
+        fr d-_-b adx ~> du -_- (13 +_+ bulk) >_<
+        lum ~> sphere_lum adx / (v -_- 30) / 3 / 8 // >_<
+        vibe (is_eq du / (16 +_+ bulk) //) </3 0 ||> (is_eq v / arm_bot //) </3 0 {uwu} is_rim ~> 1 >_< {owo}
+        vibe v <=/3 (arm_bot -_- 4) {uwu} part ~> 6 >_< {owo}
+    {owo}
+
+    ~//~ Trooper detailed assault rifle / Boss 3-barrel brass rotary plasma cannon!
+    vibe is_troop </3 0 &&> u <=/3 29 &&> u <=3 44 &&> v <=/3 28 &&> v <=3 33 {uwu}
+        part ~> 6 >_< is_rim ~> 0 >_<
+        lum ~> 240 -_- (iabs (v -_- 29) // *_* 45) >_<
+        vibe (is_eq v / 28 //) </3 0 ||> (is_eq v / 33 //) </3 0 {uwu} is_rim ~> 1 >_< {owo}
+    {owo}
+    vibe is_boss </3 0 &&> u <=/3 31 &&> u <=3 47 &&> v <=/3 25 &&> v <=3 36 {uwu}
+        ~//~ Three distinct horizontal rotating cannon barrels + clamp ring
+        fr d-_-b bmod ~> (v -_- 25) %_% 4 >_<
+        vibe (is_eq bmod / 0 //) </3 0 {uwu}
+            part ~> 3 >_< is_rim ~> 1 >_<
+        {owo}
+        vibe bmod </3 0 {uwu}
+            part ~> 6 >_< is_rim ~> 0 >_<
+            lum ~> 265 -_- ((iabs (bmod -_- 1) //) *_* 65) >_<
+            vibe (is_eq u / 37 //) </3 0 ||> (is_eq u / 43 //) </3 0 {uwu} part ~> 8 >_< lum ~> 220 >_< {owo}
+            vibe u <=/3 45 &&> is_wind </3 0 {uwu} cooked pack_emissive 130 / 248 / 255 // >_< {owo}
+        {owo}
+    {owo}
+
+    ~//~ 5. Sculpted domed cranium / beveled tactical helmet (v 6..19)
+    fr d-_-b hrx ~> 7 +_+ (is_troop *_* 1) +_+ (is_boss *_* 1) >_<
+    fr d-_-b hdy ~> v -_- 12 >_<
+    fr d-_-b hrx2 ~> hrx *_* hrx +_+ 1 >_<
+    fr d-_-b hd_lhs ~> (dx *_* dx *_* 49) +_+ (hdy *_* hdy *_* hrx2) >_<
+    fr d-_-b hd_lim ~> 49 *_* hrx2 >_<
+    vibe hd_lhs <=3 hd_lim {uwu}
+        part ~> 1 >_<
+        is_rim ~> 0 >_<
+        lum ~> sphere_lum dx / hdy / hrx / 7 // >_<
+        vibe (hd_lhs *_* 5) </3 (hd_lim *_* 4) {uwu} is_rim ~> 1 >_< {owo}
+        ~//~ Heavy furrowed brow shadow (v 10)
+        vibe (is_eq v / 10 //) </3 0 &&> du <=3 5 {uwu} lum ~> lum <>> 1 >_< {owo}
+        ~//~ Trooper glossy dark tactical visor (v 10..14)
+        vibe is_troop </3 0 &&> v <=/3 10 &&> v <=3 14 &&> du <=3 6 {uwu}
+            part ~> 3 >_<
+            vibe (is_eq v / 10 //) </3 0 &&> dx <=3 1 {uwu} lum ~> 290 >_< {owo}
+        {owo}
+        ~//~ Full-bright emissive glowing slit eyes (punch cleanly through fog!)
+        vibe v <=/3 11 &&> v <=3 12 &&> du <=/3 2 &&> du <=3 4 {uwu}
+            vibe is_troop </3 0 {uwu} cooked pack_emissive 255 / 68 / 48 // >_< {owo}
+            vibe is_baron </3 0 {uwu} cooked pack_emissive 92 / 255 / 142 // >_< {owo}
+            vibe is_boss </3 0 {uwu} cooked pack_emissive 96 / 248 / 255 // >_< {owo}
+            cooked pack_emissive 255 / 236 / 74 // >_<
+        {owo}
+        ~//~ Snarling dark mouth & bone fangs for demons/boss (v 15..17)
+        vibe is_troop <=3 0 &&> v <=/3 15 &&> v <=3 17 &&> du <=3 4 {uwu}
+            part ~> 3 >_<
+            vibe (is_eq v / 15 //) </3 0 &&> (is_eq (u &> 1) / 0 //) </3 0 {uwu}
+                part ~> 2 >_< lum ~> 255 >_<
+            {owo}
+        {owo}
+    {owo}
+
+    vibe part <=3 0 {uwu} cooked 0 >_< {owo}
+    vibe is_rim </3 0 {uwu} cooked pack_rgba 12 / 10 / 14 // >_< {owo}
+
+    jk d-_-b r ~> 188 +_+ n >_<
+    jk d-_-b g ~> 82 +_+ (n <>> 1) >_<
+    jk d-_-b b ~> 52 +_+ (n <>> 1) >_<
+    vibe is_troop </3 0 {uwu} r ~> 78 +_+ n >_< g ~> 120 +_+ n >_< b ~> 176 +_+ n >_< {owo}
+    vibe is_baron </3 0 {uwu} r ~> 204 +_+ n >_< g ~> 42 +_+ (n <>> 1) >_< b ~> 82 +_+ (n <>> 1) >_< {owo}
+    vibe is_boss </3 0 {uwu}
+        r ~> 128 +_+ n >_< g ~> 136 +_+ n >_< b ~> 154 +_+ n >_<
+        vibe v <=3 19 {uwu} r ~> 188 +_+ n >_< g ~> 44 +_+ n >_< b ~> 78 +_+ n >_< {owo}
+    {owo}
+
+    vibe (is_eq part / 2 //) </3 0 {uwu}
+        r ~> 232 >_< g ~> 210 >_< b ~> 158 >_<
+        vibe is_boss </3 0 {uwu} r ~> 248 >_< g ~> 202 >_< b ~> 58 >_< {owo}
+    {owo}
+    vibe (is_eq part / 3 //) </3 0 {uwu}
+        r ~> 22 >_< g ~> 26 >_< b ~> 34 >_<
+        vibe is_troop </3 0 &&> lum </3 260 {uwu} r ~> 112 >_< g ~> 168 >_< b ~> 224 >_< {owo}
+    {owo}
+    vibe (is_eq part / 5 //) </3 0 {uwu}
+        r ~> r +_+ 24 >_< g ~> g +_+ 18 >_< b ~> b +_+ 14 >_<
+    {owo}
+    vibe (is_eq part / 8 //) </3 0 {uwu}
+        ~//~ Cybernetic chrome/steel limbs & hydraulic pistons
+        r ~> 138 +_+ n >_< g ~> 148 +_+ n >_< b ~> 166 +_+ n >_<
+        vibe (is_eq (v %_% 5) / 0 //) </3 0 {uwu} r ~> 42 >_< g ~> 46 >_< b ~> 54 >_< {owo}
+    {owo}
+    vibe (is_eq part / 6 //) </3 0 {uwu}
+        r ~> 64 >_< g ~> 72 >_< b ~> 84 >_<
+        vibe is_boss </3 0 {uwu} r ~> 216 >_< g ~> 162 >_< b ~> 54 >_< {owo}
+        vibe is_wind </3 0 {uwu}
+            vibe is_baron </3 0 {uwu} cooked pack_emissive 122 / 255 / 150 // >_< {owo}
+            vibe is_boss </3 0 {uwu} cooked pack_emissive 112 / 245 / 255 // >_< {owo}
+            cooked pack_emissive 255 / 224 / 74 // >_<
+        {owo}
+    {owo}
+
+    vibe (is_eq state / AI_PAIN //) </3 0 {uwu}
+        r ~> (r +_+ 255) <>> 1 >_< g ~> (g +_+ 170) <>> 1 >_< b ~> (b +_+ 170) <>> 1 >_<
+    {owo}
+    cooked shade_rgba r / g / b / lum // >_<
+{owo}
+
+~//~ Detailed 32x32 pickup texel (`u`, `v` in 0..31) with crisp outlines & emissive accents
+cook eval_pickup_texel |d-_-b u, d-_-b v, d-_-b kind| ~> d-_-b {uwu}
+    fr d-_-b du ~> iabs (u -_- 16) // >_<
+    fr d-_-b sh ~> clamp (270 -_- (iabs (u -_- 12) // *_* 10) -_- (v *_* 3)) / 118 / 290 // >_<
+    vibe (is_eq kind / IT_MEDKIT //) </3 0 &&> u <=/3 5 &&> u <=3 26 &&> v <=/3 12 &&> v <=3 28 {uwu}
+        vibe (is_eq u / 5 //) </3 0 ||> (is_eq u / 26 //) </3 0 ||> (is_eq v / 12 //) </3 0 ||> (is_eq v / 28 //) </3 0 {uwu}
+            cooked pack_rgba 16 / 22 / 30 // >_<
+        {owo}
+        vibe (du <=3 2 &&> v <=/3 15 &&> v <=3 25) ||> (du <=3 5 &&> v <=/3 18 &&> v <=3 22) {uwu}
+            cooked pack_emissive 232 / 36 / 40 // >_<
+        {owo}
+        cooked shade_rgba 232 / 240 / 248 / sh // >_<
+    {owo}
+    vibe (is_eq kind / IT_SHELLS //) </3 0 &&> u <=/3 6 &&> u <=3 25 &&> v <=/3 16 &&> v <=3 28 {uwu}
+        vibe (is_eq u / 6 //) </3 0 ||> (is_eq u / 25 //) </3 0 ||> (is_eq v / 16 //) </3 0 ||> (is_eq v / 28 //) </3 0 {uwu}
+            cooked pack_rgba 16 / 12 / 10 // >_<
+        {owo}
+        vibe (is_eq (u &> 3) / 0 //) </3 0 {uwu} cooked pack_rgba 48 / 26 / 16 // >_< {owo}
+        vibe v <=3 21 {uwu} cooked shade_rgba 214 / 42 / 34 / sh // >_< {owo}
+        cooked shade_rgba 232 / 178 / 48 / sh // >_<
+    {owo}
+    vibe (is_eq kind / IT_CELLS //) </3 0 &&> u <=/3 7 &&> u <=3 24 &&> v <=/3 11 &&> v <=3 28 {uwu}
+        vibe (is_eq u / 7 //) </3 0 ||> (is_eq u / 24 //) </3 0 ||> (is_eq v / 11 //) </3 0 ||> (is_eq v / 28 //) </3 0 {uwu}
+            cooked pack_rgba 12 / 22 / 34 // >_<
+        {owo}
+        vibe u <=/3 11 &&> u <=3 20 &&> v <=/3 15 &&> v <=3 24 {uwu}
+            cooked pack_emissive 96 / 246 / 255 // >_<
+        {owo}
+        cooked shade_rgba 56 / 102 / 148 / sh // >_<
+    {owo}
+    vibe (is_eq kind / IT_ARMOR //) </3 0 &&> u <=/3 5 &&> u <=3 26 &&> v <=/3 10 &&> v <=3 28 {uwu}
+        vibe v <=3 14 &&> du <=3 4 {uwu} cooked 0 >_< {owo}
+        vibe (is_eq u / 5 //) </3 0 ||> (is_eq u / 26 //) </3 0 ||> (is_eq v / 28 //) </3 0 {uwu}
+            cooked pack_rgba 10 / 26 / 16 // >_<
+        {owo}
+        vibe du <=3 5 &&> v <=/3 17 &&> v <=3 23 {uwu} cooked pack_emissive 96 / 244 / 142 // >_< {owo}
+        cooked shade_rgba 42 / 168 / 92 / sh // >_<
+    {owo}
+    vibe (is_eq kind / IT_BLUE_KEY //) </3 0 &&> u <=/3 7 &&> u <=3 24 &&> v <=/3 9 &&> v <=3 25 {uwu}
+        vibe (is_eq u / 7 //) </3 0 ||> (is_eq u / 24 //) </3 0 ||> (is_eq v / 9 //) </3 0 ||> (is_eq v / 25 //) </3 0 {uwu}
+            cooked pack_rgba 10 / 28 / 64 // >_<
+        {owo}
+        vibe v <=/3 14 &&> v <=3 17 {uwu} cooked pack_emissive 255 / 228 / 74 // >_< {owo}
+        cooked pack_emissive 52 / 176 / 255 // >_<
+    {owo}
+    vibe (is_eq kind / IT_SHOTGUN //) </3 0 {uwu}
+        vibe (v <=/3 17 &&> v <=3 22 &&> u <=/3 2 &&> u <=3 29) ||> (v <=/3 22 &&> v <=3 26 &&> u <=/3 2 &&> u <=3 9) {uwu}
+            vibe (is_eq v / 17 //) </3 0 &&> u <=/3 10 {uwu} cooked pack_rgba 224 / 234 / 246 // >_< {owo}
+            vibe u <=3 11 ||> (u <=/3 16 &&> u <=3 22 &&> v <=/3 20) {uwu} cooked shade_rgba 152 / 88 / 42 / sh // >_< {owo}
+            cooked shade_rgba 112 / 122 / 138 / sh // >_<
+        {owo}
+    {owo}
+    vibe (is_eq kind / IT_PLASMA //) </3 0 &&> v <=/3 15 &&> v <=3 24 &&> u <=/3 2 &&> u <=3 29 {uwu}
+        vibe v <=/3 17 &&> v <=3 20 &&> u <=/3 11 &&> u <=3 23 &&> (u &> 1) </3 0 {uwu}
+            cooked pack_emissive 92 / 246 / 255 // >_<
+        {owo}
+        cooked shade_rgba 74 / 94 / 126 / sh // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Z-Buffered Billboard Renderer with Q16 stepping, shadows & dynamic lights
+cook draw_billboard |d-_-b wx, d-_-b wy, d-_-b cat, d-_-b kind, d-_-b state, d-_-b anim, d-_-b tmr, d-_-b hp_pct, d-_-b shake_y, d-_-b dl_cnt, d-_-b fog_r, d-_-b fog_g, d-_-b fog_b| ~> d-_-b {uwu}
+    fr d-_-b px ~> st_get ST_PX // >_<
+    fr d-_-b py ~> st_get ST_PY // >_<
+    fr d-_-b ang ~> st_get ST_ANGLE // >_<
+    fr d-_-b dir_x ~> cos_q10 ang // >_<
+    fr d-_-b dir_y ~> sin_q10 ang // >_<
+    fr d-_-b sx ~> wx -_- px >_<
+    fr d-_-b sy ~> wy -_- py >_<
+    fr d-_-b tz ~> ((sx *_* dir_x) +_+ (sy *_* dir_y)) <>> 10 >_<
+    vibe tz <3 160 {uwu} cooked 0 >_< {owo}
+    fr d-_-b tx ~> ((sx *_* (0 -_- dir_y)) +_+ (sy *_* dir_x)) <>> 10 >_<
+    fr d-_-b proj_x ~> safe_div (tx *_* 1024) / 676 // >_<
+    fr d-_-b screen_x ~> (FB_W <>> 1) +_+ (safe_div (proj_x *_* (FB_W <>> 1)) / tz //) >_<
+
+    fr d-_-b ticks ~> st_get ST_TICKS // >_<
+    jk d-_-b spr_h ~> safe_div (FB_H *_* 1320) / tz // >_<
+    vibe (is_eq cat / 0 //) </3 0 &&> (is_eq kind / EN_BOSS //) </3 0 &&> (is_eq state / AI_DEAD //) <=3 0 {uwu}
+        spr_h ~> (spr_h *_* 5) <>> 2 >_<
+    {owo}
+    vibe (is_eq cat / 0 //) </3 0 &&> (is_eq kind / EN_BARREL //) </3 0 &&> (is_eq state / AI_DEAD //) </3 0 &&> tmr </3 0 {uwu}
+        spr_h ~> (spr_h *_* 7) <>> 2 >_<
+    {owo}
+    vibe (is_eq cat / 1 //) </3 0 {uwu} spr_h ~> (spr_h *_* 7) <>> 4 >_< {owo}
+    vibe (is_eq cat / 2 //) </3 0 {uwu}
+        spr_h ~> (spr_h *_* 3) <>> 4 >_<
+        vibe spr_h </3 36 {uwu} spr_h ~> 36 >_< {owo}
+    {owo}
+    vibe spr_h <3 5 {uwu} cooked 0 >_< {owo}
+    vibe spr_h </3 3072 {uwu} spr_h ~> 3072 >_< {owo}
+
+    jk d-_-b spr_w ~> (spr_h *_* 3) <>> 2 >_<
+    vibe (is_eq cat / 0 //) </3 0 &&> (is_eq kind / EN_BARREL //) </3 0 &&> (is_eq state / AI_DEAD //) </3 0 &&> tmr </3 0 {uwu}
+        spr_w ~> spr_h >_<
+    {owo}
+    vibe (is_eq cat / 0 //) </3 0 &&> (is_eq state / AI_DEAD //) </3 0 &&> tmr <=3 0 {uwu}
+        spr_w ~> (spr_h *_* 5) <>> 2 >_<
+    {owo}
+    vibe (is_eq cat / 1 //) </3 0 ||> (is_eq cat / 2 //) </3 0 {uwu} spr_w ~> spr_h >_< {owo}
+    vibe spr_w <3 4 {uwu} spr_w ~> 4 >_< {owo}
+
+    fr d-_-b floor_y ~> HALF_H +_+ shake_y +_+ (safe_div (FB_H *_* 660) / tz //) >_<
+    jk d-_-b bob_px ~> 0 >_<
+    vibe (is_eq cat / 1 //) </3 0 {uwu}
+        bob_px ~> (sin_q10 ((ticks *_* 96) +_+ (wx &> 1023)) // *_* (spr_h <>> 4)) <>> 10 >_<
+    {owo}
+
+    vibe (is_eq cat / 2 //) <=3 0 &&> ((is_eq state / AI_DEAD //) <=3 0 ||> tmr <=3 0) {uwu}
+        draw_contact_shadow screen_x / (floor_y -_- 1) / ((spr_w *_* 5) <>> 4) / (clamp (spr_h <>> 4) / 1 / 7 //) / tz // >_<
+    {owo}
+
+    jk d-_-b y1 ~> floor_y +_+ bob_px >_<
+    vibe (is_eq cat / 2 //) </3 0 {uwu}
+        y1 ~> HALF_H +_+ shake_y +_+ (spr_h <>> 1) +_+ 6 >_<
+    {owo}
+    fr d-_-b y0 ~> y1 -_- spr_h >_<
+    fr d-_-b x0 ~> screen_x -_- (spr_w <>> 1) >_<
+    fr d-_-b x1 ~> x0 +_+ spr_w >_<
+    vibe x1 <=3 0 ||> x0 <=/3 FB_W {uwu} cooked 0 >_< {owo}
+    vibe y1 <=3 0 ||> y0 <=/3 FB_H {uwu} cooked 0 >_< {owo}
+
+    ~//~ Balanced moody mid-distance illumination so foes stay readable!
+    fr d-_-b lum ~> clamp (282 -_- (tz /_/ 48)) / 92 / 282 // >_<
+    fr d-_-b fog ~> clamp ((tz -_- 2800) <>> 6) / 0 / 160 // >_<
+    jk d-_-b dr ~> 0 >_<
+    jk d-_-b dg ~> 0 >_<
+    jk d-_-b db ~> 0 >_<
+    jk d-_-b li ~> 0 >_<
+    doomscroll li <3 dl_cnt {uwu}
+        fr d-_-b lrad ~> hr_memory_read_u32 (dl_addr li / 20 //) // >_<
+        fr d-_-b lx ~> hr_memory_read_u32 (dl_addr li / 0 //) // >_<
+        fr d-_-b ly ~> hr_memory_read_u32 (dl_addr li / 4 //) // >_<
+        fr d-_-b ld ~> mdist (wx -_- lx) / (wy -_- ly) // >_<
+        vibe ld <3 lrad {uwu}
+            fr d-_-b att ~> safe_div ((lrad -_- ld) *_* 256) / lrad // >_<
+            dr ~> dr +_+ ((hr_memory_read_u32 (dl_addr li / 8 //) // *_* att) <>> 8) >_<
+            dg ~> dg +_+ ((hr_memory_read_u32 (dl_addr li / 12 //) // *_* att) <>> 8) >_<
+            db ~> db +_+ ((hr_memory_read_u32 (dl_addr li / 16 //) // *_* att) <>> 8) >_<
+        {owo}
+        li ~> li +_+ 1 >_<
+    {owo}
+
+    fr d-_-b cx0 ~> clamp x0 / 0 / FB_W // >_<
+    fr d-_-b cx1 ~> clamp x1 / 0 / FB_W // >_<
+    fr d-_-b cy0 ~> clamp y0 / 0 / FB_H // >_<
+    fr d-_-b cy1 ~> clamp y1 / 0 / FB_H // >_<
+    jk d-_-b tex_w ~> 48 >_<
+    jk d-_-b tex_h ~> 64 >_<
+    vibe (is_eq cat / 1 //) </3 0 ||> (is_eq cat / 2 //) </3 0 {uwu} tex_w ~> 32 >_< tex_h ~> 32 >_< {owo}
+    fr d-_-b u_step ~> safe_div (tex_w <<> 16) / spr_w // >_<
+    fr d-_-b v_step ~> safe_div (tex_h <<> 16) / spr_h // >_<
+    jk d-_-b u_acc ~> (cx0 -_- x0) *_* u_step >_<
+
+    jk d-_-b x ~> cx0 >_<
+    doomscroll x <3 cx1 {uwu}
+        vibe tz <3 (hr_memory_read_u32 (MEM_ZBUF +_+ (x <<> 2)) //) {uwu}
+            fr d-_-b u ~> clamp (u_acc <>> 16) / 0 / (tex_w -_- 1) // >_<
+            jk d-_-b v_acc ~> (cy0 -_- y0) *_* v_step >_<
+            jk d-_-b y ~> cy0 >_<
+            doomscroll y <3 cy1 {uwu}
+                fr d-_-b v ~> clamp (v_acc <>> 16) / 0 / (tex_h -_- 1) // >_<
+                vibe (is_eq cat / 2 //) </3 0 {uwu}
+                    fr d-_-b du ~> u -_- 16 >_<
+                    fr d-_-b dv ~> v -_- 16 >_<
+                    fr d-_-b d2 ~> (du *_* du) +_+ (dv *_* dv) >_<
+                    vibe d2 <=3 196 {uwu}
+                        fr d-_-b glow ~> 255 -_- (safe_div (d2 *_* 255) / 197 //) >_<
+                        vibe (is_eq kind / 1 //) </3 0 {uwu}
+                            blend_add_px x / y / ((glow *_* 90) <>> 8) / ((glow *_* 232) <>> 8) / glow // >_<
+                        {owo}
+                        vibe (is_eq kind / 2 //) </3 0 {uwu}
+                            blend_add_px x / y / ((glow *_* 82) <>> 8) / glow / ((glow *_* 115) <>> 8) // >_<
+                        {owo}
+                        vibe (is_eq kind / 0 //) </3 0 {uwu}
+                            blend_add_px x / y / glow / ((glow *_* 184) <>> 8) / ((glow *_* 54) <>> 8) // >_<
+                        {owo}
+                    {owo}
+                {owo}
+                vibe (is_eq cat / 2 //) <=3 0 {uwu}
+                    jk d-_-b raw ~> 0 >_<
+                    vibe (is_eq cat / 0 //) </3 0 {uwu}
+                        vibe (is_eq kind / EN_BARREL //) </3 0 {uwu}
+                            raw ~> eval_barrel_texel u / v / (is_eq state / AI_DEAD //) / tmr / ticks // >_<
+                        {owo}
+                        vibe (is_eq kind / EN_BARREL //) <=3 0 &&> (is_eq state / AI_DEAD //) </3 0 {uwu}
+                            raw ~> eval_corpse_texel u / v / kind // >_<
+                        {owo}
+                        vibe (is_eq kind / EN_BARREL //) <=3 0 &&> (is_eq state / AI_DEAD //) <=3 0 {uwu}
+                            raw ~> eval_enemy_texel u / v / kind / state / anim // >_<
+                        {owo}
+                    {owo}
+                    vibe (is_eq cat / 1 //) </3 0 {uwu}
+                        raw ~> eval_pickup_texel u / v / kind // >_<
+                    {owo}
+                    vibe (is_eq raw / 0 //) <=3 0 {uwu}
+                        vibe (is_emissive_px raw //) </3 0 {uwu}
+                            put_px x / y / (to_opaque_px raw //) // >_<
+                        {owo}
+                        vibe (is_emissive_px raw //) <=3 0 {uwu}
+                            put_px x / y / (shade_fog_dlight raw / lum / dr / dg / db / fog / fog_r / fog_g / fog_b / 0 //) // >_<
+                        {owo}
+                    {owo}
+                {owo}
+                v_acc ~> v_acc +_+ v_step >_<
+                y ~> y +_+ 1 >_<
+            {owo}
+
+            vibe (is_eq cat / 0 //) </3 0 &&> (is_eq state / AI_DEAD //) <=3 0 &&> (is_eq kind / EN_BARREL //) <=3 0 &&> (hp_pct <3 100 ||> (is_eq kind / EN_BOSS //) </3 0) &&> y0 </3 5 {uwu}
+                fr d-_-b bar_u ~> safe_div ((x -_- x0) *_* 100) / spr_w // >_<
+                jk d-_-b bc ~> pack_rgba 28 / 12 / 14 // >_<
+                vibe bar_u <=3 hp_pct {uwu}
+                    bc ~> pack_rgba 238 / 54 / 54 // >_<
+                    vibe (is_eq kind / EN_BOSS //) </3 0 {uwu} bc ~> pack_rgba 250 / 198 / 28 // >_< {owo}
+                {owo}
+                put_px x / (y0 -_- 4) / (pack_rgba 10 / 12 / 16 //) // >_<
+                put_px x / (y0 -_- 3) / bc // >_<
+                put_px x / (y0 -_- 2) / bc // >_<
+            {owo}
+        {owo}
+        u_acc ~> u_acc +_+ u_step >_<
+        x ~> x +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}

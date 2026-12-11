@@ -27,7 +27,6 @@ SHARED_DOCS: tuple[str, ...] = (
     "LICENSE-MIT",
     "LICENSE-APACHE",
     "THIRD_PARTY_NOTICES.md",
-    "CHANGELOG.md",
 )
 
 RUN_X86_64_SH = """\
@@ -206,7 +205,6 @@ def package_release(
                     (PROJECT_ROOT / "boot/kernel_full_mb.elf", "kernel_full_mb.elf"),
                     (PROJECT_ROOT / "boot/kernel_codegen_mb.elf", "kernel_codegen_mb.elf"),
                     (uefi_zst, "hros_uefi.img.zst"),
-                    (PROJECT_ROOT / "boot/README.md", "HR_OS_README.md"),
                 ],
                 [
                     ("run-hros-x86_64.sh", RUN_X86_64_SH),
@@ -219,7 +217,6 @@ def package_release(
                 f"hr-os-{tag}-aarch64-microkernel",
                 [
                     (PROJECT_ROOT / "boot/kernel_aarch64.elf", "kernel_aarch64.elf"),
-                    (PROJECT_ROOT / "boot/README.md", "HR_OS_README.md"),
                 ],
                 [
                     ("run-hros-aarch64.sh", RUN_AARCH64_SH),
@@ -239,7 +236,6 @@ def package_release(
                         (page_path, f"test_pages/{page_path.name}")
                         for page_path in sorted((PROJECT_ROOT / "boot/test_pages").glob("*.html"))
                     ),
-                    (PROJECT_ROOT / "boot/README.md", "HR_OS_README.md"),
                 ],
                 [],
             ),
@@ -259,7 +255,6 @@ def package_release(
                     [
                         (desktop_kernel, "kernel32.elf"),
                         (desktop_disk, "disk.img"),
-                        (PROJECT_ROOT / "boot/README.md", "HR_OS_README.md"),
                     ],
                     [
                         ("run-desktop.sh", RUN_DESKTOP_SH),

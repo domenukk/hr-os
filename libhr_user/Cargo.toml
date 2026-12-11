@@ -5,7 +5,6 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Userspace syscall, IPC, VMO, and io_uring bindings for HR-OS"
 repository = "https://github.com/domenukk/hr-os"
-readme = "README.md"
 publish = false
 
 [lib]

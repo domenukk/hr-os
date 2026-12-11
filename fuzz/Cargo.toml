@@ -3,7 +3,6 @@ name = "hr-fuzz"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-readme = "README.md"
 description = "Coverage-guided LibAFL fuzzing suite for HR-OS ExFAT and URL/HTTP security."
 repository = "https://github.com/domenukk/hr-os"
 publish = false

@@ -463,7 +463,15 @@ def _stage_disk_files(
     hr_frontend_wasm = resolve_hr_frontend_wasm(PROJECT_ROOT)
     if hr_frontend_wasm.is_file():
         shutil.copyfile(hr_frontend_wasm, staging_dir / "hr_frontend.wasm")
-    for doom_hr in ("doom_engine.hr", "doom_renderer.hr"):
+    for doom_hr in (
+        "doom_engine.hr",
+        "doom_levels.hr",
+        "doom_textures.hr",
+        "doom_vfx.hr",
+        "doom_sprites.hr",
+        "doom_weapons.hr",
+        "doom_renderer.hr",
+    ):
         doom_src = PROJECT_ROOT / "boot" / "src" / "apps" / doom_hr
         if doom_src.is_file():
             shutil.copyfile(doom_src, staging_dir / doom_hr)

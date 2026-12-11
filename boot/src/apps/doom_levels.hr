@@ -1,0 +1,153 @@
+~//~ ═══════════════════════════════════════════════════════════════════════
+~//~  boot/src/apps/doom_levels.hr — DOM Sector Maps (E1M1..E1M3)
+~//~  Compiled together with doom_engine.hr and doom_renderer.hr.
+~//~ ═══════════════════════════════════════════════════════════════════════
+
+~//~ ── 3 Distinct Non-Box Looping Sectors (E1M1..E1M3) ──────────────────────
+cook load_level_map |d-_-b lvl| ~> d-_-b {uwu}
+    clear_entities // >_<
+    clear_fx // >_<
+    jk d-_-b lv ~> lvl %_% MAX_LEVELS >_<
+    st_set ST_LEVEL / lv // >_<
+
+    vibe (is_eq lv / 0 //) </3 0 {uwu}
+        ~//~ E1M1: Cobalt Hangar — Asymmetric L-Entry + Dual-Flank Loop + SE Locked Exit
+        set_row  0 / 17 / 17 / 17 / 17 / 17 / 17 / 17 / 17 // >_<
+        set_row  1 /  1 /  0 /  0 / 16 /  0 /  0 /  0 / 16 // >_<
+        set_row  2 /  1 /  7 /  0 / 64 /  0 /  7 /  0 / 16 // >_<
+        set_row  3 /  1 /  0 /  0 / 16 /  0 /  0 /  0 / 16 // >_<
+        set_row  4 /  1 / 16 / 65 / 17 / 17 / 65 / 17 / 17 // >_<
+        set_row  5 /  1 / 16 /  0 /  0 /  0 /  0 /  0 / 32 // >_<
+        set_row  6 /  1 / 16 / 112 /  0 / 112 /  0 /  0 / 32 // >_<
+        set_row  7 /  1 / 64 /  0 /  0 /  0 / 32 / 34 / 34 // >_<
+        set_row  8 /  1 / 16 /  0 / 16 /  1 / 32 /  0 / 32 // >_<
+        set_row  9 / 17 / 20 / 65 / 17 /  1 / 32 / 112 / 32 // >_<
+        set_row 10 /  1 /  0 /  0 /  0 /  0 / 32 /  0 / 32 // >_<
+        set_row 11 /  1 /  0 / 112 /  0 /  0 / 96 /  0 / 32 // >_<
+        set_row 12 /  1 /  0 /  0 /  0 /  0 / 32 /  0 / 32 // >_<
+        set_row 13 /  1 /  0 /  0 /  0 /  0 / 32 /  0 / 80 // >_<
+        set_row 14 /  1 /  0 /  0 /  0 /  0 / 32 /  0 / 32 // >_<
+        set_row 15 / 17 / 17 / 17 / 17 / 17 / 33 / 34 / 34 // >_<
+
+        ~//~ Safe SW alcove facing East past cover pillar (5,11) toward gallery
+        st_set ST_PX / ((2 <<> 10) +_+ Q10_HALF) // >_<
+        st_set ST_PY / ((12 <<> 10) +_+ Q10_HALF) // >_<
+        st_set ST_ANGLE / 4032 // >_<
+
+        spawn_enemy  0 / EN_IMP     /  8 / 12 // >_<
+        spawn_enemy  1 / EN_BARREL  /  8 / 11 // >_<
+        spawn_enemy  2 / EN_TROOPER /  2 /  5 // >_<
+        spawn_enemy  3 / EN_IMP     /  6 /  7 // >_<
+        spawn_enemy  4 / EN_BARREL  /  7 /  6 // >_<
+        spawn_enemy  5 / EN_TROOPER / 12 /  6 // >_<
+        spawn_enemy  6 / EN_IMP     /  4 /  2 // >_<
+        spawn_enemy  7 / EN_TROOPER / 12 /  2 // >_<
+        spawn_enemy  8 / EN_IMP     / 13 /  1 // >_<
+        spawn_enemy  9 / EN_BARREL  / 12 / 11 // >_<
+        spawn_enemy 10 / EN_BARON   / 13 / 12 // >_<
+
+        spawn_item 0 / IT_SHOTGUN  /  2 / 10 /  8 // >_<
+        spawn_item 1 / IT_SHELLS   /  6 /  5 /  8 // >_<
+        spawn_item 2 / IT_MEDKIT   /  1 /  1 / 25 // >_<
+        spawn_item 3 / IT_BLUE_KEY / 14 /  2 /  1 // >_<
+        spawn_item 4 / IT_ARMOR    / 14 /  5 / 20 // >_<
+        spawn_item 5 / IT_SHELLS   /  9 / 13 /  8 // >_<
+        spawn_item 6 / IT_MEDKIT   / 14 / 10 / 25 // >_<
+        update_fog_of_war // >_<
+        cooked 0 >_<
+    {owo}
+
+    vibe (is_eq lv / 1 //) </3 0 {uwu}
+        ~//~ E1M2: Toxic Reactor — 360° Ring Corridor + Central Plasma Core + NE Exit
+        set_row  0 / 51 / 51 / 51 / 51 / 51 / 51 / 17 / 17 // >_<
+        set_row  1 /  3 /  0 /  0 /  0 /  0 /  0 /  6 / 16 // >_<
+        set_row  2 /  3 /  0 /  7 /  0 / 112 /  0 /  1 / 80 // >_<
+        set_row  3 /  3 /  0 /  0 /  0 /  0 /  0 /  1 / 16 // >_<
+        set_row  4 /  3 / 48 / 51 / 67 / 51 /  3 / 17 / 17 // >_<
+        set_row  5 /  3 / 48 /  0 /  0 /  0 /  3 /  0 / 48 // >_<
+        set_row  6 /  3 / 48 / 112 /  0 / 112 /  3 / 112 / 48 // >_<
+        set_row  7 /  3 / 64 /  0 /  0 /  0 /  4 /  0 / 48 // >_<
+        set_row  8 /  3 / 48 / 112 /  0 / 112 /  3 /  0 / 48 // >_<
+        set_row  9 /  3 / 48 /  0 /  0 /  0 /  3 / 112 / 48 // >_<
+        set_row 10 /  3 / 48 / 51 / 67 / 51 /  3 /  0 / 48 // >_<
+        set_row 11 /  3 /  0 /  0 /  0 /  0 / 48 / 67 / 51 // >_<
+        set_row 12 /  3 /  0 /  7 /  0 /  0 / 48 /  0 / 48 // >_<
+        set_row 13 /  3 /  0 /  0 /  0 / 112 / 48 /  0 / 48 // >_<
+        set_row 14 /  3 /  0 /  0 /  0 /  0 / 48 /  0 / 48 // >_<
+        set_row 15 / 51 / 51 / 51 / 51 / 51 / 51 / 51 / 51 // >_<
+
+        st_set ST_PX / ((2 <<> 10) +_+ Q10_HALF) // >_<
+        st_set ST_PY / ((2 <<> 10) +_+ Q10_HALF) // >_<
+        st_set ST_ANGLE / 1024 // >_<
+
+        spawn_enemy  0 / EN_IMP     /  2 /  9 // >_<
+        spawn_enemy  1 / EN_TROOPER /  6 /  2 // >_<
+        spawn_enemy  2 / EN_BARREL  /  7 /  2 // >_<
+        spawn_enemy  3 / EN_IMP     / 10 /  2 // >_<
+        spawn_enemy  4 / EN_BARON   /  7 /  7 // >_<
+        spawn_enemy  5 / EN_TROOPER /  2 / 13 // >_<
+        spawn_enemy  6 / EN_BARREL  /  6 / 13 // >_<
+        spawn_enemy  7 / EN_IMP     /  7 / 13 // >_<
+        spawn_enemy  8 / EN_TROOPER / 13 /  7 // >_<
+        spawn_enemy  9 / EN_BARON   / 13 / 13 // >_<
+        spawn_enemy 10 / EN_BARREL  / 12 / 13 // >_<
+        spawn_enemy 11 / EN_TROOPER / 13 /  2 // >_<
+
+        spawn_item 0 / IT_SHOTGUN  /  1 /  5 /  8 // >_<
+        spawn_item 1 / IT_PLASMA   /  7 /  5 / 24 // >_<
+        spawn_item 2 / IT_ARMOR    /  7 /  9 / 25 // >_<
+        spawn_item 3 / IT_SHELLS   /  2 / 14 / 10 // >_<
+        spawn_item 4 / IT_BLUE_KEY / 14 / 14 /  1 // >_<
+        spawn_item 5 / IT_MEDKIT   / 10 / 12 / 25 // >_<
+        spawn_item 6 / IT_CELLS    / 14 /  5 / 22 // >_<
+        update_fog_of_war // >_<
+        cooked 0 >_<
+    {owo}
+
+    ~//~ E1M3: Cyber Sanctum — Cruciform Cathedral + Side Transepts + Cyber-Baron Boss!
+    set_row  0 / 34 / 34 / 34 / 82 / 34 / 34 / 34 / 34 // >_<
+    set_row  1 /  2 /  0 /  0 /  0 /  0 /  0 /  0 / 32 // >_<
+    set_row  2 /  2 / 112 /  0 /  0 /  0 /  0 /  7 / 32 // >_<
+    set_row  3 /  2 /  0 /  0 /  0 /  0 /  0 /  0 / 32 // >_<
+    set_row  4 / 34 / 34 / 34 / 98 / 34 / 34 / 34 / 34 // >_<
+    set_row  5 /  2 /  0 /  2 /  0 /  0 / 32 /  0 / 32 // >_<
+    set_row  6 /  2 /  7 /  2 /  7 / 112 / 32 / 112 / 32 // >_<
+    set_row  7 /  2 /  0 /  4 /  0 /  0 / 64 /  0 / 32 // >_<
+    set_row  8 /  2 /  0 /  2 /  0 /  0 / 32 /  0 / 32 // >_<
+    set_row  9 /  2 /  7 /  2 /  7 / 112 / 32 / 112 / 32 // >_<
+    set_row 10 /  2 /  0 /  2 /  0 /  0 / 32 /  0 / 32 // >_<
+    set_row 11 / 17 / 20 / 17 / 65 / 17 / 17 / 65 / 17 // >_<
+    set_row 12 /  1 /  0 /  0 /  0 /  0 /  0 /  0 / 16 // >_<
+    set_row 13 /  1 / 112 /  0 /  0 /  0 /  0 /  7 / 16 // >_<
+    set_row 14 /  1 /  0 /  0 /  0 /  0 /  0 /  0 / 16 // >_<
+    set_row 15 / 17 / 17 / 17 / 17 / 17 / 17 / 17 / 17 // >_<
+
+    st_set ST_PX / ((7 <<> 10) +_+ Q10_HALF) // >_<
+    st_set ST_PY / ((13 <<> 10) +_+ Q10_HALF) // >_<
+    st_set ST_ANGLE / 3072 // >_<
+
+    spawn_enemy  0 / EN_IMP     /  2 / 13 // >_<
+    spawn_enemy  1 / EN_IMP     / 13 / 13 // >_<
+    spawn_enemy  2 / EN_TROOPER /  6 /  8 // >_<
+    spawn_enemy  3 / EN_TROOPER /  9 /  8 // >_<
+    spawn_enemy  4 / EN_BARREL  /  7 /  7 // >_<
+    spawn_enemy  5 / EN_BARON   /  8 /  6 // >_<
+    spawn_enemy  6 / EN_TROOPER /  2 /  5 // >_<
+    spawn_enemy  7 / EN_BARREL  /  2 /  7 // >_<
+    spawn_enemy  8 / EN_BARON   / 13 /  5 // >_<
+    spawn_enemy  9 / EN_BOSS    /  7 /  2 // >_<
+    spawn_enemy 10 / EN_IMP     /  4 /  2 // >_<
+    spawn_enemy 11 / EN_BARREL  /  5 /  2 // >_<
+    spawn_enemy 12 / EN_BARREL  / 10 /  2 // >_<
+
+    spawn_item 0 / IT_PLASMA   /  7 / 12 / 26 // >_<
+    spawn_item 1 / IT_SHELLS   /  1 / 12 / 10 // >_<
+    spawn_item 2 / IT_CELLS    /  1 /  5 / 26 // >_<
+    spawn_item 3 / IT_MEDKIT   /  2 / 10 / 30 // >_<
+    spawn_item 4 / IT_BLUE_KEY / 14 /  5 /  1 // >_<
+    spawn_item 5 / IT_ARMOR    / 14 / 10 / 25 // >_<
+    spawn_item 6 / IT_CELLS    /  2 /  2 / 24 // >_<
+    spawn_item 7 / IT_MEDKIT   / 13 /  2 / 35 // >_<
+    update_fog_of_war // >_<
+    cooked 0 >_<
+{owo}

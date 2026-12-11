@@ -237,6 +237,15 @@ def compile_kernel_hr_modules_to_wasm_b64(skip_wasm_rebuild: bool = False) -> tu
             ]
         )
         subprocess.run(cargo_cmd, cwd=str(hr_lang_root), env=wasm_env, check=True)
+    doom_hr_files = [
+        "boot/src/apps/doom_engine.hr",
+        "boot/src/apps/doom_levels.hr",
+        "boot/src/apps/doom_textures.hr",
+        "boot/src/apps/doom_vfx.hr",
+        "boot/src/apps/doom_sprites.hr",
+        "boot/src/apps/doom_weapons.hr",
+        "boot/src/apps/doom_renderer.hr",
+    ]
     node_res = subprocess.run(
         [
             "node",
@@ -246,12 +255,16 @@ def compile_kernel_hr_modules_to_wasm_b64(skip_wasm_rebuild: bool = False) -> tu
             const path = require("path");
             const root = process.argv[1];
             const wasmCompilerPath = process.argv[2];
+            const doomFiles = JSON.parse(process.argv[3]);
             const wasmBytes = fs.readFileSync(wasmCompilerPath);
             const inst = new WebAssembly.Instance(new WebAssembly.Module(wasmBytes), {});
             const ex = inst.exports;
-            function compileFiles(relPaths) {
+            function concatFiles(relPaths) {
               const chunks = relPaths.map(rp => fs.readFileSync(path.join(root, rp)));
-              const src = Buffer.concat(chunks.flatMap((c, i) => (i > 0 ? [Buffer.from("\\n"), c] : [c])));
+              return Buffer.concat(chunks.flatMap((c, i) => (i > 0 ? [Buffer.from("\\n"), c] : [c])));
+            }
+            function compileFiles(relPaths) {
+              const src = concatFiles(relPaths);
               const ptr = ex.hr_wasm_alloc(src.length);
               new Uint8Array(ex.memory.buffer, ptr, src.length).set(src);
               const ok = ex.hr_wasm_compile_source(ptr, src.length);
@@ -265,12 +278,13 @@ def compile_kernel_hr_modules_to_wasm_b64(skip_wasm_rebuild: bool = False) -> tu
             console.log(JSON.stringify({
               vs6: compileFiles(["boot/src/apps/vs6_backend.hr"]),
               usb: compileFiles(["boot/src/userspace/drivers/usb_msd_drv.hr"]),
-              doom: compileFiles(["boot/src/apps/doom_engine.hr", "boot/src/apps/doom_renderer.hr"]),
-              doomSrc: fs.readFileSync(path.join(root, "boot/src/apps/doom_engine.hr")).toString("base64"),
+              doom: compileFiles(doomFiles),
+              doomSrc: concatFiles(doomFiles).toString("base64"),
             }));
             """,
             str(PROJECT_ROOT),
             str(wasm_compiler_path),
+            json.dumps(doom_hr_files),
         ],
         cwd=str(PROJECT_ROOT),
         capture_output=True,
@@ -352,6 +366,8 @@ BUNDLE_FILES: list[str] = [
     f"{BASE}/apps/volume_popup.ts",
     f"{BASE}/apps/network_status.ts",
     f"{BASE}/apps/programs_manager.ts",
+    f"{BASE}/apps/doom_sfx.ts",
+    f"{BASE}/apps/doom_hud.ts",
     f"{BASE}/apps/doom.ts",
     f"{BASE}/apps/registry.ts",
     f"{BASE}/ui/dock.ts",

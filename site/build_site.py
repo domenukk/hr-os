@@ -56,7 +56,7 @@ WEBSHELL_SOURCE_WATCH_PATHS: tuple[str, ...] = (
     "boot/web_shell/core",
     "boot/web_shell/apps",
     "boot/web_shell/ui",
-    "boot/src/apps/vs6_backend.hr",
+    "boot/src/apps",
     "boot/src/userspace/drivers/usb_msd_drv.hr",
 )
 

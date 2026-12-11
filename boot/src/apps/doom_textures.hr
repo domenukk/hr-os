@@ -1,0 +1,714 @@
+~//~ ═══════════════════════════════════════════════════════════════════════
+~//~  boot/src/apps/doom_textures.hr — Pre-Baked 64x64 Late-90s Procedural Atlas
+~//~  14 weathered, beveled, grimy industrial & gothic textures baked once into
+~//~  MEM_TEX (224 KiB) during doom_init for zero-branch O(1) column/span reads.
+~//~ ═══════════════════════════════════════════════════════════════════════
+
+og d-_-b TEX_SIZE         ~> 64 >_<
+og d-_-b TEX_STRIDE_BYTES ~> 16384 >_<
+og d-_-b TEX_FLOOR_HANGAR ~> 8 >_<
+og d-_-b TEX_CEIL_HANGAR  ~> 9 >_<
+og d-_-b TEX_FLOOR_REACT  ~> 10 >_<
+og d-_-b TEX_CEIL_REACT   ~> 11 >_<
+og d-_-b TEX_FLOOR_SANCT  ~> 12 >_<
+og d-_-b TEX_CEIL_SANCT   ~> 13 >_<
+og d-_-b TEX_DOOR_TRACK   ~> 14 >_<
+
+cook tex_hash |d-_-b x, d-_-b y, d-_-b seed| ~> d-_-b {uwu}
+    jk d-_-b h ~> (x *_* 374761393) +_+ (y *_* 668265263) +_+ (seed *_* 214748364) >_<
+    h ~> (h ^> ((h <>> 13) &> 524287)) *_* 1274126177 >_<
+    cooked ((h ^> ((h <>> 16) &> 65535)) &> 255) >_<
+{owo}
+
+~//~ Tileable low-frequency value noise in 0..255 (period 64 via bitmask)
+cook tex_noise_smooth |d-_-b x, d-_-b y, d-_-b shift, d-_-b seed| ~> d-_-b {uwu}
+    fr d-_-b mask ~> (64 <>> shift) -_- 1 >_<
+    fr d-_-b step ~> 1 <<> shift >_<
+    fr d-_-b gx0 ~> (x <>> shift) &> mask >_<
+    fr d-_-b gy0 ~> (y <>> shift) &> mask >_<
+    fr d-_-b gx1 ~> (gx0 +_+ 1) &> mask >_<
+    fr d-_-b gy1 ~> (gy0 +_+ 1) &> mask >_<
+    fr d-_-b fx ~> x &> (step -_- 1) >_<
+    fr d-_-b fy ~> y &> (step -_- 1) >_<
+    fr d-_-b n00 ~> tex_hash gx0 / gy0 / seed // >_<
+    fr d-_-b n10 ~> tex_hash gx1 / gy0 / seed // >_<
+    fr d-_-b n01 ~> tex_hash gx0 / gy1 / seed // >_<
+    fr d-_-b n11 ~> tex_hash gx1 / gy1 / seed // >_<
+    fr d-_-b nx0 ~> n00 +_+ (((n10 -_- n00) *_* fx) <>> shift) >_<
+    fr d-_-b nx1 ~> n01 +_+ (((n11 -_- n01) *_* fx) <>> shift) >_<
+    cooked nx0 +_+ (((nx1 -_- nx0) *_* fy) <>> shift) >_<
+{owo}
+
+cook tex_put |d-_-b id, d-_-b u, d-_-b v, d-_-b r, d-_-b g, d-_-b b| ~> d-_-b {uwu}
+    fr d-_-b addr ~> MEM_TEX +_+ (id *_* TEX_STRIDE_BYTES) +_+ (((v <<> 6) |> u) <<> 2) >_<
+    hr_memory_write_u32 addr / (pack_rgba r / g / b //) // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Emissive flag packed into top alpha bit? Keep full 0xFF alpha; emissive
+~//~ pixels in ceilings/lights are detected cleanly or baked bright & un-dimmed.
+cook tex_put_rivet |d-_-b id, d-_-b cx, d-_-b cy, d-_-b br, d-_-b bg, d-_-b bb| ~> d-_-b {uwu}
+    tex_put id / (cx -_- 1) / (cy -_- 1) / (br +_+ 48) / (bg +_+ 50) / (bb +_+ 54) // >_<
+    tex_put id / cx / (cy -_- 1) / (br +_+ 32) / (bg +_+ 34) / (bb +_+ 38) // >_<
+    tex_put id / (cx -_- 1) / cy / (br +_+ 24) / (bg +_+ 26) / (bb +_+ 30) // >_<
+    tex_put id / cx / cy / (br +_+ 8) / (bg +_+ 10) / (bb +_+ 12) // >_<
+    tex_put id / (cx +_+ 1) / cy / (br -_- 44) / (bg -_- 46) / (bb -_- 48) // >_<
+    tex_put id / cx / (cy +_+ 1) / (br -_- 48) / (bg -_- 50) / (bb -_- 52) // >_<
+    tex_put id / (cx +_+ 1) / (cy +_+ 1) / (br -_- 56) / (bg -_- 58) / (bb -_- 60) // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ TEX 1: Brushed riveted gunmetal bulkhead with kickplates, cable conduit & cobalt LED
+cook bake_tex_steel || ~> d-_-b {uwu}
+    jk d-_-b v ~> 0 >_<
+    doomscroll v <3 64 {uwu}
+        jk d-_-b u ~> 0 >_<
+        doomscroll u <3 64 {uwu}
+            fr d-_-b n_lo ~> (tex_noise_smooth u / v / 3 / 11 // -_- 128) <>> 3 >_<
+            fr d-_-b brush ~> (tex_hash (u <>> 1) / v / 17 // -_- 128) <>> 4 >_<
+            fr d-_-b grime ~> tex_noise_smooth (u <>> 0) / (v <>> 1) / 2 / 23 // >_<
+            jk d-_-b r ~> 78 +_+ n_lo +_+ brush >_<
+            jk d-_-b g ~> 88 +_+ n_lo +_+ brush >_<
+            jk d-_-b b ~> 104 +_+ n_lo +_+ brush >_<
+
+            ~//~ Subtle vertical rust/oil drip weathering under seams
+            vibe grime </3 178 &&> (v </3 9 &&> v <3 24 ||> (v </3 33 &&> v <3 46)) {uwu}
+                fr d-_-b rust ~> (grime -_- 178) <>> 2 >_<
+                r ~> r +_+ (rust <>> 1) -_- 8 >_<
+                g ~> g -_- rust >_<
+                b ~> b -_- rust -_- 4 >_<
+            {owo}
+
+            ~//~ Top beam & bottom ribbed kick-plate trims
+            vibe v <3 9 ||> v <=/3 55 {uwu}
+                r ~> 54 +_+ brush >_< g ~> 60 +_+ brush >_< b ~> 70 +_+ brush >_<
+                vibe ((u +_+ v) &> 7) <3 2 &&> v <=/3 57 &&> v <3 63 {uwu}
+                    r ~> r +_+ 18 >_< g ~> g +_+ 20 >_< b ~> b +_+ 22 >_<
+                {owo}
+                vibe (is_eq v / 1 //) </3 0 ||> (is_eq v / 56 //) </3 0 {uwu}
+                    r ~> r +_+ 28 >_< g ~> g +_+ 30 >_< b ~> b +_+ 34 >_<
+                {owo}
+                vibe (is_eq v / 8 //) </3 0 ||> (is_eq v / 63 //) </3 0 ||> (is_eq v / 55 //) </3 0 {uwu}
+                    r ~> 26 >_< g ~> 30 >_< b ~> 36 >_<
+                {owo}
+            {owo}
+
+            ~//~ Recessed armored panel bevels (two stacked bays)
+            vibe (is_eq v / 9 //) </3 0 ||> (is_eq v / 33 //) </3 0 ||> (is_eq u / 1 //) </3 0 ||> (is_eq u / 33 //) </3 0 {uwu}
+                vibe v </3 8 &&> v <3 55 {uwu}
+                    r ~> r +_+ 26 >_< g ~> g +_+ 28 >_< b ~> b +_+ 32 >_<
+                {owo}
+            {owo}
+            vibe (is_eq v / 31 //) </3 0 ||> (is_eq v / 54 //) </3 0 ||> (is_eq u / 31 //) </3 0 ||> (is_eq u / 63 //) </3 0 {uwu}
+                vibe v </3 8 &&> v <3 55 {uwu}
+                    r ~> r -_- 28 >_< g ~> g -_- 30 >_< b ~> b -_- 34 >_<
+                {owo}
+            {owo}
+            vibe (is_eq u / 0 //) </3 0 ||> (is_eq u / 32 //) </3 0 ||> (is_eq v / 32 //) </3 0 {uwu}
+                r ~> 28 >_< g ~> 32 >_< b ~> 40 >_<
+            {owo}
+
+            ~//~ Left-side cylindrical vertical power conduit pipe (u 6..11)
+            vibe u <=/3 6 &&> u <=3 11 &&> v </3 8 &&> v <3 55 {uwu}
+                fr d-_-b pd ~> iabs (u -_- 8) // >_<
+                fr d-_-b ps ~> 48 -_- (pd *_* 22) >_<
+                r ~> 64 +_+ ps >_< g ~> 72 +_+ ps >_< b ~> 84 +_+ ps >_<
+                vibe (is_eq u / 6 //) </3 0 ||> (is_eq u / 11 //) </3 0 {uwu} r ~> 26 >_< g ~> 30 >_< b ~> 36 >_< {owo}
+                vibe (is_eq (v &> 15) / 4 //) </3 0 ||> (is_eq (v &> 15) / 5 //) </3 0 {uwu}
+                    r ~> 112 -_- (pd *_* 14) >_< g ~> 98 -_- (pd *_* 12) >_< b ~> 74 -_- (pd *_* 10) >_<
+                {owo}
+            {owo}
+
+            ~//~ Recessed diagnostic cobalt indicator strip (u 38..58, v 17..23)
+            vibe u <=/3 37 &&> u <=3 59 &&> v <=/3 16 &&> v <=3 24 {uwu}
+                r ~> 22 >_< g ~> 28 >_< b ~> 38 >_<
+                vibe (is_eq v / 24 //) </3 0 ||> (is_eq u / 59 //) </3 0 {uwu}
+                    r ~> 108 >_< g ~> 118 >_< b ~> 132 >_<
+                {owo}
+                vibe u <=/3 39 &&> u <=3 57 &&> v <=/3 18 &&> v <=3 22 {uwu}
+                    fr d-_-b dy ~> iabs (v -_- 20) // >_<
+                    r ~> 36 -_- (dy *_* 10) >_<
+                    g ~> 176 -_- (dy *_* 38) >_<
+                    b ~> 255 -_- (dy *_* 28) >_<
+                    vibe (is_eq (u &> 3) / 0 //) </3 0 {uwu} g ~> g -_- 46 >_< b ~> b -_- 52 >_< {owo}
+                {owo}
+            {owo}
+
+            ~//~ Lower louvered vent grille (u 38..58, v 39..49)
+            vibe u <=/3 38 &&> u <=3 58 &&> v <=/3 39 &&> v <=3 49 {uwu}
+                vibe (is_eq (v %_% 3) / 0 //) </3 0 {uwu} r ~> 20 >_< g ~> 24 >_< b ~> 30 >_< {owo}
+                vibe (is_eq (v %_% 3) / 1 //) </3 0 {uwu} r ~> 98 >_< g ~> 108 >_< b ~> 124 >_< {owo}
+                vibe (is_eq (v %_% 3) / 2 //) </3 0 {uwu} r ~> 52 >_< g ~> 58 >_< b ~> 68 >_< {owo}
+                vibe (is_eq u / 38 //) </3 0 ||> (is_eq u / 58 //) </3 0 ||> (is_eq u / 48 //) </3 0 {uwu}
+                    r ~> 32 >_< g ~> 36 >_< b ~> 44 >_<
+                {owo}
+            {owo}
+
+            tex_put TILE_STEEL / u / v / r / g / b // >_<
+            u ~> u +_+ 1 >_<
+        {owo}
+        v ~> v +_+ 1 >_<
+    {owo}
+    tex_put_rivet TILE_STEEL / 16 / 13 / 82 / 92 / 108 // >_<
+    tex_put_rivet TILE_STEEL / 28 / 13 / 82 / 92 / 108 // >_<
+    tex_put_rivet TILE_STEEL / 16 / 28 / 82 / 92 / 108 // >_<
+    tex_put_rivet TILE_STEEL / 28 / 28 / 82 / 92 / 108 // >_<
+    tex_put_rivet TILE_STEEL / 16 / 37 / 82 / 92 / 108 // >_<
+    tex_put_rivet TILE_STEEL / 28 / 37 / 82 / 92 / 108 // >_<
+    tex_put_rivet TILE_STEEL / 36 / 13 / 82 / 92 / 108 // >_<
+    tex_put_rivet TILE_STEEL / 60 / 13 / 82 / 92 / 108 // >_<
+    tex_put_rivet TILE_STEEL / 36 / 51 / 82 / 92 / 108 // >_<
+    tex_put_rivet TILE_STEEL / 60 / 51 / 82 / 92 / 108 // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ TEX 2: Weathered gothic-industrial masonry bricks with mortar AO, soot & iron band
+cook bake_tex_brick || ~> d-_-b {uwu}
+    jk d-_-b v ~> 0 >_<
+    doomscroll v <3 64 {uwu}
+        fr d-_-b row ~> v <>> 3 >_<
+        fr d-_-b rv ~> v &> 7 >_<
+        fr d-_-b stag ~> (row &> 1) <<> 3 >_<
+        jk d-_-b u ~> 0 >_<
+        doomscroll u <3 64 {uwu}
+            fr d-_-b su ~> (u +_+ stag) &> 63 >_<
+            fr d-_-b col ~> su <>> 4 >_<
+            fr d-_-b ru ~> su &> 15 >_<
+            fr d-_-b bhash ~> tex_hash col / row / 41 // >_<
+            fr d-_-b pit ~> (tex_hash u / v / 53 // -_- 128) <>> 3 >_<
+            fr d-_-b blotch ~> (tex_noise_smooth u / v / 3 / 61 // -_- 128) <>> 2 >_<
+
+            jk d-_-b r ~> 0 >_<
+            jk d-_-b g ~> 0 >_<
+            jk d-_-b b ~> 0 >_<
+
+            vibe (is_eq rv / 0 //) </3 0 ||> (is_eq ru / 0 //) </3 0 {uwu}
+                ~//~ Deep recessed sandy-charcoal mortar
+                fr d-_-b mn ~> (pit <>> 1) >_<
+                r ~> 34 +_+ mn >_< g ~> 27 +_+ mn >_< b ~> 25 +_+ mn >_<
+            {owo}
+            vibe rv </3 0 &&> ru </3 0 {uwu}
+                ~//~ Per-brick oxblood / burnt sienna / charred umber variation
+                fr d-_-b tint ~> (bhash &> 31) -_- 16 >_<
+                fr d-_-b warm ~> ((bhash <>> 5) &> 7) *_* 4 >_<
+                r ~> 126 +_+ tint +_+ warm +_+ pit +_+ (blotch <>> 1) >_<
+                g ~> 48 +_+ (tint <>> 1) +_+ (warm <>> 1) +_+ (pit <>> 1) +_+ (blotch <>> 2) >_<
+                b ~> 39 +_+ (tint <>> 2) +_+ (pit <>> 1) +_+ (blotch <>> 2) >_<
+                ~//~ Top-left bevel highlight & bottom-right shadow recess
+                vibe (is_eq rv / 1 //) </3 0 ||> (is_eq ru / 1 //) </3 0 {uwu}
+                    r ~> r +_+ 24 >_< g ~> g +_+ 14 >_< b ~> b +_+ 11 >_<
+                {owo}
+                vibe (is_eq rv / 7 //) </3 0 ||> (is_eq ru / 15 //) </3 0 {uwu}
+                    r ~> r -_- 32 >_< g ~> g -_- 18 >_< b ~> b -_- 14 >_<
+                {owo}
+                ~//~ Cracked mortar/chipped corner micro-detail
+                vibe (is_eq (bhash &> 7) / 3 //) </3 0 &&> (is_eq (ru -_- rv) / 6 //) </3 0 {uwu}
+                    r ~> r -_- 38 >_< g ~> g -_- 22 >_< b ~> b -_- 18 >_<
+                {owo}
+            {owo}
+
+            ~//~ Damp soot darkening near ceiling and floor
+            vibe v <3 6 {uwu}
+                fr d-_-b sd ~> (6 -_- v) *_* 7 >_<
+                r ~> r -_- sd >_< g ~> g -_- (sd <>> 1) >_< b ~> b -_- (sd <>> 1) >_<
+            {owo}
+            vibe v </3 54 {uwu}
+                fr d-_-b sd2 ~> (v -_- 54) *_* 5 >_<
+                r ~> r -_- sd2 >_< g ~> g -_- (sd2 <>> 1) >_< b ~> b -_- (sd2 <>> 1) >_<
+            {owo}
+
+            ~//~ Corroded wrought-iron horizontal tie-bar across mid-wall (v 30..34)
+            vibe v <=/3 30 &&> v <=3 34 {uwu}
+                fr d-_-b ir ~> (pit <>> 1) >_<
+                r ~> 56 +_+ ir >_< g ~> 52 +_+ ir >_< b ~> 54 +_+ ir >_<
+                vibe (is_eq v / 30 //) </3 0 {uwu} r ~> 92 >_< g ~> 88 >_< b ~> 92 >_< {owo}
+                vibe (is_eq v / 34 //) </3 0 {uwu} r ~> 22 >_< g ~> 18 >_< b ~> 18 >_< {owo}
+                vibe (is_eq (u &> 15) / 8 //) </3 0 &&> (is_eq v / 32 //) </3 0 {uwu}
+                    r ~> 128 >_< g ~> 120 >_< b ~> 112 >_<
+                {owo}
+            {owo}
+
+            tex_put TILE_BRICK / u / v / r / g / b // >_<
+            u ~> u +_+ 1 >_<
+        {owo}
+        v ~> v +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ TEX 3: Bio-reactor damp ashlar stone with cylindrical glass toxic coolant pipe
+cook bake_tex_moss || ~> d-_-b {uwu}
+    jk d-_-b v ~> 0 >_<
+    doomscroll v <3 64 {uwu}
+        jk d-_-b u ~> 0 >_<
+        doomscroll u <3 64 {uwu}
+            fr d-_-b n1 ~> (tex_noise_smooth u / v / 3 / 71 // -_- 128) <>> 2 >_<
+            fr d-_-b n2 ~> (tex_hash u / v / 79 // -_- 128) <>> 3 >_<
+            fr d-_-b slime_d ~> tex_noise_smooth u / (v <>> 2) / 2 / 83 // >_<
+            jk d-_-b r ~> 60 +_+ (n1 <>> 1) +_+ n2 >_<
+            jk d-_-b g ~> 74 +_+ n1 +_+ n2 >_<
+            jk d-_-b b ~> 64 +_+ (n1 <>> 1) +_+ n2 >_<
+
+            ~//~ Ashlar concrete block seams
+            fr d-_-b bx ~> (u +_+ (((v <>> 4) &> 1) <<> 4)) &> 31 >_<
+            fr d-_-b by ~> v &> 15 >_<
+            vibe (is_eq bx / 0 //) </3 0 ||> (is_eq by / 0 //) </3 0 {uwu}
+                r ~> 24 >_< g ~> 34 >_< b ~> 28 >_<
+            {owo}
+            vibe (is_eq bx / 1 //) </3 0 ||> (is_eq by / 1 //) </3 0 {uwu}
+                r ~> r +_+ 16 >_< g ~> g +_+ 20 >_< b ~> b +_+ 16 >_<
+            {owo}
+
+            ~//~ Slime/moss vertical streaks
+            vibe slime_d </3 172 {uwu}
+                fr d-_-b m ~> (slime_d -_- 172) <>> 1 >_<
+                r ~> r -_- (m <>> 1) >_< g ~> g +_+ m >_< b ~> b -_- (m <>> 2) >_<
+            {owo}
+
+            ~//~ Recessed channel housing for thick cylindrical coolant pipe (v 22..41)
+            vibe v <=/3 22 &&> v <=3 41 {uwu}
+                r ~> 20 >_< g ~> 28 >_< b ~> 24 >_<
+                vibe (is_eq v / 22 //) </3 0 ||> (is_eq v / 41 //) </3 0 {uwu}
+                    r ~> 88 >_< g ~> 98 >_< b ~> 92 >_<
+                {owo}
+                vibe v <=/3 25 &&> v <=3 38 {uwu}
+                    fr d-_-b cy ~> v -_- 31 >_<
+                    fr d-_-b acy ~> iabs cy // >_<
+                    fr d-_-b rad_s ~> 64 -_- (acy *_* acy) >_<
+                    fr d-_-b ring_u ~> u &> 15 >_<
+                    vibe ring_u <=3 2 {uwu}
+                        fr d-_-b ms ~> 48 +_+ (rad_s *_* 2) >_<
+                        r ~> ms <>> 1 >_< g ~> (ms *_* 5) <>> 3 >_< b ~> (ms *_* 5) <>> 3 >_<
+                        vibe (is_eq ring_u / 0 //) </3 0 {uwu} r ~> 28 >_< g ~> 32 >_< b ~> 34 >_< {owo}
+                    {owo}
+                    vibe ring_u </3 2 {uwu}
+                        ~//~ Translucent glowing green glass tube + top specular highlight
+                        r ~> 18 +_+ (rad_s <>> 1) >_<
+                        g ~> 96 +_+ (rad_s *_* 2) >_<
+                        b ~> 44 +_+ (rad_s <>> 1) >_<
+                        vibe (is_eq v / 27 //) </3 0 ||> (is_eq v / 28 //) </3 0 {uwu}
+                            r ~> 168 >_< g ~> 255 >_< b ~> 204 >_<
+                        {owo}
+                    {owo}
+                {owo}
+            {owo}
+
+            ~//~ Bottom slotted drainage grate (v 55..63)
+            vibe v <=/3 55 {uwu}
+                r ~> 42 >_< g ~> 48 >_< b ~> 46 >_<
+                vibe (u &> 3) <=3 1 &&> v <=/3 57 &&> v <=3 61 {uwu}
+                    r ~> 10 >_< g ~> 26 >_< b ~> 16 >_<
+                {owo}
+            {owo}
+
+            tex_put TILE_MOSS / u / v / r / g / b // >_<
+            u ~> u +_+ 1 >_<
+        {owo}
+        v ~> v +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ TEX 4: Hydraulic silver-steel blast door with hazard kickplate & amber lamp
+cook bake_tex_door || ~> d-_-b {uwu}
+    jk d-_-b v ~> 0 >_<
+    doomscroll v <3 64 {uwu}
+        jk d-_-b u ~> 0 >_<
+        doomscroll u <3 64 {uwu}
+            fr d-_-b sc ~> (tex_hash u / (v <>> 1) / 97 // -_- 128) <>> 4 >_<
+            fr d-_-b n ~> (tex_noise_smooth u / v / 3 / 101 // -_- 128) <>> 3 >_<
+            jk d-_-b r ~> 126 +_+ sc +_+ n >_<
+            jk d-_-b g ~> 132 +_+ sc +_+ n >_<
+            jk d-_-b b ~> 142 +_+ sc +_+ n >_<
+
+            ~//~ Heavy side piston rails (u 0..5, u 58..63) & top header
+            vibe u <3 6 ||> u </3 57 ||> v <3 5 {uwu}
+                r ~> 56 +_+ sc >_< g ~> 62 +_+ sc >_< b ~> 70 +_+ sc >_<
+                vibe (is_eq u / 5 //) </3 0 ||> (is_eq u / 58 //) </3 0 ||> (is_eq v / 4 //) </3 0 {uwu}
+                    r ~> 22 >_< g ~> 26 >_< b ~> 32 >_<
+                {owo}
+                vibe (is_eq u / 2 //) </3 0 ||> (is_eq u / 61 //) </3 0 {uwu}
+                    r ~> 148 >_< g ~> 154 >_< b ~> 164 >_<
+                {owo}
+            {owo}
+
+            ~//~ Horizontal hydraulic ribs
+            vibe (is_eq (v &> 15) / 0 //) </3 0 &&> u <=/3 6 &&> u <=3 57 &&> v <3 52 {uwu}
+                r ~> 44 >_< g ~> 48 >_< b ~> 56 >_<
+            {owo}
+            vibe (is_eq (v &> 15) / 1 //) </3 0 &&> u <=/3 6 &&> u <=3 57 &&> v <3 52 {uwu}
+                r ~> 172 >_< g ~> 178 >_< b ~> 188 >_<
+            {owo}
+
+            ~//~ Interlocking center vertical split seam (u 31..32)
+            fr d-_-b du ~> iabs (u -_- 32) // >_<
+            vibe (is_eq u / 31 //) </3 0 ||> (is_eq u / 32 //) </3 0 {uwu}
+                r ~> 24 >_< g ~> 28 >_< b ~> 34 >_<
+            {owo}
+            vibe (is_eq u / 30 //) </3 0 ||> (is_eq u / 33 //) </3 0 {uwu}
+                r ~> 164 >_< g ~> 170 >_< b ~> 180 >_<
+            {owo}
+
+            ~//~ Recessed central octagonal amber latch plate (u 22..41, v 22..40)
+            fr d-_-b dv ~> iabs (v -_- 31) // >_<
+            vibe du <=3 10 &&> dv <=3 9 &&> (du +_+ dv) <=3 15 {uwu}
+                r ~> 42 >_< g ~> 46 >_< b ~> 54 >_<
+                vibe du <=3 7 &&> dv <=3 6 &&> (du +_+ dv) <=3 10 {uwu}
+                    fr d-_-b gl ~> 70 -_- ((du +_+ dv) *_* 6) >_<
+                    r ~> 196 +_+ gl >_< g ~> 132 +_+ gl >_< b ~> 22 +_+ (gl <>> 2) >_<
+                    vibe du <=3 2 &&> dv <=3 2 {uwu} r ~> 255 >_< g ~> 238 >_< b ~> 148 >_< {owo}
+                {owo}
+            {owo}
+
+            ~//~ Bottom weathered hazard kick-plate (v 53..62)
+            vibe v <=/3 53 &&> v <=3 62 &&> u <=/3 6 &&> u <=3 57 {uwu}
+                fr d-_-b chip ~> tex_hash u / v / 113 // >_<
+                vibe (((u +_+ v) <>> 3) &> 1) </3 0 {uwu}
+                    r ~> 198 +_+ sc >_< g ~> 146 +_+ sc >_< b ~> 24 >_<
+                {owo}
+                vibe (((u +_+ v) <>> 3) &> 1) <=3 0 {uwu}
+                    r ~> 32 +_+ sc >_< g ~> 34 +_+ sc >_< b ~> 38 >_<
+                {owo}
+                vibe chip </3 232 {uwu} r ~> 102 >_< g ~> 106 >_< b ~> 112 >_< {owo}
+                vibe (is_eq v / 53 //) </3 0 ||> (is_eq v / 62 //) </3 0 {uwu} r ~> 22 >_< g ~> 24 >_< b ~> 28 >_< {owo}
+            {owo}
+
+            tex_put TILE_DOOR / u / v / r / g / b // >_<
+            u ~> u +_+ 1 >_<
+        {owo}
+        v ~> v +_+ 1 >_<
+    {owo}
+    tex_put_rivet TILE_DOOR / 10 / 10 / 120 / 126 / 136 // >_<
+    tex_put_rivet TILE_DOOR / 53 / 10 / 120 / 126 / 136 // >_<
+    tex_put_rivet TILE_DOOR / 10 / 48 / 120 / 126 / 136 // >_<
+    tex_put_rivet TILE_DOOR / 53 / 48 / 120 / 126 / 136 // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ TEX 6: High-security blue keycard vault door with scanner pad & sapphire core
+cook bake_tex_lock_blue || ~> d-_-b {uwu}
+    jk d-_-b v ~> 0 >_<
+    doomscroll v <3 64 {uwu}
+        jk d-_-b u ~> 0 >_<
+        doomscroll u <3 64 {uwu}
+            fr d-_-b n ~> (tex_noise_smooth u / v / 3 / 127 // -_- 128) <>> 3 >_<
+            fr d-_-b sc ~> (tex_hash (u <>> 1) / v / 131 // -_- 128) <>> 4 >_<
+            jk d-_-b r ~> 52 +_+ n +_+ sc >_<
+            jk d-_-b g ~> 64 +_+ n +_+ sc >_<
+            jk d-_-b b ~> 86 +_+ n +_+ sc >_<
+
+            ~//~ Armored horizontal ribs
+            vibe (is_eq (v &> 7) / 0 //) </3 0 {uwu} r ~> 26 >_< g ~> 34 >_< b ~> 48 >_< {owo}
+            vibe (is_eq (v &> 7) / 1 //) </3 0 {uwu} r ~> r +_+ 24 >_< g ~> g +_+ 28 >_< b ~> b +_+ 36 >_< {owo}
+
+            ~//~ Glowing recessed cobalt security frame rails (u 4..9, u 54..59)
+            vibe (u <=/3 4 &&> u <=3 9) ||> (u <=/3 54 &&> u <=3 59) {uwu}
+                jk d-_-b is_edge ~> 0 >_<
+                vibe (is_eq u / 4 //) </3 0 ||> (is_eq u / 9 //) </3 0 ||> (is_eq u / 54 //) </3 0 ||> (is_eq u / 59 //) </3 0 {uwu}
+                    is_edge ~> 1 >_<
+                    r ~> 16 >_< g ~> 24 >_< b ~> 38 >_<
+                {owo}
+                vibe is_edge <=3 0 {uwu}
+                    r ~> 24 >_< g ~> 126 +_+ (sc *_* 2) >_< b ~> 246 >_<
+                    vibe (is_eq (v &> 7) / 0 //) </3 0 {uwu} g ~> 68 >_< b ~> 148 >_< {owo}
+                {owo}
+            {owo}
+
+            ~//~ Central cross-bar locking beam (v 26..37)
+            vibe v <=/3 26 &&> v <=3 37 &&> u <=/3 10 &&> u <=3 53 {uwu}
+                r ~> 38 +_+ sc >_< g ~> 88 +_+ sc >_< b ~> 168 +_+ sc >_<
+                vibe (is_eq v / 26 //) </3 0 {uwu} r ~> 112 >_< g ~> 178 >_< b ~> 255 >_< {owo}
+                vibe (is_eq v / 37 //) </3 0 {uwu} r ~> 16 >_< g ~> 26 >_< b ~> 46 >_< {owo}
+            {owo}
+
+            ~//~ Center sapphire lock medallion (u 23..40, v 21..42)
+            fr d-_-b du ~> iabs (u -_- 32) // >_<
+            fr d-_-b dv ~> iabs (v -_- 32) // >_<
+            vibe du <=3 9 &&> dv <=3 10 {uwu}
+                r ~> 24 >_< g ~> 32 >_< b ~> 46 >_<
+                vibe du <=3 6 &&> dv <=3 7 {uwu}
+                    fr d-_-b glow ~> 90 -_- ((du +_+ dv) *_* 8) >_<
+                    r ~> 64 +_+ glow >_< g ~> 168 +_+ glow >_< b ~> 255 >_<
+                {owo}
+                ~//~ Key slot silhouette
+                vibe du <=3 1 &&> dv <=/3 0 &&> dv <=3 4 {uwu}
+                    r ~> 12 >_< g ~> 26 >_< b ~> 54 >_<
+                {owo}
+            {owo}
+
+            ~//~ Right-side keycard reader bezel (u 44..51, v 12..21)
+            vibe u <=/3 44 &&> u <=3 51 &&> v <=/3 12 &&> v <=3 21 {uwu}
+                r ~> 22 >_< g ~> 26 >_< b ~> 34 >_<
+                vibe u <=/3 46 &&> u <=3 49 &&> v <=/3 14 &&> v <=3 16 {uwu} r ~> 255 >_< g ~> 214 >_< b ~> 64 >_< {owo}
+                vibe (is_eq u / 48 //) </3 0 &&> v <=/3 18 &&> v <=3 20 {uwu} r ~> 56 >_< g ~> 224 >_< b ~> 255 >_< {owo}
+            {owo}
+
+            tex_put TILE_LOCK_BLUE / u / v / r / g / b // >_<
+            u ~> u +_+ 1 >_<
+        {owo}
+        v ~> v +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ TEX 5: Armored dimensional exit portal frame (energy core animated live!)
+cook bake_tex_exit || ~> d-_-b {uwu}
+    jk d-_-b v ~> 0 >_<
+    doomscroll v <3 64 {uwu}
+        jk d-_-b u ~> 0 >_<
+        doomscroll u <3 64 {uwu}
+            fr d-_-b n ~> (tex_hash u / v / 149 // -_- 128) <>> 4 >_<
+            fr d-_-b du ~> iabs (u -_- 32) // >_<
+            fr d-_-b dv ~> iabs (v -_- 32) // >_<
+            jk d-_-b r ~> 48 +_+ n >_<
+            jk d-_-b g ~> 60 +_+ n >_<
+            jk d-_-b b ~> 68 +_+ n >_<
+            ~//~ Corner hazard chevrons on outer frame
+            vibe du +_+ dv </3 44 {uwu}
+                vibe (((u +_+ v) <>> 2) &> 1) </3 0 {uwu} r ~> 196 >_< g ~> 158 >_< b ~> 34 >_< {owo}
+                vibe (((u +_+ v) <>> 2) &> 1) <=3 0 {uwu} r ~> 28 >_< g ~> 32 >_< b ~> 36 >_< {owo}
+            {owo}
+            ~//~ Beveled inner octagonal portal aperture
+            vibe du <=3 22 &&> dv <=3 22 &&> (du +_+ dv) <=3 34 {uwu}
+                r ~> 22 >_< g ~> 46 >_< b ~> 38 >_<
+                vibe (is_eq du / 22 //) </3 0 ||> (is_eq dv / 22 //) </3 0 {uwu}
+                    r ~> 96 >_< g ~> 132 >_< b ~> 118 >_<
+                {owo}
+            {owo}
+            vibe du <=3 18 &&> dv <=3 18 &&> (du +_+ dv) <=3 28 {uwu}
+                fr d-_-b ring ~> ((du *_* du) +_+ (dv *_* dv)) <>> 4 >_<
+                r ~> 16 +_+ (ring *_* 2) >_< g ~> 168 -_- (ring *_* 3) >_< b ~> 98 +_+ (ring *_* 2) >_<
+            {owo}
+            tex_put TILE_EXIT / u / v / r / g / b // >_<
+            u ~> u +_+ 1 >_<
+        {owo}
+        v ~> v +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ TEX 7: Architectural industrial hazard support pillar (NO flat MS-Paint stripes!)
+~//~ Cast-iron plinth & capital, dark steel edge flanges, chipped weathered warning
+~//~ bands, and a central louvered ventilation bay with rivets & oil grime.
+cook bake_tex_hazard || ~> d-_-b {uwu}
+    jk d-_-b v ~> 0 >_<
+    doomscroll v <3 64 {uwu}
+        jk d-_-b u ~> 0 >_<
+        doomscroll u <3 64 {uwu}
+            fr d-_-b n_lo ~> (tex_noise_smooth u / v / 3 / 163 // -_- 128) <>> 3 >_<
+            fr d-_-b grit ~> (tex_hash u / v / 173 // -_- 128) <>> 3 >_<
+            fr d-_-b wear ~> tex_noise_smooth u / v / 2 / 181 // >_<
+            jk d-_-b r ~> 68 +_+ n_lo +_+ (grit <>> 1) >_<
+            jk d-_-b g ~> 73 +_+ n_lo +_+ (grit <>> 1) >_<
+            jk d-_-b b ~> 82 +_+ n_lo +_+ (grit <>> 1) >_<
+
+            jk d-_-b in_body ~> 0 >_<
+            vibe u <=/3 7 &&> u <=3 56 &&> v <=/3 10 &&> v <=3 53 {uwu} in_body ~> 1 >_< {owo}
+            ~//~ Cast-iron top capital (v 0..9) & bottom plinth (v 54..63) + vertical flanges
+            vibe in_body <=3 0 {uwu}
+                r ~> 48 +_+ (grit <>> 1) >_< g ~> 52 +_+ (grit <>> 1) >_< b ~> 60 +_+ (grit <>> 1) >_<
+                vibe (is_eq u / 1 //) </3 0 ||> (is_eq u / 57 //) </3 0 ||> (is_eq v / 1 //) </3 0 ||> (is_eq v / 55 //) </3 0 {uwu}
+                    r ~> 96 >_< g ~> 102 >_< b ~> 114 >_<
+                {owo}
+                vibe (is_eq u / 0 //) </3 0 ||> (is_eq u / 6 //) </3 0 ||> (is_eq u / 63 //) </3 0 ||> (is_eq v / 9 //) </3 0 ||> (is_eq v / 54 //) </3 0 ||> (is_eq v / 63 //) </3 0 {uwu}
+                    r ~> 22 >_< g ~> 25 >_< b ~> 30 >_<
+                {owo}
+            {owo}
+
+            vibe in_body </3 0 {uwu}
+                ~//~ Two recessed horizontal weathered warning bands (v 11..20 & v 43..52)
+                jk d-_-b is_band ~> 0 >_<
+                vibe (v <=/3 11 &&> v <=3 20) ||> (v <=/3 43 &&> v <=3 52) {uwu} is_band ~> 1 >_< {owo}
+                vibe is_band </3 0 {uwu}
+                    fr d-_-b stripe ~> ((u +_+ v) <>> 3) &> 1 >_<
+                    vibe stripe </3 0 {uwu}
+                        r ~> 194 +_+ n_lo +_+ (grit <>> 1) >_<
+                        g ~> 142 +_+ n_lo +_+ (grit <>> 1) >_<
+                        b ~> 24 +_+ (grit <>> 2) >_<
+                    {owo}
+                    vibe stripe <=3 0 {uwu}
+                        r ~> 29 +_+ (grit <>> 1) >_<
+                        g ~> 32 +_+ (grit <>> 1) >_<
+                        b ~> 37 +_+ (grit <>> 1) >_<
+                    {owo}
+                    ~//~ Realistic chipped paint & bare-metal scratches + oil smudge
+                    vibe wear </3 204 {uwu}
+                        r ~> 88 +_+ grit >_< g ~> 92 +_+ grit >_< b ~> 98 +_+ grit >_<
+                    {owo}
+                    vibe wear <3 48 {uwu}
+                        r ~> (r *_* 2) /_/ 3 >_< g ~> (g *_* 2) /_/ 3 >_< b ~> (b *_* 2) /_/ 3 >_<
+                    {owo}
+                    ~//~ Top shadow overhang & bottom lit bezel inside band recess
+                    vibe (is_eq v / 11 //) </3 0 ||> (is_eq v / 43 //) </3 0 {uwu}
+                        r ~> r <>> 1 >_< g ~> g <>> 1 >_< b ~> b <>> 1 >_<
+                    {owo}
+                    vibe (is_eq v / 20 //) </3 0 ||> (is_eq v / 52 //) </3 0 {uwu}
+                        r ~> r +_+ 24 >_< g ~> g +_+ 22 >_< b ~> b +_+ 18 >_<
+                    {owo}
+                {owo}
+
+                ~//~ Central industrial louvered vent bay (v 21..42)
+                vibe is_band <=3 0 {uwu}
+                    vibe (is_eq v / 21 //) </3 0 ||> (is_eq v / 42 //) </3 0 {uwu}
+                        r ~> 26 >_< g ~> 29 >_< b ~> 34 >_<
+                    {owo}
+                    vibe u <=/3 13 &&> u <=3 50 &&> v <=/3 25 &&> v <=3 38 {uwu}
+                        fr d-_-b slat ~> v %_% 3 >_<
+                        vibe (is_eq slat / 0 //) </3 0 {uwu} r ~> 16 >_< g ~> 19 >_< b ~> 24 >_< {owo}
+                        vibe (is_eq slat / 1 //) </3 0 {uwu} r ~> 94 +_+ (grit <>> 1) >_< g ~> 100 +_+ (grit <>> 1) >_< b ~> 112 +_+ (grit <>> 1) >_< {owo}
+                        vibe (is_eq slat / 2 //) </3 0 {uwu} r ~> 46 >_< g ~> 50 >_< b ~> 58 >_< {owo}
+                        vibe (is_eq u / 13 //) </3 0 ||> (is_eq u / 50 //) </3 0 ||> (is_eq u / 31 //) </3 0 ||> (is_eq u / 32 //) </3 0 {uwu}
+                            r ~> 30 >_< g ~> 34 >_< b ~> 40 >_<
+                        {owo}
+                    {owo}
+                {owo}
+            {owo}
+
+            tex_put TILE_HAZARD / u / v / r / g / b // >_<
+            u ~> u +_+ 1 >_<
+        {owo}
+        v ~> v +_+ 1 >_<
+    {owo}
+    tex_put_rivet TILE_HAZARD / 3 / 4 / 52 / 56 / 64 // >_<
+    tex_put_rivet TILE_HAZARD / 60 / 4 / 52 / 56 / 64 // >_<
+    tex_put_rivet TILE_HAZARD / 3 / 59 / 52 / 56 / 64 // >_<
+    tex_put_rivet TILE_HAZARD / 60 / 59 / 52 / 56 / 64 // >_<
+    tex_put_rivet TILE_HAZARD / 10 / 24 / 72 / 76 / 86 // >_<
+    tex_put_rivet TILE_HAZARD / 53 / 24 / 72 / 76 / 86 // >_<
+    tex_put_rivet TILE_HAZARD / 10 / 39 / 72 / 76 / 86 // >_<
+    tex_put_rivet TILE_HAZARD / 53 / 39 / 72 / 76 / 86 // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ TEX 14: Recessed dark steel door jamb pocket track
+cook bake_tex_door_track || ~> d-_-b {uwu}
+    jk d-_-b v ~> 0 >_<
+    doomscroll v <3 64 {uwu}
+        jk d-_-b u ~> 0 >_<
+        doomscroll u <3 64 {uwu}
+            fr d-_-b n ~> (tex_hash u / v / 191 // -_- 128) <>> 4 >_<
+            jk d-_-b r ~> 46 +_+ n >_<
+            jk d-_-b g ~> 50 +_+ n >_<
+            jk d-_-b b ~> 56 +_+ n >_<
+            vibe u <=/3 22 &&> u <=3 41 {uwu}
+                r ~> 22 >_< g ~> 24 >_< b ~> 28 >_<
+                vibe (is_eq (v &> 3) / 1 //) </3 0 {uwu} r ~> 62 >_< g ~> 66 >_< b ~> 74 >_< {owo}
+            {owo}
+            vibe (is_eq u / 21 //) </3 0 ||> (is_eq u / 42 //) </3 0 {uwu}
+                r ~> 110 >_< g ~> 116 >_< b ~> 126 >_<
+            {owo}
+            tex_put TEX_DOOR_TRACK / u / v / r / g / b // >_<
+            u ~> u +_+ 1 >_<
+        {owo}
+        v ~> v +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Floor & Ceiling 64x64 textures for all 3 sectors (with inset overhead lights!)
+cook bake_floors_and_ceilings || ~> d-_-b {uwu}
+    jk d-_-b v ~> 0 >_<
+    doomscroll v <3 64 {uwu}
+        jk d-_-b u ~> 0 >_<
+        doomscroll u <3 64 {uwu}
+            fr d-_-b n ~> (tex_noise_smooth u / v / 3 / 211 // -_- 128) <>> 3 >_<
+            fr d-_-b g1 ~> (tex_hash u / v / 223 // -_- 128) <>> 4 >_<
+            fr d-_-b du ~> iabs (u -_- 32) // >_<
+            fr d-_-b dv ~> iabs (v -_- 32) // >_<
+            fr d-_-b sub_u ~> u &> 31 >_<
+            fr d-_-b sub_v ~> v &> 31 >_<
+
+            ~//~ TEX 8: E1M1 Hangar diamond-tread steel deck + inset vent grate
+            jk d-_-b r ~> 62 +_+ n +_+ g1 >_<
+            jk d-_-b g ~> 66 +_+ n +_+ g1 >_<
+            jk d-_-b b ~> 74 +_+ n +_+ g1 >_<
+            vibe (is_eq ((u +_+ v) &> 7) / 0 //) </3 0 &&> ((u ^> v) &> 4) </3 0 {uwu}
+                r ~> r +_+ 14 >_< g ~> g +_+ 15 >_< b ~> b +_+ 17 >_<
+            {owo}
+            vibe (is_eq sub_u / 0 //) </3 0 ||> (is_eq sub_v / 0 //) </3 0 {uwu} r ~> 26 >_< g ~> 29 >_< b ~> 34 >_< {owo}
+            vibe (is_eq sub_u / 1 //) </3 0 ||> (is_eq sub_v / 1 //) </3 0 {uwu} r ~> r +_+ 16 >_< g ~> g +_+ 17 >_< b ~> b +_+ 20 >_< {owo}
+            vibe du <=3 10 &&> dv <=3 10 {uwu}
+                r ~> 44 >_< g ~> 48 >_< b ~> 54 >_<
+                vibe (u &> 3) <=3 1 &&> (v &> 3) <=3 1 {uwu} r ~> 16 >_< g ~> 18 >_< b ~> 22 >_< {owo}
+                vibe (is_eq du / 10 //) </3 0 ||> (is_eq dv / 10 //) </3 0 {uwu} r ~> 88 >_< g ~> 92 >_< b ~> 100 >_< {owo}
+            {owo}
+            tex_put TEX_FLOOR_HANGAR / u / v / r / g / b // >_<
+
+            ~//~ TEX 9: E1M1 Hangar coffered I-beam ceiling with fluorescent light fixture
+            r ~> 42 +_+ g1 >_< g ~> 48 +_+ g1 >_< b ~> 58 +_+ g1 >_<
+            vibe u <3 5 ||> u </3 58 ||> v <3 5 ||> v </3 58 {uwu}
+                r ~> 64 +_+ g1 >_< g ~> 70 +_+ g1 >_< b ~> 82 +_+ g1 >_<
+                vibe (is_eq u / 4 //) </3 0 ||> (is_eq u / 59 //) </3 0 ||> (is_eq v / 4 //) </3 0 ||> (is_eq v / 59 //) </3 0 {uwu}
+                    r ~> 22 >_< g ~> 26 >_< b ~> 34 >_<
+                {owo}
+            {owo}
+            vibe (is_eq (u &> 7) / 0 //) </3 0 &&> du </3 12 {uwu} r ~> r -_- 10 >_< g ~> g -_- 10 >_< b ~> b -_- 12 >_< {owo}
+            vibe du <=3 11 &&> dv <=3 7 {uwu}
+                r ~> 26 >_< g ~> 32 >_< b ~> 42 >_<
+                vibe du <=3 8 &&> dv <=3 4 {uwu}
+                    r ~> 214 >_< g ~> 234 >_< b ~> 255 >_<
+                    vibe (is_eq (u &> 3) / 0 //) </3 0 {uwu} r ~> 120 >_< g ~> 142 >_< b ~> 168 >_< {owo}
+                {owo}
+            {owo}
+            tex_put TEX_CEIL_HANGAR / u / v / r / g / b // >_<
+
+            ~//~ TEX 10: E1M2 Toxic Reactor iron walkway grating over glowing sump
+            r ~> 46 +_+ n +_+ g1 >_< g ~> 56 +_+ n +_+ g1 >_< b ~> 50 +_+ n +_+ g1 >_<
+            vibe (u &> 7) <=/3 2 &&> (u &> 7) <=3 5 &&> (v &> 7) <=/3 2 &&> (v &> 7) <=3 5 &&> du <3 22 &&> dv <3 22 {uwu}
+                r ~> 16 >_< g ~> 68 +_+ (n *_* 2) >_< b ~> 34 >_<
+            {owo}
+            vibe (is_eq u / 0 //) </3 0 ||> (is_eq v / 0 //) </3 0 ||> (is_eq du / 22 //) </3 0 ||> (is_eq dv / 22 //) </3 0 {uwu}
+                r ~> 24 >_< g ~> 30 >_< b ~> 26 >_<
+            {owo}
+            tex_put TEX_FLOOR_REACT / u / v / r / g / b // >_<
+
+            ~//~ TEX 11: E1M2 Toxic Reactor damp ceiling + emerald strip light
+            r ~> 32 +_+ g1 >_< g ~> 46 +_+ g1 >_< b ~> 38 +_+ g1 >_<
+            vibe u <3 5 ||> u </3 58 ||> v <3 5 ||> v </3 58 {uwu} r ~> 52 >_< g ~> 64 >_< b ~> 56 >_< {owo}
+            vibe du <=3 13 &&> dv <=3 4 {uwu}
+                r ~> 98 >_< g ~> 246 >_< b ~> 164 >_<
+                vibe (is_eq (u %_% 5) / 0 //) </3 0 {uwu} r ~> 32 >_< g ~> 74 >_< b ~> 50 >_< {owo}
+            {owo}
+            tex_put TEX_CEIL_REACT / u / v / r / g / b // >_<
+
+            ~//~ TEX 12: E1M3 Cyber Sanctum carved obsidian flagstones + bronze-crimson inlay
+            r ~> 52 +_+ n +_+ g1 >_< g ~> 44 +_+ n +_+ g1 >_< b ~> 46 +_+ n +_+ g1 >_<
+            vibe (is_eq sub_u / 0 //) </3 0 ||> (is_eq sub_v / 0 //) </3 0 {uwu} r ~> 20 >_< g ~> 16 >_< b ~> 18 >_< {owo}
+            vibe (is_eq sub_u / 1 //) </3 0 ||> (is_eq sub_v / 1 //) </3 0 {uwu} r ~> r +_+ 18 >_< g ~> g +_+ 14 >_< b ~> b +_+ 14 >_< {owo}
+            vibe (is_eq (du +_+ dv) / 22 //) </3 0 ||> (is_eq (du +_+ dv) / 23 //) </3 0 {uwu}
+                r ~> 128 >_< g ~> 52 >_< b ~> 44 >_<
+            {owo}
+            tex_put TEX_FLOOR_SANCT / u / v / r / g / b // >_<
+
+            ~//~ TEX 13: E1M3 Cyber Sanctum gothic ribbed ceiling + crimson ember vent
+            r ~> 44 +_+ g1 >_< g ~> 26 +_+ g1 >_< b ~> 28 +_+ g1 >_<
+            vibe u <3 6 ||> u </3 57 ||> v <3 6 ||> v </3 57 ||> (is_eq du / dv //) </3 0 {uwu}
+                r ~> 64 >_< g ~> 44 >_< b ~> 46 >_<
+            {owo}
+            vibe du <=3 8 &&> dv <=3 8 {uwu}
+                r ~> 226 >_< g ~> 76 >_< b ~> 38 >_<
+                vibe (is_eq (u &> 3) / 0 //) </3 0 ||> (is_eq (v &> 3) / 0 //) </3 0 {uwu}
+                    r ~> 32 >_< g ~> 18 >_< b ~> 20 >_<
+                {owo}
+            {owo}
+            tex_put TEX_CEIL_SANCT / u / v / r / g / b // >_<
+
+            u ~> u +_+ 1 >_<
+        {owo}
+        v ~> v +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook bake_all_textures || ~> d-_-b {uwu}
+    bake_tex_steel // >_<
+    bake_tex_brick // >_<
+    bake_tex_moss // >_<
+    bake_tex_door // >_<
+    bake_tex_exit // >_<
+    bake_tex_lock_blue // >_<
+    bake_tex_hazard // >_<
+    bake_tex_door_track // >_<
+    bake_floors_and_ceilings // >_<
+    cooked 0 >_<
+{owo}

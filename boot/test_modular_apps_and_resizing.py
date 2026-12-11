@@ -114,6 +114,8 @@ class TestModularAppsAndResizingCdp(unittest.TestCase):
             "apps/volume_popup.ts",
             "apps/network_status.ts",
             "apps/programs_manager.ts",
+            "apps/doom_sfx.ts",
+            "apps/doom_hud.ts",
             "apps/doom.ts",
             "apps/registry.ts",
             "build.py",

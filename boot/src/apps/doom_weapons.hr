@@ -1,0 +1,510 @@
+~//~ ═══════════════════════════════════════════════════════════════════════
+~//~  boot/src/apps/doom_weapons.hr — High-Detail 320x192 Viewmodels & FX
+~//~  Cylindrically shaded twin-barrel combat shotgun (with pump rack & brass
+~//~  shell ejection), tactical pistol, glowing coil plasma rifle, armored
+~//~  gloved hands, starburst muzzle flashes & soft alpha screen vignettes.
+~//~ ═══════════════════════════════════════════════════════════════════════
+
+cook draw_starburst_flash |d-_-b cx, d-_-b cy, d-_-b rad, d-_-b is_plasma, d-_-b seed| ~> d-_-b {uwu}
+    jk d-_-b fy ~> 0 -_- rad >_<
+    doomscroll fy <=3 rad {uwu}
+        jk d-_-b fx ~> 0 -_- rad >_<
+        doomscroll fx <=3 rad {uwu}
+            fr d-_-b ax ~> iabs fx // >_<
+            fr d-_-b ay ~> iabs fy // >_<
+            fr d-_-b d2 ~> (fx *_* fx) +_+ (fy *_* fy) >_<
+            ~//~ Jagged 8-point starburst rays (cardinal + diagonal + noisy spikes)
+            jk d-_-b ray_bonus ~> 0 >_<
+            vibe ax <=3 2 ||> ay <=3 2 ||> iabs (ax -_- ay) // <=3 2 {uwu}
+                ray_bonus ~> (rad *_* rad) <>> 1 >_<
+            {owo}
+            fr d-_-b jit ~> (tex_hash (fx +_+ seed) / (fy -_- seed) / 401 // &> 63) >_<
+            fr d-_-b lim ~> ((rad *_* rad) *_* 3 <>> 2) +_+ ray_bonus -_- (jit *_* 3) >_<
+            vibe d2 <=3 lim {uwu}
+                fr d-_-b inten ~> clamp (255 -_- (safe_div (d2 *_* 255) / (lim +_+ 1) //)) / 18 / 255 // >_<
+                vibe is_plasma </3 0 {uwu}
+                    fr d-_-b pr ~> clamp ((inten -_- 110) *_* 2) / 16 / 240 // >_<
+                    blend_add_px (cx +_+ fx) / (cy +_+ fy) / pr / ((inten *_* 235) <>> 8) / inten // >_<
+                {owo}
+                vibe is_plasma <=3 0 {uwu}
+                    fr d-_-b pg ~> clamp ((inten *_* 225) <>> 8) / 28 / 255 // >_<
+                    fr d-_-b pb ~> clamp ((inten -_- 125) *_* 2) / 0 / 230 // >_<
+                    blend_add_px (cx +_+ fx) / (cy +_+ fy) / inten / pg / pb // >_<
+                {owo}
+            {owo}
+            fx ~> fx +_+ 1 >_<
+        {owo}
+        fy ~> fy +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Draws spinning ejected brass shotgun shell arcing off to the right
+cook draw_brass_shell |d-_-b cx, d-_-b base_y, d-_-b shell_t| ~> d-_-b {uwu}
+    vibe shell_t <=3 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b age ~> 12 -_- shell_t >_<
+    fr d-_-b sx ~> cx +_+ 24 +_+ (age *_* 9) >_<
+    fr d-_-b sy ~> base_y -_- 52 -_- (age *_* 5) +_+ ((age *_* age *_* 3) <>> 2) >_<
+    fr d-_-b vert ~> (age &> 1) >_<
+    jk d-_-b dy ~> 0 -_- 3 >_<
+    doomscroll dy <=3 3 {uwu}
+        jk d-_-b dx ~> 0 -_- 4 >_<
+        doomscroll dx <=3 4 {uwu}
+            jk d-_-b hit ~> 0 >_<
+            jk d-_-b is_brass ~> 0 >_<
+            fr d-_-b adx ~> iabs dx // >_<
+            fr d-_-b ady ~> iabs dy // >_<
+            vibe vert <=3 0 &&> ady <=3 1 &&> adx <=3 4 {uwu}
+                hit ~> 1 >_<
+                vibe dx <=3 (0 -_- 2) {uwu} is_brass ~> 1 >_< {owo}
+            {owo}
+            vibe vert </3 0 &&> adx <=3 1 &&> ady <=3 3 {uwu}
+                hit ~> 1 >_<
+                vibe dy <=/3 2 {uwu} is_brass ~> 1 >_< {owo}
+            {owo}
+            vibe hit </3 0 {uwu}
+                vibe is_brass </3 0 {uwu} put_px (sx +_+ dx) / (sy +_+ dy) / (pack_rgba 242 / 196 / 68 //) // >_< {owo}
+                vibe is_brass <=3 0 {uwu} put_px (sx +_+ dx) / (sy +_+ dy) / (pack_rgba 196 / 34 / 28 //) // >_< {owo}
+            {owo}
+            dx ~> dx +_+ 1 >_<
+        {owo}
+        dy ~> dy +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Weapon 1: Cobalt Tactical Pistol with blued slide, tritium sights & visible gloved hands
+cook draw_vm_pistol |d-_-b cx, d-_-b base_y, d-_-b recoil, d-_-b muzzle, d-_-b ticks| ~> d-_-b {uwu}
+    fr d-_-b top_y ~> base_y -_- 66 -_- (recoil <>> 1) >_<
+    vibe muzzle </3 0 {uwu}
+        draw_starburst_flash cx / (top_y -_- 7) / (13 +_+ (muzzle *_* 4)) / 0 / (ticks *_* 7) // >_<
+    {owo}
+    fr d-_-b flash_lit ~> muzzle *_* 24 >_<
+
+    ~//~ Blued-steel foreshortened slide (y 0..38) + grip (y 38..66)
+    jk d-_-b gy ~> 0 >_<
+    doomscroll gy <3 66 {uwu}
+        jk d-_-b hw ~> 8 +_+ (gy *_* 4 /_/ 36) >_<
+        vibe gy </3 38 {uwu} hw ~> 10 >_< {owo}
+        jk d-_-b gx ~> 0 -_- hw >_<
+        doomscroll gx <=3 hw {uwu}
+            fr d-_-b ax ~> iabs gx // >_<
+            fr d-_-b n ~> (tex_hash (gx +_+ 30) / gy / 419 // &> 7) -_- 4 >_<
+            jk d-_-b r ~> 74 +_+ n >_<
+            jk d-_-b g ~> 84 +_+ n >_<
+            jk d-_-b b ~> 102 +_+ n >_<
+            fr d-_-b flat_w ~> 5 +_+ (gy <>> 4) >_<
+            vibe ax <=3 flat_w &&> gy <=3 36 {uwu}
+                fr d-_-b spec ~> 52 -_- (iabs (gx +_+ 2) // *_* 7) +_+ flash_lit >_<
+                r ~> 96 +_+ spec +_+ n >_< g ~> 108 +_+ spec +_+ n >_< b ~> 128 +_+ spec +_+ n >_<
+            {owo}
+            vibe ax </3 flat_w &&> gy <=3 36 {uwu}
+                r ~> 50 +_+ n >_< g ~> 58 +_+ n >_< b ~> 72 +_+ n >_<
+                vibe gy <=/3 21 &&> gy <=3 34 &&> (gy &> 1) <=3 0 {uwu}
+                    r ~> 22 >_< g ~> 26 >_< b ~> 32 >_<
+                {owo}
+            {owo}
+            vibe recoil </3 1 &&> gx <=/3 1 &&> gx <=3 6 &&> gy <=/3 11 &&> gy <=3 19 {uwu}
+                r ~> 20 >_< g ~> 22 >_< b ~> 26 >_<
+                vibe gy <=/3 14 &&> gy <=3 16 {uwu} r ~> 234 >_< g ~> 184 >_< b ~> 64 >_< {owo}
+            {owo}
+            vibe gy <=3 3 &&> ax <=3 3 {uwu} r ~> 10 >_< g ~> 12 >_< b ~> 16 >_< {owo}
+            vibe (is_eq ax / 0 //) </3 0 &&> gy <=/3 3 &&> gy <=3 5 {uwu} r ~> 140 >_< g ~> 255 >_< b ~> 168 >_< {owo}
+            vibe (is_eq ax / 4 //) </3 0 &&> gy <=/3 31 &&> gy <=3 33 {uwu} r ~> 120 >_< g ~> 255 >_< b ~> 152 >_< {owo}
+            vibe gy </3 36 {uwu}
+                r ~> 38 +_+ (n *_* 2) >_< g ~> 42 +_+ (n *_* 2) >_< b ~> 48 +_+ (n *_* 2) >_<
+                vibe gy <=3 41 &&> ax <=3 2 {uwu} r ~> 128 >_< g ~> 134 >_< b ~> 146 >_< {owo}
+            {owo}
+            vibe (is_eq ax / hw //) </3 0 ||> (is_eq gy / 0 //) </3 0 ||> (is_eq gy / 37 //) </3 0 {uwu}
+                r ~> 12 >_< g ~> 14 >_< b ~> 18 >_<
+            {owo}
+            put_px (cx +_+ gx) / (top_y +_+ gy) / (pack_rgba r / g / b //) // >_<
+            gx ~> gx +_+ 1 >_<
+        {owo}
+        gy ~> gy +_+ 1 >_<
+    {owo}
+
+    ~//~ Sculpted two-handed tactical fingerless gloves wrapping AROUND the grip!
+    gy ~> 34 >_<
+    doomscroll gy <3 70 {uwu}
+        fr d-_-b outer ~> 22 +_+ ((gy -_- 34) *_* 2 /_/ 3) >_<
+        jk d-_-b inner ~> 8 >_<
+        vibe gy <=/3 42 &&> gy <=3 56 {uwu} inner ~> 3 >_< {owo}
+        vibe gy </3 56 {uwu} inner ~> 1 >_< {owo}
+        jk d-_-b gx ~> 0 -_- outer >_<
+        doomscroll gx <=3 outer {uwu}
+            fr d-_-b ax ~> iabs gx // >_<
+            vibe ax <=/3 inner {uwu}
+                fr d-_-b n ~> (tex_hash (gx +_+ 40) / gy / 409 // &> 7) -_- 4 >_<
+                fr d-_-b span_w ~> outer -_- inner +_+ 1 >_<
+                fr d-_-b mid_d ~> iabs ((ax -_- inner) -_- (span_w <>> 1)) // >_<
+                fr d-_-b sh ~> clamp (255 -_- (mid_d *_* 11) +_+ (flash_lit <>> 1)) / 78 / 285 // >_<
+                jk d-_-b r ~> 58 +_+ n >_<
+                jk d-_-b g ~> 64 +_+ n >_<
+                jk d-_-b b ~> 60 +_+ n >_<
+                ~//~ Warm tan thumbs (y 34..42) & wrapped fingers (y 42..53)
+                vibe gy <=3 52 &&> ax <=3 (inner +_+ 10) {uwu}
+                    r ~> 194 +_+ n >_< g ~> 144 +_+ n >_< b ~> 106 +_+ n >_<
+                    vibe (is_eq ((gy -_- 34) %_% 4) / 0 //) </3 0 {uwu}
+                        r ~> 112 >_< g ~> 74 >_< b ~> 52 >_<
+                    {owo}
+                {owo}
+                ~//~ Kevlar knuckle ridge (y 53..57)
+                vibe gy <=/3 53 &&> gy <=3 57 {uwu}
+                    r ~> 96 >_< g ~> 104 >_< b ~> 114 >_<
+                {owo}
+                vibe (is_eq ax / outer //) </3 0 ||> (is_eq ax / inner //) </3 0 ||> (is_eq gy / 34 //) </3 0 {uwu}
+                    r ~> 12 >_< g ~> 14 >_< b ~> 18 >_<
+                {owo}
+                put_px (cx +_+ gx) / (top_y +_+ gy) / (shade_rgba r / g / b / sh //) // >_<
+            {owo}
+            gx ~> gx +_+ 1 >_<
+        {owo}
+        gy ~> gy +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Weapon 2: Heavy Twin-Barrel Combat Pump Shotgun with tubular specular shading,
+~//~ perforated heat shield, carved walnut pump forend, animated rack & brass shell!
+cook draw_vm_shotgun |d-_-b cx, d-_-b base_y, d-_-b fire_cd, d-_-b muzzle, d-_-b ticks| ~> d-_-b {uwu}
+    jk d-_-b pump_off ~> 0 >_<
+    jk d-_-b kick_y ~> 0 >_<
+    vibe fire_cd </3 12 {uwu} kick_y ~> (fire_cd -_- 12) *_* 3 >_< {owo}
+    vibe fire_cd <=/3 4 &&> fire_cd <=3 12 {uwu}
+        fr d-_-b p_dist ~> iabs (fire_cd -_- 8) // >_<
+        pump_off ~> (4 -_- p_dist) *_* 3 >_<
+    {owo}
+    fr d-_-b top_y ~> base_y -_- 74 +_+ kick_y >_<
+
+    ~//~ Explosive multi-ray twin-barrel starburst muzzle flash + wispy gunsmoke
+    vibe muzzle </3 0 {uwu}
+        draw_starburst_flash (cx -_- 7) / (top_y -_- 8) / (20 +_+ (muzzle *_* 5)) / 0 / (ticks *_* 11) // >_<
+        draw_starburst_flash (cx +_+ 7) / (top_y -_- 8) / (18 +_+ (muzzle *_* 5)) / 0 / (ticks *_* 17) // >_<
+    {owo}
+    vibe muzzle <=3 0 &&> fire_cd </3 9 {uwu}
+        fr d-_-b sm_y ~> top_y -_- 10 -_- ((14 -_- fire_cd) *_* 3) >_<
+        jk d-_-b sy ~> 0 -_- 8 >_<
+        doomscroll sy <=3 8 {uwu}
+            jk d-_-b sx ~> 0 -_- 12 >_<
+            doomscroll sx <=3 12 {uwu}
+                vibe (sx *_* sx) +_+ (sy *_* sy *_* 2) <=3 120 &&> ((tex_hash (sx +_+ ticks) / sy / 431 //) </3 120) {uwu}
+                    blend_alpha_px (cx +_+ sx) / (sm_y +_+ sy) / 140 / 144 / 152 / ((fire_cd -_- 9) *_* 14) // >_<
+                {owo}
+                sx ~> sx +_+ 1 >_<
+            {owo}
+            sy ~> sy +_+ 1 >_<
+        {owo}
+    {owo}
+
+    fr d-_-b flash_lit ~> muzzle *_* 28 >_<
+
+    ~//~ Armored gloved forearms supporting receiver & racking walnut forend
+    jk d-_-b gy ~> 34 +_+ pump_off >_<
+    doomscroll gy <3 84 {uwu}
+        fr d-_-b spread ~> 24 +_+ ((gy -_- 30) *_* 5 /_/ 9) >_<
+        jk d-_-b gx ~> 0 -_- spread >_<
+        doomscroll gx <=3 spread {uwu}
+            fr d-_-b ax ~> iabs gx // >_<
+            vibe ax <=/3 (16 +_+ (gy <>> 3)) {uwu}
+                fr d-_-b n ~> (tex_hash (gx +_+ 80) / gy / 439 // &> 7) -_- 4 >_<
+                fr d-_-b edge ~> spread -_- ax >_<
+                fr d-_-b sh ~> clamp (240 -_- (iabs (edge -_- 6) // *_* 14) +_+ (flash_lit <>> 1)) / 70 / 285 // >_<
+                jk d-_-b r ~> 54 +_+ n >_<
+                jk d-_-b g ~> 60 +_+ n >_<
+                jk d-_-b b ~> 56 +_+ n >_<
+                vibe gy <=3 (48 +_+ pump_off) {uwu}
+                    r ~> 158 +_+ n >_< g ~> 116 +_+ n >_< b ~> 86 +_+ n >_<
+                    vibe (is_eq (gy %_% 4) / 0 //) </3 0 {uwu} r ~> 92 >_< g ~> 64 >_< b ~> 46 >_< {owo}
+                {owo}
+                vibe (is_eq edge / 0 //) </3 0 {uwu} r ~> 10 >_< g ~> 12 >_< b ~> 14 >_< {owo}
+                put_px (cx +_+ gx) / (top_y +_+ gy) / (shade_rgba r / g / b / sh //) // >_<
+            {owo}
+            gx ~> gx +_+ 1 >_<
+        {owo}
+        gy ~> gy +_+ 1 >_<
+    {owo}
+
+    ~//~ Twin foreshortened cylindrical gunmetal barrels (y 0..42)
+    gy ~> 0 >_<
+    doomscroll gy <3 43 {uwu}
+        fr d-_-b bsep ~> 7 +_+ (gy *_* 6 /_/ 42) >_<
+        fr d-_-b brad ~> 7 +_+ (gy *_* 5 /_/ 42) >_<
+        fr d-_-b span ~> bsep +_+ brad >_<
+        jk d-_-b gx ~> 0 -_- span >_<
+        doomscroll gx <=3 span {uwu}
+            fr d-_-b dl ~> iabs (gx +_+ bsep) // >_<
+            fr d-_-b dr ~> iabs (gx -_- bsep) // >_<
+            jk d-_-b bd ~> dl >_<
+            jk d-_-b sgn_d ~> gx +_+ bsep >_<
+            vibe dr <3 dl {uwu} bd ~> dr >_< sgn_d ~> gx -_- bsep >_< {owo}
+            vibe bd <=3 brad {uwu}
+                fr d-_-b n ~> (tex_hash (gx +_+ 60) / gy / 443 // &> 7) -_- 4 >_<
+                ~//~ True tubular metallic specular highlight shifted slightly left (-2)
+                fr d-_-b spec_d ~> iabs (sgn_d +_+ 2) // >_<
+                fr d-_-b curve ~> clamp (195 -_- (spec_d *_* 22) +_+ flash_lit) / 28 / 255 // >_<
+                jk d-_-b r ~> (curve *_* 11) <>> 4 >_<
+                jk d-_-b g ~> (curve *_* 12) <>> 4 >_<
+                jk d-_-b b ~> (curve *_* 14) <>> 4 >_<
+                ~//~ Razor chrome glint band
+                vibe spec_d <=3 1 {uwu} r ~> r +_+ 48 >_< g ~> g +_+ 52 >_< b ~> b +_+ 58 >_< {owo}
+                r ~> r +_+ n >_< g ~> g +_+ n >_< b ~> b +_+ n >_<
+                ~//~ Perforated steel heat-shield vent holes (gy 14..32)
+                vibe gy <=/3 14 &&> gy <=3 32 &&> (is_eq (gy %_% 6) / 2 //) </3 0 &&> iabs (bd -_- 3) // <=3 1 {uwu}
+                    r ~> 16 >_< g ~> 18 >_< b ~> 22 >_<
+                {owo}
+                ~//~ Deep black hollow twin muzzles at barrel tip (gy 0..5)
+                vibe gy <=3 5 &&> bd <=3 (brad -_- 2) {uwu}
+                    r ~> 8 +_+ (flash_lit <>> 1) >_< g ~> 8 +_+ (flash_lit <>> 2) >_< b ~> 10 >_<
+                {owo}
+                ~//~ Crisp dark barrel seam & outer silhouette
+                vibe (is_eq bd / brad //) </3 0 ||> (is_eq gx / 0 //) </3 0 ||> (is_eq gy / 0 //) </3 0 {uwu}
+                    r ~> 12 >_< g ~> 14 >_< b ~> 18 >_<
+                {owo}
+                put_px (cx +_+ gx) / (top_y +_+ gy) / (pack_rgba r / g / b //) // >_<
+            {owo}
+            ~//~ Center ventilated rib bridge + golden brass front bead sight
+            vibe iabs gx // <=3 2 &&> gy <=/3 2 {uwu}
+                jk d-_-b rr ~> 66 +_+ (flash_lit <>> 1) >_<
+                jk d-_-b rg ~> 72 +_+ (flash_lit <>> 1) >_<
+                jk d-_-b rb ~> 82 +_+ (flash_lit <>> 1) >_<
+                vibe gy <=/3 2 &&> gy <=3 5 &&> iabs gx // <=3 1 {uwu}
+                    rr ~> 252 >_< rg ~> 208 >_< rb ~> 64 >_<
+                {owo}
+                put_px (cx +_+ gx) / (top_y +_+ gy) / (pack_rgba rr / rg / rb //) // >_<
+            {owo}
+            gx ~> gx +_+ 1 >_<
+        {owo}
+        gy ~> gy +_+ 1 >_<
+    {owo}
+
+    ~//~ Ribbed walnut pump forend (animated by pump_off!) + engraved steel receiver (y 36..80)
+    gy ~> 36 >_<
+    doomscroll gy <3 82 {uwu}
+        fr d-_-b rw ~> 22 +_+ ((gy -_- 36) *_* 11 /_/ 44) >_<
+        jk d-_-b gx ~> 0 -_- rw >_<
+        doomscroll gx <=3 rw {uwu}
+            fr d-_-b ax ~> iabs gx // >_<
+            fr d-_-b grain ~> (tex_hash (gx +_+ 50) / (gy <>> 2) / 457 // &> 15) -_- 8 >_<
+            fr d-_-b cyl ~> clamp (260 -_- (iabs (gx +_+ 6) // *_* 6) +_+ (flash_lit <>> 1)) / 85 / 290 // >_<
+            jk d-_-b r ~> 0 >_<
+            jk d-_-b g ~> 0 >_<
+            jk d-_-b b ~> 0 >_<
+            vibe gy <=3 (52 +_+ pump_off) {uwu}
+                ~//~ Rich carved dark walnut wood forend with horizontal grip grooves
+                r ~> 126 +_+ grain >_< g ~> 68 +_+ (grain <>> 1) >_< b ~> 32 +_+ (grain <>> 2) >_<
+                vibe (is_eq ((gy -_- pump_off) %_% 4) / 0 //) </3 0 {uwu}
+                    r ~> 62 >_< g ~> 32 >_< b ~> 16 >_<
+                {owo}
+                vibe (is_eq ((gy -_- pump_off) %_% 4) / 1 //) </3 0 {uwu}
+                    r ~> r +_+ 24 >_< g ~> g +_+ 14 >_< b ~> b +_+ 8 >_<
+                {owo}
+            {owo}
+            vibe gy </3 (52 +_+ pump_off) {uwu}
+                ~//~ Heavy chamfered steel breech receiver + walnut buttstock at bottom
+                r ~> 78 +_+ (grain <>> 1) >_< g ~> 84 +_+ (grain <>> 1) >_< b ~> 96 +_+ (grain <>> 1) >_<
+                vibe gy <=/3 68 {uwu}
+                    r ~> 112 +_+ grain >_< g ~> 58 +_+ (grain <>> 1) >_< b ~> 28 +_+ (grain <>> 2) >_<
+                {owo}
+                ~//~ Twin hammer studs & breech locking lever
+                vibe gy <=/3 58 &&> gy <=3 63 &&> ax <=3 2 {uwu}
+                    r ~> 158 >_< g ~> 166 >_< b ~> 178 >_<
+                {owo}
+                vibe (is_eq gy / (53 +_+ pump_off) //) </3 0 ||> (is_eq gy / 68 //) </3 0 {uwu}
+                    r ~> 22 >_< g ~> 24 >_< b ~> 28 >_<
+                {owo}
+            {owo}
+            vibe (is_eq ax / rw //) </3 0 ||> (is_eq gy / 36 //) </3 0 {uwu}
+                put_px (cx +_+ gx) / (top_y +_+ gy) / (pack_rgba 12 / 12 / 14 //) // >_<
+            {owo}
+            vibe ax <3 rw &&> gy </3 36 {uwu}
+                put_px (cx +_+ gx) / (top_y +_+ gy) / (shade_rgba r / g / b / cyl //) // >_<
+            {owo}
+            gx ~> gx +_+ 1 >_<
+        {owo}
+        gy ~> gy +_+ 1 >_<
+    {owo}
+    draw_brass_shell cx / base_y / (st_get ST_SHELL_T //) // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Weapon 3: Sculpted Multi-Pod Arc Plasma Rifle with side cooling tubes & gauntlets
+cook draw_vm_plasma |d-_-b cx, d-_-b base_y, d-_-b recoil, d-_-b muzzle, d-_-b ticks| ~> d-_-b {uwu}
+    fr d-_-b top_y ~> base_y -_- 74 +_+ (recoil *_* 2) >_<
+    vibe muzzle </3 0 {uwu}
+        draw_starburst_flash cx / (top_y -_- 7) / (19 +_+ (muzzle *_* 4)) / 1 / (ticks *_* 13) // >_<
+    {owo}
+    fr d-_-b pulse ~> 26 +_+ ((sin_q10 (ticks *_* 180) // *_* 24) <>> 10) +_+ (muzzle *_* 42) >_<
+    jk d-_-b gy ~> 0 >_<
+    doomscroll gy <3 80 {uwu}
+        ~//~ Stepped chunky Quake-II silhouette: forked emitter -> wide side pods -> rear stock
+        jk d-_-b hw ~> 15 +_+ (gy <>> 3) >_<
+        vibe gy <=/3 18 &&> gy <=3 52 {uwu} hw ~> 25 +_+ ((gy -_- 18) <>> 2) >_< {owo}
+        vibe gy </3 52 {uwu} hw ~> 36 +_+ ((gy -_- 52) <>> 1) >_< {owo}
+        jk d-_-b gx ~> 0 -_- hw >_<
+        doomscroll gx <=3 hw {uwu}
+            fr d-_-b ax ~> iabs gx // >_<
+            fr d-_-b n ~> (tex_hash (gx +_+ 90) / gy / 467 // &> 7) -_- 4 >_<
+            fr d-_-b sh ~> clamp (255 -_- (iabs (gx +_+ 8) // *_* 4)) / 82 / 290 // >_<
+            jk d-_-b skip ~> 0 >_<
+            vibe gy <=3 9 &&> ax <=3 6 {uwu} skip ~> 1 >_< {owo}
+            vibe gy <=/3 18 &&> gy <=3 20 &&> ax </3 22 {uwu} skip ~> 1 >_< {owo}
+            vibe skip <=3 0 {uwu}
+                jk d-_-b r ~> 66 +_+ n >_<
+                jk d-_-b g ~> 78 +_+ n >_<
+                jk d-_-b b ~> 102 +_+ n >_<
+                ~//~ Central glowing cyan containment coils (gy 10..48, ax <= 10)
+                vibe gy <=/3 10 &&> gy <=3 48 &&> ax <=3 10 {uwu}
+                    vibe (is_eq (gy %_% 8) / 0 //) </3 0 ||> (is_eq (gy %_% 8) / 1 //) </3 0 {uwu}
+                        r ~> 26 >_< g ~> 34 >_< b ~> 46 >_<
+                    {owo}
+                    vibe (gy %_% 8) </3 1 {uwu}
+                        fr d-_-b cg ~> clamp (218 -_- (ax *_* 13) +_+ pulse) / 76 / 255 // >_<
+                        put_px (cx +_+ gx) / (top_y +_+ gy) / (pack_rgba (clamp (cg -_- 84) / 24 / 248 //) / cg / 255 //) // >_<
+                        skip ~> 2 >_<
+                    {owo}
+                {owo}
+                vibe (is_eq skip / 0 //) </3 0 {uwu}
+                    ~//~ Cylindrical ribbed side power conduits on lateral pods (ax 19..hw-2)
+                    vibe gy <=/3 21 &&> gy <=3 52 &&> ax <=/3 19 {uwu}
+                        fr d-_-b cd ~> iabs (ax -_- 24) // >_<
+                        r ~> 110 -_- (cd *_* 10) >_< g ~> 120 -_- (cd *_* 10) >_< b ~> 138 -_- (cd *_* 10) >_<
+                        vibe (is_eq (gy %_% 4) / 0 //) </3 0 {uwu} r ~> 28 >_< g ~> 32 >_< b ~> 42 >_< {owo}
+                    {owo}
+                    ~//~ Caution yellow-black armor trim strip (gy 44..51, ax 12..18)
+                    vibe gy <=/3 44 &&> gy <=3 51 &&> ax <=/3 12 &&> ax <=3 18 {uwu}
+                        vibe (((gx +_+ gy) <>> 2) &> 1) </3 0 {uwu} r ~> 218 >_< g ~> 168 >_< b ~> 28 >_< {owo}
+                        vibe (((gx +_+ gy) <>> 2) &> 1) <=3 0 {uwu} r ~> 22 >_< g ~> 24 >_< b ~> 30 >_< {owo}
+                    {owo}
+                    ~//~ Armored tactical gauntlets cradling rear stock (gy 53..79, ax >= 24)
+                    vibe gy <=/3 53 &&> ax <=/3 24 {uwu}
+                        r ~> 56 +_+ n >_< g ~> 62 +_+ n >_< b ~> 58 +_+ n >_<
+                        vibe gy <=3 63 &&> ax <=3 31 {uwu}
+                            r ~> 176 +_+ n >_< g ~> 130 +_+ n >_< b ~> 96 +_+ n >_<
+                            vibe (is_eq (gy %_% 4) / 0 //) </3 0 {uwu} r ~> 98 >_< g ~> 66 >_< b ~> 48 >_< {owo}
+                        {owo}
+                    {owo}
+                    ~//~ Rear charge LED bar (gy 56..60, ax <= 8)
+                    vibe gy <=/3 56 &&> gy <=3 60 &&> ax <=3 8 {uwu}
+                        r ~> 54 >_< g ~> 240 >_< b ~> 255 >_<
+                    {owo}
+                    vibe (is_eq ax / 11 //) </3 0 &&> gy <=/3 8 &&> gy <=3 48 {uwu}
+                        r ~> 74 >_< g ~> 188 >_< b ~> 246 >_<
+                    {owo}
+                    vibe (is_eq ax / hw //) </3 0 ||> (is_eq gy / 0 //) </3 0 ||> (is_eq gy / 52 //) </3 0 {uwu}
+                        put_px (cx +_+ gx) / (top_y +_+ gy) / (pack_rgba 10 / 14 / 20 //) // >_<
+                    {owo}
+                    vibe ax <3 hw &&> gy </3 0 &&> (is_eq gy / 52 //) <=3 0 {uwu}
+                        put_px (cx +_+ gx) / (top_y +_+ gy) / (shade_rgba r / g / b / sh //) // >_<
+                    {owo}
+                {owo}
+            {owo}
+            gx ~> gx +_+ 1 >_<
+        {owo}
+        gy ~> gy +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Soft alpha-blended screen edge vignette (pain crimson / pickup gold / blast amber)
+cook draw_screen_vignette |d-_-b vr, d-_-b vg, d-_-b vb, d-_-b strength| ~> d-_-b {uwu}
+    fr d-_-b band ~> 14 >_<
+    jk d-_-b d ~> 0 >_<
+    doomscroll d <3 band {uwu}
+        fr d-_-b a ~> ((band -_- d) *_* strength) /_/ band >_<
+        vibe a </3 3 {uwu}
+            jk d-_-b x ~> d >_<
+            doomscroll x <3 (FB_W -_- d) {uwu}
+                blend_alpha_px x / d / vr / vg / vb / a // >_<
+                blend_alpha_px x / (FB_H -_- 1 -_- d) / vr / vg / vb / a // >_<
+                x ~> x +_+ 1 >_<
+            {owo}
+            jk d-_-b y ~> d +_+ 1 >_<
+            doomscroll y <3 (FB_H -_- 1 -_- d) {uwu}
+                blend_alpha_px d / y / vr / vg / vb / a // >_<
+                blend_alpha_px (FB_W -_- 1 -_- d) / y / vr / vg / vb / a // >_<
+                y ~> y +_+ 1 >_<
+            {owo}
+        {owo}
+        d ~> d +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook draw_weapon_and_fx |d-_-b shake_x, d-_-b shake_y| ~> d-_-b {uwu}
+    fr d-_-b w ~> st_get ST_WEAPON // >_<
+    fr d-_-b bob_p ~> st_get ST_BOB_PHASE // >_<
+    fr d-_-b amp ~> st_get ST_WALK_AMP // >_<
+    fr d-_-b bob_x ~> ((sin_q10 (bob_p <<> 4) // *_* 9 *_* amp) <>> 18) >_<
+    fr d-_-b bob_y ~> ((iabs (cos_q10 (bob_p <<> 4) //) // *_* 8 *_* amp) <>> 18) >_<
+    fr d-_-b sway ~> st_get ST_STRAFE_TILT // >_<
+    fr d-_-b swap_drop ~> st_get ST_SWAP_T // *_* 7 >_<
+    fr d-_-b fire_cd ~> st_get ST_FIRE_CD // >_<
+    fr d-_-b recoil ~> fire_cd >_<
+    fr d-_-b muzzle ~> st_get ST_MUZZLE_T // >_<
+    fr d-_-b ticks ~> st_get ST_TICKS // >_<
+    fr d-_-b cx ~> (FB_W <>> 1) +_+ bob_x +_+ sway +_+ (shake_x <<> 1) >_<
+    fr d-_-b base_y ~> FB_H +_+ bob_y +_+ swap_drop +_+ (shake_y <<> 1) >_<
+
+    vibe (is_eq w / 1 //) </3 0 {uwu}
+        draw_vm_pistol cx / base_y / recoil / muzzle / ticks // >_<
+    {owo}
+    vibe (is_eq w / 2 //) </3 0 {uwu}
+        draw_vm_shotgun cx / base_y / fire_cd / muzzle / ticks // >_<
+    {owo}
+    vibe (is_eq w / 3 //) </3 0 {uwu}
+        draw_vm_plasma cx / base_y / recoil / muzzle / ticks // >_<
+    {owo}
+
+    ~//~ Crisp late-90s tactical dark-outlined crosshair + crimson X hit-confirm
+    vibe (is_eq (st_get ST_MODE //) / MODE_PLAYING //) </3 0 {uwu}
+        fr d-_-b hx ~> FB_W <>> 1 >_<
+        fr d-_-b hy ~> HALF_H >_<
+        fr d-_-b dk ~> pack_rgba 8 / 12 / 18 // >_<
+        fr d-_-b hit_t ~> st_get ST_HIT_T // >_<
+        jk d-_-b cc ~> pack_rgba 224 / 248 / 255 // >_<
+        vibe hit_t </3 0 {uwu} cc ~> pack_rgba 255 / 64 / 56 // >_< {owo}
+        jk d-_-b k ~> 3 >_<
+        doomscroll k <=3 7 {uwu}
+            put_px (hx -_- k) / (hy -_- 1) / dk // >_<
+            put_px (hx -_- k) / (hy +_+ 1) / dk // >_<
+            put_px (hx +_+ k) / (hy -_- 1) / dk // >_<
+            put_px (hx +_+ k) / (hy +_+ 1) / dk // >_<
+            put_px (hx -_- 1) / (hy -_- k) / dk // >_<
+            put_px (hx +_+ 1) / (hy -_- k) / dk // >_<
+            put_px (hx -_- 1) / (hy +_+ k) / dk // >_<
+            put_px (hx +_+ 1) / (hy +_+ k) / dk // >_<
+            put_px (hx -_- k) / hy / cc // >_<
+            put_px (hx +_+ k) / hy / cc // >_<
+            put_px hx / (hy -_- k) / cc // >_<
+            put_px hx / (hy +_+ k) / cc // >_<
+            k ~> k +_+ 1 >_<
+        {owo}
+        put_px hx / hy / cc // >_<
+        vibe hit_t </3 0 {uwu}
+            jk d-_-b d ~> 2 >_<
+            doomscroll d <=3 5 {uwu}
+                put_px (hx -_- d) / (hy -_- d) / cc // >_<
+                put_px (hx +_+ d) / (hy -_- d) / cc // >_<
+                put_px (hx -_- d) / (hy +_+ d) / cc // >_<
+                put_px (hx +_+ d) / (hy +_+ d) / cc // >_<
+                d ~> d +_+ 1 >_<
+            {owo}
+        {owo}
+    {owo}
+
+    ~//~ Soft alpha screen vignettes (pain crimson, pickup gold, barrel blast amber)
+    fr d-_-b pain ~> st_get ST_PAIN_T // >_<
+    fr d-_-b pick ~> st_get ST_PICKUP_T // >_<
+    fr d-_-b boom ~> st_get ST_BOOM_T // >_<
+    vibe pain </3 0 {uwu}
+        draw_screen_vignette 215 / 18 / 22 / (clamp (pain *_* 14) / 24 / 155 //) // >_<
+    {owo}
+    vibe pain <=3 0 &&> boom </3 12 {uwu}
+        draw_screen_vignette 255 / 152 / 36 / ((boom -_- 12) *_* 9) // >_<
+    {owo}
+    vibe pain <=3 0 &&> pick </3 0 {uwu}
+        draw_screen_vignette 248 / 206 / 48 / (pick *_* 12) // >_<
+    {owo}
+    cooked 0 >_<
+{owo}

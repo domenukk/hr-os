@@ -42,11 +42,11 @@ export const OS_SLIDES: readonly OsSlide[] = [
   },
   {
     id: "doom",
-    label: "HR-DOOM (GIF)",
+    label: "DOM (GIF)",
     src: "assets/09_qemu_hr_doom.gif",
-    alt: "Animated capture of HR-DOOM 17.8 KB HR-Lang raycaster running in bare-metal HR-OS",
+    alt: "Animated capture of DOM retro HR-Lang raycaster running in bare-metal HR-OS",
     caption:
-      "Live animated capture of HR-DOOM — a 17.8 KB raycaster written in HR-Lang, compiled to WebAssembly, and running at 14-15 FPS on bare-metal QEMU.",
+      "Live animated capture of DOM — a 320x192 software-rendered 2.5D raycaster written in HR-Lang (textured floors/ceilings, dynamic lights, 3 weapons, 3 levels), compiled to WebAssembly, and running on bare-metal QEMU.",
   },
   {
     id: "acid2",

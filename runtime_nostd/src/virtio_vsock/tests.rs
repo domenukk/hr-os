@@ -603,3 +603,47 @@ fn test_net_resp_multi_frame_reassembly_with_more_flag() {
     assert_eq!(st.net_resp.status, 507);
     assert!(st.net_resp.buf.is_empty());
 }
+
+#[test]
+fn test_vsock_credit_wait_policy_uses_timer_reprobe_and_timeout() {
+    use super::protocol::{
+        evaluate_credit_wait, CreditWaitAction, CREDIT_REPROBE_INTERVAL_TICKS,
+        CREDIT_WAIT_MAX_SPINS, CREDIT_WAIT_TIMEOUT_TICKS,
+    };
+
+    let start = 1_000u64;
+    // Previously 1_000_000 spin iterations timed out in ~15 ms on ARM64; timer-backed wait must continue.
+    assert_eq!(
+        evaluate_credit_wait(start, start, start + 15, 2_000_000),
+        CreditWaitAction::Continue
+    );
+    // At the reprobe cadence (50 ms @ 1000 Hz), emit a fresh CreditRequest + rxq kick.
+    assert_eq!(
+        evaluate_credit_wait(
+            start,
+            start,
+            start + CREDIT_REPROBE_INTERVAL_TICKS,
+            2_500_000
+        ),
+        CreditWaitAction::Reprobe
+    );
+    // After reprobing, wait calmly again until the next interval.
+    assert_eq!(
+        evaluate_credit_wait(
+            start,
+            start + CREDIT_REPROBE_INTERVAL_TICKS,
+            start + CREDIT_REPROBE_INTERVAL_TICKS + 10,
+            3_000_000
+        ),
+        CreditWaitAction::Continue
+    );
+    // Wall-clock deadline and hard spin safety cap both cleanly terminate.
+    assert_eq!(
+        evaluate_credit_wait(start, start, start + CREDIT_WAIT_TIMEOUT_TICKS, 100),
+        CreditWaitAction::Timeout
+    );
+    assert_eq!(
+        evaluate_credit_wait(start, start, start + 1, CREDIT_WAIT_MAX_SPINS),
+        CreditWaitAction::Timeout
+    );
+}

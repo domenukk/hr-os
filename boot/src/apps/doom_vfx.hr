@@ -1,0 +1,370 @@
+~//~ ═══════════════════════════════════════════════════════════════════════
+~//~  boot/src/apps/doom_vfx.hr — 3D Z-Buffered Particles, Fireballs & D-Lights
+~//~  Real colored dynamic point lighting (muzzle flash, barrel blasts, bolts)
+~//~  plus 48 world-space 3D sparks, billowing smoke, fireballs & blood spray.
+~//~ ═══════════════════════════════════════════════════════════════════════
+
+og d-_-b MAX_FX       ~> 48 >_<
+og d-_-b FX_STRIDE    ~> 36 >_<
+og d-_-b FX_SPARK     ~> 1 >_<
+og d-_-b FX_SMOKE     ~> 2 >_<
+og d-_-b FX_FIRE      ~> 3 >_<
+og d-_-b FX_BLOOD     ~> 4 >_<
+og d-_-b FX_PLASMA    ~> 5 >_<
+og d-_-b FX_SLIME     ~> 6 >_<
+
+og d-_-b MAX_DLIGHTS  ~> 6 >_<
+og d-_-b DL_STRIDE    ~> 28 >_<
+
+cook fx_addr |d-_-b idx, d-_-b off| ~> d-_-b {uwu}
+    cooked MEM_FX +_+ (idx *_* FX_STRIDE) +_+ off >_<
+{owo}
+
+cook dl_addr |d-_-b idx, d-_-b off| ~> d-_-b {uwu}
+    cooked MEM_DLIGHT +_+ (idx *_* DL_STRIDE) +_+ off >_<
+{owo}
+
+cook fx_rng || ~> d-_-b {uwu}
+    jk d-_-b s ~> st_get ST_FX_RNG // >_<
+    vibe s <=3 0 &&> s <=/3 0 {uwu} s ~> 987654321 >_< {owo}
+    s ~> s ^> (s <<> 13) >_<
+    s ~> s ^> ((s <>> 17) &> 32767) >_<
+    s ~> s ^> (s <<> 5) >_<
+    s ~> s &> 2147483647 >_<
+    st_set ST_FX_RNG / s // >_<
+    cooked s >_<
+{owo}
+
+cook clear_fx || ~> d-_-b {uwu}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_FX {uwu}
+        hr_memory_write_u32 (fx_addr i / 0 //) / 0 // >_<
+        i ~> i +_+ 1 >_<
+    {owo}
+    st_set ST_BOOM_T / 0 // >_<
+    cooked 0 >_<
+{owo}
+
+cook spawn_fx |d-_-b kind, d-_-b wx, d-_-b wy, d-_-b wz, d-_-b vx, d-_-b vy, d-_-b vz, d-_-b ttl| ~> d-_-b {uwu}
+    jk d-_-b slot ~> 0 -_- 1 >_<
+    jk d-_-b min_ttl ~> 9999 >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_FX {uwu}
+        fr d-_-b act ~> hr_memory_read_u32 (fx_addr i / 0 //) // >_<
+        vibe act <=3 0 {uwu}
+            slot ~> i >_<
+            i ~> MAX_FX >_<
+        {owo}
+        vibe act </3 0 {uwu}
+            fr d-_-b cur_t ~> hr_memory_read_u32 (fx_addr i / 32 //) // >_<
+            vibe cur_t <3 min_ttl {uwu}
+                min_ttl ~> cur_t >_<
+                slot ~> i >_<
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    vibe slot <3 0 {uwu} cooked 0 >_< {owo}
+    hr_memory_write_u32 (fx_addr slot / 0 //) / 1 // >_<
+    hr_memory_write_u32 (fx_addr slot / 4 //) / kind // >_<
+    hr_memory_write_u32 (fx_addr slot / 8 //) / wx // >_<
+    hr_memory_write_u32 (fx_addr slot / 12 //) / wy // >_<
+    hr_memory_write_u32 (fx_addr slot / 16 //) / wz // >_<
+    hr_memory_write_u32 (fx_addr slot / 20 //) / vx // >_<
+    hr_memory_write_u32 (fx_addr slot / 24 //) / vy // >_<
+    hr_memory_write_u32 (fx_addr slot / 28 //) / vz // >_<
+    hr_memory_write_u32 (fx_addr slot / 32 //) / ttl // >_<
+    cooked 1 >_<
+{owo}
+
+~//~ Massive late-90s barrel detonation: layered fireball core, smoke plume & flying sparks
+cook spawn_barrel_explosion |d-_-b bx, d-_-b by| ~> d-_-b {uwu}
+    st_set ST_BOOM_X / bx // >_<
+    st_set ST_BOOM_Y / by // >_<
+    st_set ST_BOOM_T / 22 // >_<
+    ~//~ 6 expanding volumetric fireball puffs
+    jk d-_-b k ~> 0 >_<
+    doomscroll k <3 6 {uwu}
+        fr d-_-b rx ~> ((fx_rng // &> 255) -_- 128) >_<
+        fr d-_-b ry ~> ((fx_rng // &> 255) -_- 128) >_<
+        fr d-_-b rz ~> 160 +_+ (fx_rng // &> 255) >_<
+        spawn_fx FX_FIRE / (bx +_+ rx) / (by +_+ ry) / rz / (rx <>> 3) / (ry <>> 3) / (18 +_+ (k *_* 4)) / (13 +_+ (k *_* 2)) // >_<
+        k ~> k +_+ 1 >_<
+    {owo}
+    ~//~ 7 rising billowing charcoal smoke clouds
+    k ~> 0 >_<
+    doomscroll k <3 7 {uwu}
+        fr d-_-b sx ~> ((fx_rng // &> 255) -_- 128) >_<
+        fr d-_-b sy ~> ((fx_rng // &> 255) -_- 128) >_<
+        spawn_fx FX_SMOKE / (bx +_+ sx) / (by +_+ sy) / (260 +_+ (k *_* 36)) / (sx <>> 4) / (sy <>> 4) / (24 +_+ (fx_rng // &> 15)) / (24 +_+ (k *_* 3)) // >_<
+        k ~> k +_+ 1 >_<
+    {owo}
+    ~//~ 14 high-velocity incandescent shrapnel sparks arcing with gravity
+    k ~> 0 >_<
+    doomscroll k <3 14 {uwu}
+        fr d-_-b ang ~> (k *_* 292) +_+ (fx_rng // &> 127) >_<
+        fr d-_-b spd ~> 48 +_+ (fx_rng // &> 63) >_<
+        fr d-_-b vx ~> (cos_q10 ang // *_* spd) <>> 10 >_<
+        fr d-_-b vy ~> (sin_q10 ang // *_* spd) <>> 10 >_<
+        fr d-_-b vz ~> 44 +_+ (fx_rng // &> 63) >_<
+        spawn_fx FX_SPARK / bx / by / 320 / vx / vy / vz / (12 +_+ (fx_rng // &> 15)) // >_<
+        k ~> k +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook spawn_wall_spark |d-_-b wx, d-_-b wy| ~> d-_-b {uwu}
+    jk d-_-b k ~> 0 >_<
+    doomscroll k <3 3 {uwu}
+        fr d-_-b vx ~> ((fx_rng // &> 63) -_- 32) >_<
+        fr d-_-b vy ~> ((fx_rng // &> 63) -_- 32) >_<
+        fr d-_-b vz ~> 18 +_+ (fx_rng // &> 31) >_<
+        spawn_fx FX_SPARK / wx / wy / (480 +_+ ((fx_rng // &> 63) -_- 32)) / vx / vy / vz / (7 +_+ (fx_rng // &> 7)) // >_<
+        k ~> k +_+ 1 >_<
+    {owo}
+    spawn_fx FX_SMOKE / wx / wy / 490 / 0 / 0 / 12 / 11 // >_<
+    cooked 0 >_<
+{owo}
+
+cook spawn_blood_burst |d-_-b wx, d-_-b wy, d-_-b count, d-_-b metallic| ~> d-_-b {uwu}
+    jk d-_-b fk ~> FX_BLOOD >_<
+    vibe metallic </3 0 {uwu} fk ~> FX_SPARK >_< {owo}
+    jk d-_-b k ~> 0 >_<
+    doomscroll k <3 count {uwu}
+        fr d-_-b vx ~> ((fx_rng // &> 63) -_- 32) >_<
+        fr d-_-b vy ~> ((fx_rng // &> 63) -_- 32) >_<
+        fr d-_-b vz ~> 22 +_+ (fx_rng // &> 47) >_<
+        spawn_fx fk / wx / wy / (460 +_+ ((fx_rng // &> 127) -_- 64)) / vx / vy / vz / (10 +_+ (fx_rng // &> 7)) // >_<
+        k ~> k +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook spawn_proj_burst |d-_-b wx, d-_-b wy, d-_-b pkind| ~> d-_-b {uwu}
+    jk d-_-b fk ~> FX_FIRE >_<
+    vibe (is_eq pkind / 1 //) </3 0 {uwu} fk ~> FX_PLASMA >_< {owo}
+    vibe (is_eq pkind / 2 //) </3 0 {uwu} fk ~> FX_SLIME >_< {owo}
+    jk d-_-b k ~> 0 >_<
+    doomscroll k <3 5 {uwu}
+        fr d-_-b vx ~> ((fx_rng // &> 63) -_- 32) >_<
+        fr d-_-b vy ~> ((fx_rng // &> 63) -_- 32) >_<
+        fr d-_-b vz ~> ((fx_rng // &> 63) -_- 24) >_<
+        spawn_fx fk / wx / wy / 460 / vx / vy / vz / (8 +_+ (fx_rng // &> 7)) // >_<
+        k ~> k +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook update_fx || ~> d-_-b {uwu}
+    fr d-_-b bt ~> st_get ST_BOOM_T // >_<
+    vibe bt </3 0 {uwu} st_set ST_BOOM_T / (bt -_- 1) // >_< {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_FX {uwu}
+        vibe hr_memory_read_u32 (fx_addr i / 0 //) // </3 0 {uwu}
+            fr d-_-b ttl ~> hr_memory_read_u32 (fx_addr i / 32 //) // -_- 1 >_<
+            vibe ttl <=3 0 {uwu}
+                hr_memory_write_u32 (fx_addr i / 0 //) / 0 // >_<
+            {owo}
+            vibe ttl </3 0 {uwu}
+                fr d-_-b kind ~> hr_memory_read_u32 (fx_addr i / 4 //) // >_<
+                fr d-_-b wx ~> (hr_memory_read_u32 (fx_addr i / 8 //) //) +_+ (hr_memory_read_u32 (fx_addr i / 20 //) //) >_<
+                fr d-_-b wy ~> (hr_memory_read_u32 (fx_addr i / 12 //) //) +_+ (hr_memory_read_u32 (fx_addr i / 24 //) //) >_<
+                jk d-_-b vz ~> hr_memory_read_u32 (fx_addr i / 28 //) // >_<
+                jk d-_-b wz ~> hr_memory_read_u32 (fx_addr i / 16 //) // +_+ vz >_<
+                vibe (is_eq kind / FX_SPARK //) </3 0 ||> (is_eq kind / FX_BLOOD //) </3 0 {uwu}
+                    vz ~> vz -_- 9 >_<
+                    vibe wz <3 24 {uwu}
+                        wz ~> 24 >_<
+                        vibe (is_eq kind / FX_SPARK //) </3 0 {uwu} vz ~> (0 -_- vz) <>> 1 >_< {owo}
+                        vibe (is_eq kind / FX_BLOOD //) </3 0 {uwu} vz ~> 0 >_< {owo}
+                    {owo}
+                {owo}
+                vibe (is_eq kind / FX_SMOKE //) </3 0 ||> (is_eq kind / FX_FIRE //) </3 0 {uwu}
+                    vibe wz </3 940 {uwu} wz ~> 940 >_< vz ~> 0 >_< {owo}
+                {owo}
+                hr_memory_write_u32 (fx_addr i / 8 //) / wx // >_<
+                hr_memory_write_u32 (fx_addr i / 12 //) / wy // >_<
+                hr_memory_write_u32 (fx_addr i / 16 //) / wz // >_<
+                hr_memory_write_u32 (fx_addr i / 28 //) / vz // >_<
+                hr_memory_write_u32 (fx_addr i / 32 //) / ttl // >_<
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Gathers up to MAX_DLIGHTS colored dynamic lights for the current frame
+cook gather_dlights || ~> d-_-b {uwu}
+    jk d-_-b cnt ~> 0 >_<
+    fr d-_-b muz ~> st_get ST_MUZZLE_T // >_<
+    vibe muz </3 0 &&> cnt <3 MAX_DLIGHTS {uwu}
+        fr d-_-b w ~> st_get ST_WEAPON // >_<
+        fr d-_-b ang ~> st_get ST_ANGLE // >_<
+        fr d-_-b lx ~> st_get ST_PX // +_+ (cos_q10 ang // <>> 1) >_<
+        fr d-_-b ly ~> st_get ST_PY // +_+ (sin_q10 ang // <>> 1) >_<
+        jk d-_-b lr ~> muz *_* 42 >_<
+        jk d-_-b lg ~> muz *_* 28 >_<
+        jk d-_-b lb ~> muz *_* 10 >_<
+        vibe (is_eq w / 3 //) </3 0 {uwu}
+            lr ~> muz *_* 12 >_< lg ~> muz *_* 44 >_< lb ~> muz *_* 58 >_<
+        {owo}
+        hr_memory_write_u32 (dl_addr cnt / 0 //) / lx // >_<
+        hr_memory_write_u32 (dl_addr cnt / 4 //) / ly // >_<
+        hr_memory_write_u32 (dl_addr cnt / 8 //) / lr // >_<
+        hr_memory_write_u32 (dl_addr cnt / 12 //) / lg // >_<
+        hr_memory_write_u32 (dl_addr cnt / 16 //) / lb // >_<
+        hr_memory_write_u32 (dl_addr cnt / 20 //) / 3600 // >_<
+        cnt ~> cnt +_+ 1 >_<
+    {owo}
+    fr d-_-b bt ~> st_get ST_BOOM_T // >_<
+    vibe bt </3 0 &&> cnt <3 MAX_DLIGHTS {uwu}
+        fr d-_-b flick ~> ((st_get ST_TICKS // *_* 37) &> 31) >_<
+        fr d-_-b pow ~> (bt *_* 10) +_+ flick >_<
+        hr_memory_write_u32 (dl_addr cnt / 0 //) / (st_get ST_BOOM_X //) // >_<
+        hr_memory_write_u32 (dl_addr cnt / 4 //) / (st_get ST_BOOM_Y //) // >_<
+        hr_memory_write_u32 (dl_addr cnt / 8 //) / pow // >_<
+        hr_memory_write_u32 (dl_addr cnt / 12 //) / ((pow *_* 5) <>> 3) // >_<
+        hr_memory_write_u32 (dl_addr cnt / 16 //) / (pow <>> 3) // >_<
+        hr_memory_write_u32 (dl_addr cnt / 20 //) / (2600 +_+ (bt *_* 90)) // >_<
+        cnt ~> cnt +_+ 1 >_<
+    {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_PROJ &&> cnt <3 MAX_DLIGHTS {uwu}
+        vibe hr_memory_read_u32 (proj_addr i / 0 //) // </3 0 {uwu}
+            fr d-_-b pk ~> hr_memory_read_u32 (proj_addr i / 4 //) // >_<
+            jk d-_-b pr ~> 150 >_<
+            jk d-_-b pg ~> 78 >_<
+            jk d-_-b pb ~> 20 >_<
+            vibe (is_eq pk / 1 //) </3 0 {uwu} pr ~> 24 >_< pg ~> 142 >_< pb ~> 190 >_< {owo}
+            vibe (is_eq pk / 2 //) </3 0 {uwu} pr ~> 30 >_< pg ~> 168 >_< pb ~> 72 >_< {owo}
+            hr_memory_write_u32 (dl_addr cnt / 0 //) / (hr_memory_read_u32 (proj_addr i / 8 //) //) // >_<
+            hr_memory_write_u32 (dl_addr cnt / 4 //) / (hr_memory_read_u32 (proj_addr i / 12 //) //) // >_<
+            hr_memory_write_u32 (dl_addr cnt / 8 //) / pr // >_<
+            hr_memory_write_u32 (dl_addr cnt / 12 //) / pg // >_<
+            hr_memory_write_u32 (dl_addr cnt / 16 //) / pb // >_<
+            hr_memory_write_u32 (dl_addr cnt / 20 //) / 2400 // >_<
+            cnt ~> cnt +_+ 1 >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked cnt >_<
+{owo}
+
+~//~ Additive or alpha-blended pixel helpers for glows, smoke, shadows & vignettes
+cook blend_add_px |d-_-b x, d-_-b y, d-_-b ar, d-_-b ag, d-_-b ab| ~> d-_-b {uwu}
+    vibe x <3 0 ||> x <=/3 FB_W ||> y <3 0 ||> y <=/3 FB_H {uwu} cooked 0 >_< {owo}
+    fr d-_-b off ~> MEM_FB +_+ ((y *_* FB_W +_+ x) <<> 2) >_<
+    fr d-_-b dst ~> hr_memory_read_u32 off // >_<
+    fr d-_-b nr ~> (dst &> 255) +_+ ar >_<
+    fr d-_-b ng ~> ((dst <>> 8) &> 255) +_+ ag >_<
+    fr d-_-b nb ~> ((dst <>> 16) &> 255) +_+ ab >_<
+    hr_memory_write_u32 off / (pack_rgba nr / ng / nb //) // >_<
+    cooked 0 >_<
+{owo}
+
+cook blend_alpha_px |d-_-b x, d-_-b y, d-_-b sr, d-_-b sg, d-_-b sb, d-_-b a_q8| ~> d-_-b {uwu}
+    vibe x <3 0 ||> x <=/3 FB_W ||> y <3 0 ||> y <=/3 FB_H {uwu} cooked 0 >_< {owo}
+    fr d-_-b off ~> MEM_FB +_+ ((y *_* FB_W +_+ x) <<> 2) >_<
+    fr d-_-b dst ~> hr_memory_read_u32 off // >_<
+    fr d-_-b inv ~> 256 -_- a_q8 >_<
+    fr d-_-b nr ~> (((dst &> 255) *_* inv) +_+ (sr *_* a_q8)) <>> 8 >_<
+    fr d-_-b ng ~> ((((dst <>> 8) &> 255) *_* inv) +_+ (sg *_* a_q8)) <>> 8 >_<
+    fr d-_-b nb ~> ((((dst <>> 16) &> 255) *_* inv) +_+ (sb *_* a_q8)) <>> 8 >_<
+    hr_memory_write_u32 off / (pack_rgba nr / ng / nb //) // >_<
+    cooked 0 >_<
+{owo}
+
+~//~ Renders all 3D world-space particles & volumetric fireball/smoke puffs with Z-clip
+cook render_fx |d-_-b shake_y| ~> d-_-b {uwu}
+    fr d-_-b px ~> st_get ST_PX // >_<
+    fr d-_-b py ~> st_get ST_PY // >_<
+    fr d-_-b ang ~> st_get ST_ANGLE // >_<
+    fr d-_-b dir_x ~> cos_q10 ang // >_<
+    fr d-_-b dir_y ~> sin_q10 ang // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_FX {uwu}
+        vibe hr_memory_read_u32 (fx_addr i / 0 //) // </3 0 {uwu}
+            fr d-_-b wx ~> hr_memory_read_u32 (fx_addr i / 8 //) // -_- px >_<
+            fr d-_-b wy ~> hr_memory_read_u32 (fx_addr i / 12 //) // -_- py >_<
+            fr d-_-b tz ~> ((wx *_* dir_x) +_+ (wy *_* dir_y)) <>> 10 >_<
+            vibe tz </3 150 {uwu}
+                fr d-_-b tx ~> ((wx *_* (0 -_- dir_y)) +_+ (wy *_* dir_x)) <>> 10 >_<
+                fr d-_-b proj_x ~> safe_div (tx *_* 1024) / 676 // >_<
+                fr d-_-b sx ~> (FB_W <>> 1) +_+ (safe_div (proj_x *_* (FB_W <>> 1)) / tz //) >_<
+                fr d-_-b wz ~> hr_memory_read_u32 (fx_addr i / 16 //) // >_<
+                fr d-_-b floor_y ~> HALF_H +_+ shake_y +_+ (safe_div (FB_H *_* 660) / tz //) >_<
+                fr d-_-b wall_h ~> safe_div (FB_H *_* 1320) / tz // >_<
+                fr d-_-b sy ~> floor_y -_- ((wall_h *_* wz) <>> 10) >_<
+                fr d-_-b kind ~> hr_memory_read_u32 (fx_addr i / 4 //) // >_<
+                fr d-_-b ttl ~> hr_memory_read_u32 (fx_addr i / 32 //) // >_<
+
+                jk d-_-b rad ~> safe_div 2800 / tz // >_<
+                vibe (is_eq kind / FX_FIRE //) </3 0 {uwu}
+                    rad ~> safe_div (22000 +_+ ((20 -_- ttl) *_* 1100)) / tz // >_<
+                {owo}
+                vibe (is_eq kind / FX_SMOKE //) </3 0 {uwu}
+                    rad ~> safe_div (18000 +_+ ((32 -_- ttl) *_* 950)) / tz // >_<
+                {owo}
+                vibe (is_eq kind / FX_PLASMA //) </3 0 ||> (is_eq kind / FX_SLIME //) </3 0 {uwu}
+                    rad ~> safe_div 6500 / tz // >_<
+                {owo}
+                rad ~> clamp rad / 1 / 42 // >_<
+                fr d-_-b x0 ~> clamp (sx -_- rad) / 0 / (FB_W -_- 1) // >_<
+                fr d-_-b x1 ~> clamp (sx +_+ rad +_+ 1) / 0 / FB_W // >_<
+                fr d-_-b y0 ~> clamp (sy -_- rad) / 0 / (FB_H -_- 1) // >_<
+                fr d-_-b y1 ~> clamp (sy +_+ rad +_+ 1) / 0 / FB_H // >_<
+                fr d-_-b r2 ~> rad *_* rad >_<
+
+                jk d-_-b x ~> x0 >_<
+                doomscroll x <3 x1 {uwu}
+                    vibe tz <3 (hr_memory_read_u32 (MEM_ZBUF +_+ (x <<> 2)) //) {uwu}
+                        fr d-_-b dx ~> x -_- sx >_<
+                        jk d-_-b y ~> y0 >_<
+                        doomscroll y <3 y1 {uwu}
+                            fr d-_-b dy ~> y -_- sy >_<
+                            fr d-_-b d2 ~> (dx *_* dx) +_+ (dy *_* dy) >_<
+                            vibe d2 <=3 r2 {uwu}
+                                fr d-_-b jit ~> ((x *_* 19 +_+ y *_* 31 +_+ i *_* 13) &> 15) >_<
+                                vibe (is_eq kind / FX_FIRE //) </3 0 {uwu}
+                                    fr d-_-b core ~> (d2 *_* 256) /_/ (r2 +_+ 1) >_<
+                                    vibe core +_+ (jit *_* 6) <3 260 {uwu}
+                                        jk d-_-b fr_c ~> 255 >_<
+                                        jk d-_-b fg_c ~> clamp (245 -_- core) / 40 / 255 // >_<
+                                        jk d-_-b fb_c ~> clamp (180 -_- (core *_* 2)) / 8 / 220 // >_<
+                                        fr d-_-b fa ~> clamp ((ttl *_* 14) -_- (core <>> 1)) / 24 / 220 // >_<
+                                        blend_add_px x / y / ((fr_c *_* fa) <>> 8) / ((fg_c *_* fa) <>> 8) / ((fb_c *_* fa) <>> 8) // >_<
+                                    {owo}
+                                {owo}
+                                vibe (is_eq kind / FX_SMOKE //) </3 0 {uwu}
+                                    fr d-_-b sc ~> (d2 *_* 256) /_/ (r2 +_+ 1) >_<
+                                    vibe sc +_+ (jit *_* 7) <3 256 {uwu}
+                                        fr d-_-b sh ~> 42 +_+ (jit *_* 2) >_<
+                                        fr d-_-b sa ~> clamp ((ttl *_* 5) -_- (sc <>> 2)) / 12 / 145 // >_<
+                                        blend_alpha_px x / y / sh / sh / (sh +_+ 4) / sa // >_<
+                                    {owo}
+                                {owo}
+                                vibe (is_eq kind / FX_SPARK //) </3 0 {uwu}
+                                    blend_add_px x / y / 255 / (160 +_+ (ttl *_* 4)) / 64 // >_<
+                                {owo}
+                                vibe (is_eq kind / FX_BLOOD //) </3 0 {uwu}
+                                    put_px x / y / (pack_rgba (140 +_+ jit *_* 4) / 14 / 18 //) // >_<
+                                {owo}
+                                vibe (is_eq kind / FX_PLASMA //) </3 0 {uwu}
+                                    blend_add_px x / y / 40 / 185 / 255 // >_<
+                                {owo}
+                                vibe (is_eq kind / FX_SLIME //) </3 0 {uwu}
+                                    blend_add_px x / y / 44 / 215 / 92 // >_<
+                                {owo}
+                            {owo}
+                            y ~> y +_+ 1 >_<
+                        {owo}
+                    {owo}
+                    x ~> x +_+ 1 >_<
+                {owo}
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}

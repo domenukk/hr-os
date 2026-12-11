@@ -52,7 +52,7 @@ clippy:
 # Check Rust formatting across HR-OS workspace, bare-metal crates, fuzz, and Servo port
 [group('workspace')]
 fmt-check:
-    cargo fmt --all -- --check
+    cargo fmt -p hr-os -- --check
     cargo fmt --manifest-path runtime_nostd/Cargo.toml -- --check
     cargo fmt --manifest-path libc_stubs/Cargo.toml -- --check
     cargo fmt --manifest-path libhr_user/Cargo.toml -- --check
@@ -62,7 +62,7 @@ fmt-check:
 # Format all Rust crates in HR-OS
 [group('workspace')]
 fmt:
-    cargo fmt --all
+    cargo fmt -p hr-os
     cargo fmt --manifest-path runtime_nostd/Cargo.toml
     cargo fmt --manifest-path libc_stubs/Cargo.toml
     cargo fmt --manifest-path libhr_user/Cargo.toml

@@ -1,15 +1,17 @@
 ~//~ ═══════════════════════════════════════════════════════════════════════
-~//~  boot/src/apps/doom_engine.hr — HR-DOOM 2.5D Raycasting Engine in HR-Lang
-~//~  Compiles natively via `hr_frontend.wasm` to WebAssembly (2 x 64 KiB pages).
-~//~  Zero JS game logic: DDA raycaster, procedural textures, sliding & locked
-~//~  doors, Z-buffered billboards, 3 weapons, explosive barrels, projectile
-~//~  combat, line-of-sight enemy AI, and 3 playable 16x16 sectors (E1M1..E1M3).
+~//~  boot/src/apps/doom_engine.hr — DOM 2.5D Raycasting Engine in HR-Lang
+~//~  Compiles natively via `hr_frontend.wasm` to WebAssembly (16 x 64 KiB pages).
+~//~  Zero JS game logic: DDA raycaster, procedural 16x16 textures, auto-closing
+~//~  sliding & keycard-locked doors, fog-of-war automap, ray-aligned hitscan,
+~//~  3 weapons + emergency pistol/bash, chain-reaction explosive barrels with
+~//~  knockback & camera shake, 4 distinct enemy classes incl. Cyber-Baron boss,
+~//~  and 3 distinct non-box looping sectors (E1M1..E1M3).
 ~//~ ═══════════════════════════════════════════════════════════════════════
 
-~//~ ── Screen & Fixed-Point Constants ──────────────────────────────────────
-og d-_-b FB_W            ~> 160 >_<
-og d-_-b FB_H            ~> 96 >_<
-og d-_-b HALF_H          ~> 48 >_<
+~//~ ── Screen & Fixed-Point Constants (VGA-class 320x192 software renderer) ─
+og d-_-b FB_W            ~> 320 >_<
+og d-_-b FB_H            ~> 192 >_<
+og d-_-b HALF_H          ~> 96 >_<
 og d-_-b MAP_SIZE        ~> 16 >_<
 og d-_-b Q10_ONE         ~> 1024 >_<
 og d-_-b Q10_HALF        ~> 512 >_<
@@ -17,10 +19,10 @@ og d-_-b PLAYER_RADIUS   ~> 220 >_<
 og d-_-b ENEMY_RADIUS    ~> 240 >_<
 og d-_-b MAX_ENEMIES     ~> 16 >_<
 og d-_-b MAX_ITEMS       ~> 16 >_<
-og d-_-b MAX_PROJ        ~> 8 >_<
+og d-_-b MAX_PROJ        ~> 12 >_<
 og d-_-b MAX_LEVELS      ~> 3 >_<
 
-~//~ ── Linear Memory Map (fits inside 128 KiB = 2 WebAssembly pages) ───────
+~//~ ── Linear Memory Map (inside 16 x 64 KiB = 1 MiB grown Wasm memory) ────
 og d-_-b MEM_SIN         ~> 4096 >_<
 og d-_-b MEM_MAP         ~> 6144 >_<
 og d-_-b MEM_DOOR        ~> 7168 >_<
@@ -28,8 +30,14 @@ og d-_-b MEM_STATE       ~> 8192 >_<
 og d-_-b MEM_ENEMIES     ~> 9216 >_<
 og d-_-b MEM_ITEMS       ~> 10240 >_<
 og d-_-b MEM_PROJ        ~> 11264 >_<
-og d-_-b MEM_ZBUF        ~> 12288 >_<
-og d-_-b MEM_FB          ~> 16384 >_<
+og d-_-b MEM_SEEN        ~> 13312 >_<
+og d-_-b MEM_ZBUF        ~> 16384 >_<
+og d-_-b MEM_FX          ~> 20480 >_<
+og d-_-b MEM_DLIGHT      ~> 24576 >_<
+og d-_-b MEM_TEX         ~> 32768 >_<
+og d-_-b MEM_YTOP        ~> 294912 >_<
+og d-_-b MEM_YBOT        ~> 296960 >_<
+og d-_-b MEM_FB          ~> 327680 >_<
 
 ~//~ ── State Offsets (relative to MEM_STATE) ───────────────────────────────
 og d-_-b ST_PX           ~> 0 >_<
@@ -61,6 +69,17 @@ og d-_-b ST_MSG_T        ~> 100 >_<
 og d-_-b ST_RNG          ~> 104 >_<
 og d-_-b ST_WALK_AMP     ~> 108 >_<
 og d-_-b ST_GOD          ~> 112 >_<
+og d-_-b ST_AGGRO_ARMED  ~> 116 >_<
+og d-_-b ST_SHAKE_T      ~> 120 >_<
+og d-_-b ST_LVL_TICKS    ~> 124 >_<
+og d-_-b ST_STRAFE_TILT  ~> 128 >_<
+og d-_-b ST_SWAP_T       ~> 132 >_<
+og d-_-b ST_SHELL_T      ~> 136 >_<
+og d-_-b ST_BOOM_X       ~> 140 >_<
+og d-_-b ST_BOOM_Y       ~> 144 >_<
+og d-_-b ST_BOOM_T       ~> 148 >_<
+og d-_-b ST_TEX_BAKED    ~> 152 >_<
+og d-_-b ST_FX_RNG       ~> 156 >_<
 
 ~//~ ── Tile Codes ──────────────────────────────────────────────────────────
 og d-_-b TILE_EMPTY      ~> 0 >_<
@@ -84,6 +103,7 @@ og d-_-b EN_IMP          ~> 1 >_<
 og d-_-b EN_TROOPER      ~> 2 >_<
 og d-_-b EN_BARON        ~> 3 >_<
 og d-_-b EN_BARREL       ~> 4 >_<
+og d-_-b EN_BOSS         ~> 5 >_<
 
 og d-_-b AI_IDLE         ~> 0 >_<
 og d-_-b AI_CHASE        ~> 1 >_<
@@ -206,7 +226,7 @@ cook pack_rgba |d-_-b r, d-_-b g, d-_-b b| ~> d-_-b {uwu}
 {owo}
 
 cook shade_rgba |d-_-b r, d-_-b g, d-_-b b, d-_-b lum_q8| ~> d-_-b {uwu}
-    fr d-_-b l ~> clamp lum_q8 / 22 / 310 // >_<
+    fr d-_-b l ~> clamp lum_q8 / 20 / 310 // >_<
     cooked pack_rgba ((r *_* l) <>> 8) / ((g *_* l) <>> 8) / ((b *_* l) <>> 8) // >_<
 {owo}
 
@@ -253,7 +273,7 @@ cook cos_q10 |d-_-b ang_q4| ~> d-_-b {uwu}
     cooked sin_q10 (ang_q4 +_+ 1024) // >_<
 {owo}
 
-~//~ ── Map & Door Accessors ────────────────────────────────────────────────
+~//~ ── Map, Fog-of-War & Door Accessors ────────────────────────────────────
 cook map_get |d-_-b tx, d-_-b ty| ~> d-_-b {uwu}
     vibe tx <3 0 ||> tx <=/3 MAP_SIZE ||> ty <3 0 ||> ty <=/3 MAP_SIZE {uwu}
         cooked TILE_STEEL >_<
@@ -266,6 +286,14 @@ cook map_set |d-_-b tx, d-_-b ty, d-_-b tile| ~> d-_-b {uwu}
         cooked 0 >_<
     {owo}
     hr_memory_write_u32 (MEM_MAP +_+ ((ty *_* MAP_SIZE +_+ tx) <<> 2)) / tile // >_<
+    cooked 0 >_<
+{owo}
+
+cook seen_set |d-_-b tx, d-_-b ty, d-_-b val| ~> d-_-b {uwu}
+    vibe tx <3 0 ||> tx <=/3 MAP_SIZE ||> ty <3 0 ||> ty <=/3 MAP_SIZE {uwu}
+        cooked 0 >_<
+    {owo}
+    hr_memory_write_u32 (MEM_SEEN +_+ ((ty *_* MAP_SIZE +_+ tx) <<> 2)) / val // >_<
     cooked 0 >_<
 {owo}
 
@@ -334,7 +362,6 @@ cook can_stand_world |d-_-b x, d-_-b y, d-_-b rad| ~> d-_-b {uwu}
 {owo}
 
 cook set_row |d-_-b ty, d-_-b a, d-_-b b, d-_-b c, d-_-b d, d-_-b e, d-_-b f, d-_-b g, d-_-b h| ~> d-_-b {uwu}
-    ~//~ Packs 2 tiles per arg: low nibble = even col, high nibble = odd col
     map_set 0 / ty / (a &> 15) // >_<
     map_set 1 / ty / ((a <>> 4) &> 15) // >_<
     map_set 2 / ty / (b &> 15) // >_<
@@ -361,9 +388,10 @@ cook en_addr |d-_-b idx, d-_-b off| ~> d-_-b {uwu}
 
 cook spawn_enemy |d-_-b idx, d-_-b kind, d-_-b tx, d-_-b ty| ~> d-_-b {uwu}
     jk d-_-b hp ~> 40 >_<
-    vibe (is_eq kind / EN_TROOPER //) </3 0 {uwu} hp ~> 55 >_< {owo}
-    vibe (is_eq kind / EN_BARON //) </3 0 {uwu} hp ~> 140 >_< {owo}
-    vibe (is_eq kind / EN_BARREL //) </3 0 {uwu} hp ~> 20 >_< {owo}
+    vibe (is_eq kind / EN_TROOPER //) </3 0 {uwu} hp ~> 58 >_< {owo}
+    vibe (is_eq kind / EN_BARON //) </3 0 {uwu} hp ~> 135 >_< {owo}
+    vibe (is_eq kind / EN_BARREL //) </3 0 {uwu} hp ~> 18 >_< {owo}
+    vibe (is_eq kind / EN_BOSS //) </3 0 {uwu} hp ~> 280 >_< {owo}
     hr_memory_write_u32 (en_addr idx / 0 //) / 1 // >_<
     hr_memory_write_u32 (en_addr idx / 4 //) / kind // >_<
     hr_memory_write_u32 (en_addr idx / 8 //) / ((tx <<> 10) +_+ Q10_HALF) // >_<
@@ -398,12 +426,13 @@ cook proj_addr |d-_-b idx, d-_-b off| ~> d-_-b {uwu}
     cooked MEM_PROJ +_+ (idx *_* 32) +_+ off >_<
 {owo}
 
-cook spawn_proj |d-_-b from_player, d-_-b x, d-_-b y, d-_-b vx, d-_-b vy, d-_-b dmg| ~> d-_-b {uwu}
+cook spawn_proj |d-_-b kind, d-_-b x, d-_-b y, d-_-b vx, d-_-b vy, d-_-b dmg| ~> d-_-b {uwu}
+    ~//~ kind: 0=imp/trooper fireball, 1=player plasma, 2=baron/boss heavy orb
     jk d-_-b i ~> 0 >_<
     doomscroll i <3 MAX_PROJ {uwu}
         vibe hr_memory_read_u32 (proj_addr i / 0 //) // <=3 0 {uwu}
             hr_memory_write_u32 (proj_addr i / 0 //) / 1 // >_<
-            hr_memory_write_u32 (proj_addr i / 4 //) / from_player // >_<
+            hr_memory_write_u32 (proj_addr i / 4 //) / kind // >_<
             hr_memory_write_u32 (proj_addr i / 8 //) / x // >_<
             hr_memory_write_u32 (proj_addr i / 12 //) / y // >_<
             hr_memory_write_u32 (proj_addr i / 16 //) / vx // >_<
@@ -421,6 +450,7 @@ cook clear_entities || ~> d-_-b {uwu}
     jk d-_-b i ~> 0 >_<
     doomscroll i <3 256 {uwu}
         hr_memory_write_u32 (MEM_DOOR +_+ (i <<> 2)) / 0 // >_<
+        hr_memory_write_u32 (MEM_SEEN +_+ (i <<> 2)) / 0 // >_<
         i ~> i +_+ 1 >_<
     {owo}
     i ~> 0 >_<
@@ -441,143 +471,13 @@ cook clear_entities || ~> d-_-b {uwu}
     st_set ST_KILLS / 0 // >_<
     st_set ST_TOTAL_EN / 0 // >_<
     st_set ST_KEYS / 0 // >_<
+    st_set ST_AGGRO_ARMED / 0 // >_<
+    st_set ST_SHAKE_T / 0 // >_<
+    st_set ST_LVL_TICKS / 0 // >_<
     cooked 0 >_<
 {owo}
 
-~//~ ── 3 Complete Solvable 16x16 Multi-Room Sectors (E1M1..E1M3) ───────────
-cook load_level_map |d-_-b lvl| ~> d-_-b {uwu}
-    clear_entities // >_<
-    jk d-_-b lv ~> lvl %_% MAX_LEVELS >_<
-    st_set ST_LEVEL / lv // >_<
-
-    vibe (is_eq lv / 0 //) </3 0 {uwu}
-        ~//~ E1M1: Cobalt Hangar (Steel, Crimson Armory, Blue Keycard Vault, Exit)
-        set_row  0 / 17 / 17 / 17 / 17 / 17 / 17 / 17 / 17 // >_<
-        set_row  1 /  1 /  0 /  0 / 16 /  0 /  0 /  0 / 16 // >_<
-        set_row  2 /  1 /  0 /  0 /  0 /  0 /  7 /  0 / 16 // >_<
-        set_row  3 /  1 /  0 /  0 /  0 /  0 /  0 /  0 / 16 // >_<
-        set_row  4 /  1 /  0 /  0 / 16 /  0 /  0 /  0 / 16 // >_<
-        set_row  5 / 17 / 17 / 20 / 17 / 17 / 20 / 17 / 17 // >_<
-        set_row  6 /  2 /  0 /  0 /  0 /  0 /  0 /  0 / 32 // >_<
-        set_row  7 /  2 /  0 /  7 /  0 /  0 /  7 /  0 / 32 // >_<
-        set_row  8 /  2 /  0 /  0 /  0 /  0 /  0 /  0 / 32 // >_<
-        set_row  9 / 34 / 34 / 34 / 36 / 34 / 34 / 38 / 34 // >_<
-        set_row 10 /  3 /  0 /  0 /  0 / 48 /  0 /  0 / 48 // >_<
-        set_row 11 /  3 /  0 /  0 /  0 / 48 /  0 /  0 / 48 // >_<
-        set_row 12 /  3 /  0 /  7 /  0 / 48 /  0 /  0 / 80 // >_<
-        set_row 13 /  3 /  0 /  0 /  0 / 48 /  0 /  0 / 48 // >_<
-        set_row 14 /  3 /  0 /  0 /  0 / 48 /  0 /  0 / 48 // >_<
-        set_row 15 / 51 / 51 / 51 / 51 / 51 / 51 / 51 / 51 // >_<
-
-        st_set ST_PX / ((2 <<> 10) +_+ Q10_HALF) // >_<
-        st_set ST_PY / ((2 <<> 10) +_+ Q10_HALF) // >_<
-        st_set ST_ANGLE / 64 // >_<
-
-        spawn_enemy 0 / EN_IMP     /  6 /  2 // >_<
-        spawn_enemy 1 / EN_BARREL  /  8 /  3 // >_<
-        spawn_enemy 2 / EN_TROOPER / 12 /  2 // >_<
-        spawn_enemy 3 / EN_IMP     /  3 /  7 // >_<
-        spawn_enemy 4 / EN_TROOPER /  8 /  7 // >_<
-        spawn_enemy 5 / EN_BARREL  /  9 /  7 // >_<
-        spawn_enemy 6 / EN_IMP     / 13 /  7 // >_<
-        spawn_enemy 7 / EN_TROOPER /  2 / 12 // >_<
-        spawn_enemy 8 / EN_BARON   / 12 / 12 // >_<
-
-        spawn_item 0 / IT_SHOTGUN  /  4 /  3 /  8 // >_<
-        spawn_item 1 / IT_SHELLS   / 13 /  4 /  8 // >_<
-        spawn_item 2 / IT_MEDKIT   /  2 /  8 / 25 // >_<
-        spawn_item 3 / IT_ARMOR    / 13 /  6 / 25 // >_<
-        spawn_item 4 / IT_BLUE_KEY /  2 / 14 /  1 // >_<
-        spawn_item 5 / IT_PLASMA   /  7 / 13 / 20 // >_<
-        spawn_item 6 / IT_MEDKIT   / 11 / 14 / 30 // >_<
-        cooked 0 >_<
-    {owo}
-
-    vibe (is_eq lv / 1 //) </3 0 {uwu}
-        ~//~ E1M2: Toxic Reactor (Symmetric Bio-Core + Blue Key East Wing + Exit)
-        set_row  0 / 51 / 51 / 51 / 51 / 51 / 51 / 51 / 51 // >_<
-        set_row  1 /  3 /  0 /  0 /  0 /  0 /  0 /  0 / 48 // >_<
-        set_row  2 /  3 /  0 /  7 /  0 /  0 /  7 /  0 / 48 // >_<
-        set_row  3 /  3 /  0 /  0 /  0 /  0 /  0 /  0 / 48 // >_<
-        set_row  4 / 51 / 52 / 51 / 51 / 51 / 51 / 52 / 51 // >_<
-        set_row  5 /  1 /  0 /  0 /  0 /  0 /  0 /  0 / 16 // >_<
-        set_row  6 /  1 /  0 / 17 /  0 /  0 / 17 /  0 / 16 // >_<
-        set_row  7 /  1 /  0 /  0 /  0 /  0 /  0 /  0 / 16 // >_<
-        set_row  8 /  1 /  0 / 17 /  0 /  0 / 17 /  0 / 16 // >_<
-        set_row  9 /  1 /  0 /  0 /  0 /  0 /  0 /  0 / 16 // >_<
-        set_row 10 / 34 / 34 / 36 / 34 / 34 / 38 / 34 / 34 // >_<
-        set_row 11 /  2 /  0 /  0 / 32 /  0 /  0 /  0 / 32 // >_<
-        set_row 12 /  2 /  0 /  0 / 32 /  0 /  7 /  0 / 80 // >_<
-        set_row 13 /  2 /  0 /  0 / 32 /  0 /  0 /  0 / 32 // >_<
-        set_row 14 /  2 /  0 /  0 / 32 /  0 /  0 /  0 / 32 // >_<
-        set_row 15 / 34 / 34 / 34 / 34 / 34 / 34 / 34 / 34 // >_<
-
-        st_set ST_PX / ((2 <<> 10) +_+ Q10_HALF) // >_<
-        st_set ST_PY / ((1 <<> 10) +_+ Q10_HALF) // >_<
-        st_set ST_ANGLE / 0 // >_<
-
-        spawn_enemy 0 / EN_TROOPER /  9 /  1 // >_<
-        spawn_enemy 1 / EN_TROOPER / 13 /  2 // >_<
-        spawn_enemy 2 / EN_IMP     /  3 /  7 // >_<
-        spawn_enemy 3 / EN_BARREL  /  7 /  7 // >_<
-        spawn_enemy 4 / EN_IMP     / 12 /  7 // >_<
-        spawn_enemy 5 / EN_TROOPER /  8 /  9 // >_<
-        spawn_enemy 6 / EN_BARON   /  3 / 13 // >_<
-        spawn_enemy 7 / EN_BARREL  /  4 / 13 // >_<
-        spawn_enemy 8 / EN_BARON   / 12 / 13 // >_<
-
-        spawn_item 0 / IT_SHOTGUN  /  5 /  1 /  8 // >_<
-        spawn_item 1 / IT_MEDKIT   /  2 /  6 / 25 // >_<
-        spawn_item 2 / IT_CELLS    / 13 /  6 / 24 // >_<
-        spawn_item 3 / IT_ARMOR    /  8 /  5 / 30 // >_<
-        spawn_item 4 / IT_BLUE_KEY /  2 / 14 /  1 // >_<
-        spawn_item 5 / IT_MEDKIT   / 10 / 14 / 30 // >_<
-        spawn_item 6 / IT_SHELLS   /  6 /  3 / 10 // >_<
-        cooked 0 >_<
-    {owo}
-
-    ~//~ E1M3: Cyber Sanctum (Final Boss Arena)
-    set_row  0 / 34 / 34 / 34 / 34 / 34 / 34 / 34 / 34 // >_<
-    set_row  1 /  2 /  0 /  0 /  0 /  0 /  0 /  0 / 32 // >_<
-    set_row  2 /  2 /  0 /  7 /  0 /  0 /  7 /  0 / 32 // >_<
-    set_row  3 /  2 /  0 /  0 /  0 /  0 /  0 /  0 / 32 // >_<
-    set_row  4 / 34 / 34 / 34 / 36 / 34 / 34 / 34 / 34 // >_<
-    set_row  5 /  2 /  0 /  0 /  0 /  0 /  0 /  0 / 32 // >_<
-    set_row  6 /  2 /  0 /  7 /  0 /  0 /  7 /  0 / 32 // >_<
-    set_row  7 /  2 /  0 /  0 /  0 /  0 /  0 /  0 / 32 // >_<
-    set_row  8 /  2 /  0 /  0 /  0 /  0 /  0 /  0 / 32 // >_<
-    set_row  9 /  2 /  0 /  7 /  0 /  0 /  7 /  0 / 32 // >_<
-    set_row 10 /  2 /  0 /  0 /  0 /  0 /  0 /  0 / 32 // >_<
-    set_row 11 / 34 / 34 / 34 / 38 / 34 / 34 / 34 / 34 // >_<
-    set_row 12 /  1 /  0 /  0 /  0 /  0 /  0 /  0 / 16 // >_<
-    set_row 13 /  1 /  0 /  0 /  0 /  0 /  0 /  0 / 16 // >_<
-    set_row 14 /  1 /  0 /  0 /  0 /  0 /  0 /  0 / 80 // >_<
-    set_row 15 / 17 / 17 / 17 / 17 / 17 / 17 / 17 / 17 // >_<
-
-    st_set ST_PX / ((6 <<> 10) +_+ Q10_HALF) // >_<
-    st_set ST_PY / ((1 <<> 10) +_+ Q10_HALF) // >_<
-    st_set ST_ANGLE / 1024 // >_<
-
-    spawn_enemy 0 / EN_IMP     /  3 /  2 // >_<
-    spawn_enemy 1 / EN_IMP     / 12 /  2 // >_<
-    spawn_enemy 2 / EN_TROOPER /  3 /  7 // >_<
-    spawn_enemy 3 / EN_TROOPER / 12 /  7 // >_<
-    spawn_enemy 4 / EN_BARREL  /  6 /  7 // >_<
-    spawn_enemy 5 / EN_BARREL  /  9 /  7 // >_<
-    spawn_enemy 6 / EN_BARON   /  7 /  8 // >_<
-    spawn_enemy 7 / EN_BARON   /  8 / 13 // >_<
-
-    spawn_item 0 / IT_ARMOR    /  2 /  3 / 40 // >_<
-    spawn_item 1 / IT_SHELLS   / 13 /  3 / 12 // >_<
-    spawn_item 2 / IT_CELLS    /  2 /  8 / 30 // >_<
-    spawn_item 3 / IT_MEDKIT   / 13 /  8 / 35 // >_<
-    spawn_item 4 / IT_BLUE_KEY /  7 / 10 /  1 // >_<
-    spawn_item 5 / IT_MEDKIT   /  3 / 13 / 35 // >_<
-    spawn_item 6 / IT_PLASMA   /  6 /  3 / 24 // >_<
-    cooked 0 >_<
-{owo}
-
-~//~ ── Line-of-Sight Wall Raycheck ─────────────────────────────────────────
+~//~ ── Line-of-Sight & Fog-of-War ──────────────────────────────────────────
 cook doom_has_los |d-_-b x0, d-_-b y0, d-_-b x1, d-_-b y1| ~> d-_-b {uwu}
     fr d-_-b dx ~> x1 -_- x0 >_<
     fr d-_-b dy ~> y1 -_- y0 >_<
@@ -585,8 +485,8 @@ cook doom_has_los |d-_-b x0, d-_-b y0, d-_-b x1, d-_-b y1| ~> d-_-b {uwu}
     fr d-_-b ady ~> iabs dy // >_<
     jk d-_-b steps ~> adx >_<
     vibe ady </3 steps {uwu} steps ~> ady >_< {owo}
-    steps ~> (steps <>> 8) +_+ 2 >_<
-    vibe steps </3 48 {uwu} steps ~> 48 >_< {owo}
+    steps ~> (steps <>> 7) +_+ 2 >_<
+    vibe steps </3 64 {uwu} steps ~> 64 >_< {owo}
     jk d-_-b i ~> 1 >_<
     doomscroll i <3 steps {uwu}
         fr d-_-b sx ~> x0 +_+ (safe_div (dx *_* i) / steps //) >_<
@@ -599,7 +499,92 @@ cook doom_has_los |d-_-b x0, d-_-b y0, d-_-b x1, d-_-b y1| ~> d-_-b {uwu}
     cooked 1 >_<
 {owo}
 
-~//~ ── Player & Enemy Damage / Barrel Chain Explosions ─────────────────────
+cook tile_has_los |d-_-b x0, d-_-b y0, d-_-b tx, d-_-b ty| ~> d-_-b {uwu}
+    fr d-_-b x1 ~> (tx <<> 10) +_+ Q10_HALF >_<
+    fr d-_-b y1 ~> (ty <<> 10) +_+ Q10_HALF >_<
+    fr d-_-b dx ~> x1 -_- x0 >_<
+    fr d-_-b dy ~> y1 -_- y0 >_<
+    fr d-_-b adx ~> iabs dx // >_<
+    fr d-_-b ady ~> iabs dy // >_<
+    jk d-_-b steps ~> adx >_<
+    vibe ady </3 steps {uwu} steps ~> ady >_< {owo}
+    steps ~> (steps <>> 7) +_+ 2 >_<
+    vibe steps </3 48 {uwu} steps ~> 48 >_< {owo}
+    jk d-_-b i ~> 1 >_<
+    doomscroll i <3 steps {uwu}
+        fr d-_-b stx ~> (x0 +_+ (safe_div (dx *_* i) / steps //)) <>> 10 >_<
+        fr d-_-b sty ~> (y0 +_+ (safe_div (dy *_* i) / steps //)) <>> 10 >_<
+        vibe ((is_eq stx / tx //) </3 0 &&> (is_eq sty / ty //) </3 0) {uwu}
+            cooked 1 >_<
+        {owo}
+        vibe tile_is_solid stx / sty // </3 0 {uwu}
+            cooked 0 >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+cook update_fog_of_war || ~> d-_-b {uwu}
+    fr d-_-b px ~> st_get ST_PX // >_<
+    fr d-_-b py ~> st_get ST_PY // >_<
+    fr d-_-b ptx ~> px <>> 10 >_<
+    fr d-_-b pty ~> py <>> 10 >_<
+    ~//~ Demote currently-visible (2) tiles to explored (1)
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 256 {uwu}
+        vibe (is_eq (hr_memory_read_u32 (MEM_SEEN +_+ (i <<> 2)) //) / 2 //) </3 0 {uwu}
+            hr_memory_write_u32 (MEM_SEEN +_+ (i <<> 2)) / 1 // >_<
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    ~//~ Mark all tiles within 6 tiles radius that have LOS (including solid walls & doors!)
+    jk d-_-b ty ~> pty -_- 6 >_<
+    doomscroll ty <=3 (pty +_+ 6) {uwu}
+        vibe ty <=/3 0 &&> ty <3 MAP_SIZE {uwu}
+            jk d-_-b tx ~> ptx -_- 6 >_<
+            doomscroll tx <=3 (ptx +_+ 6) {uwu}
+                vibe tx <=/3 0 &&> tx <3 MAP_SIZE {uwu}
+                    fr d-_-b dtx ~> iabs (tx -_- ptx) // >_<
+                    fr d-_-b dty ~> iabs (ty -_- pty) // >_<
+                    vibe dtx <=3 1 &&> dty <=3 1 {uwu}
+                        seen_set tx / ty / 2 // >_<
+                    {owo}
+                    vibe dtx </3 1 ||> dty </3 1 {uwu}
+                        vibe (dtx +_+ dty) <=3 9 {uwu}
+                            vibe tile_has_los px / py / tx / ty // </3 0 {uwu}
+                                seen_set tx / ty / 2 // >_<
+                            {owo}
+                        {owo}
+                    {owo}
+                {owo}
+                tx ~> tx +_+ 1 >_<
+            {owo}
+        {owo}
+        ty ~> ty +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ ── Player & Enemy Damage / Knockback / Barrel Chain Explosions ──────────
+cook apply_knockback |d-_-b idx, d-_-b sx, d-_-b sy, d-_-b force| ~> d-_-b {uwu}
+    fr d-_-b ex ~> hr_memory_read_u32 (en_addr idx / 8 //) // >_<
+    fr d-_-b ey ~> hr_memory_read_u32 (en_addr idx / 12 //) // >_<
+    fr d-_-b dx ~> ex -_- sx >_<
+    fr d-_-b dy ~> ey -_- sy >_<
+    fr d-_-b md ~> mdist dx / dy // >_<
+    vibe md <=3 0 {uwu} cooked 0 >_< {owo}
+    fr d-_-b nx ~> ex +_+ (safe_div (dx *_* force) / md //) >_<
+    fr d-_-b ny ~> ey +_+ (safe_div (dy *_* force) / md //) >_<
+    vibe can_stand nx / ey / ENEMY_RADIUS // </3 0 {uwu}
+        hr_memory_write_u32 (en_addr idx / 8 //) / nx // >_<
+    {owo}
+    vibe can_stand (hr_memory_read_u32 (en_addr idx / 8 //) //) / ny / ENEMY_RADIUS // </3 0 {uwu}
+        hr_memory_write_u32 (en_addr idx / 12 //) / ny // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
 cook hurt_player |d-_-b dmg| ~> d-_-b {uwu}
     vibe st_get ST_GOD // </3 0 {uwu} cooked 0 >_< {owo}
     vibe is_eq (st_get ST_MODE //) / MODE_PLAYING // <=3 0 {uwu} cooked 0 >_< {owo}
@@ -615,26 +600,35 @@ cook hurt_player |d-_-b dmg| ~> d-_-b {uwu}
     st_set ST_ARMOR / armor // >_<
     st_set ST_HP / hp // >_<
     st_set ST_PAIN_T / 12 // >_<
+    st_set ST_SHAKE_T / 8 // >_<
     sfx_emit SFX_HURT // >_<
     cooked 0 >_<
 {owo}
 
-cook damage_enemy |d-_-b idx, d-_-b dmg| ~> d-_-b {uwu}
+cook damage_enemy |d-_-b idx, d-_-b dmg, d-_-b src_x, d-_-b src_y, d-_-b kb| ~> d-_-b {uwu}
     vibe hr_memory_read_u32 (en_addr idx / 0 //) // <=3 0 {uwu} cooked 0 >_< {owo}
     fr d-_-b st ~> hr_memory_read_u32 (en_addr idx / 24 //) // >_<
     vibe (is_eq st / AI_DEAD //) </3 0 {uwu} cooked 0 >_< {owo}
     fr d-_-b kind ~> hr_memory_read_u32 (en_addr idx / 4 //) // >_<
     jk d-_-b hp ~> hr_memory_read_u32 (en_addr idx / 16 //) // -_- dmg >_<
-    st_set ST_HIT_T / 6 // >_<
+    st_set ST_HIT_T / 7 // >_<
+    vibe kb </3 0 &&> (is_eq kind / EN_BARREL //) <=3 0 {uwu}
+        jk d-_-b eff_kb ~> kb >_<
+        vibe (is_eq kind / EN_BOSS //) </3 0 {uwu} eff_kb ~> kb <>> 2 >_< {owo}
+        apply_knockback idx / src_x / src_y / eff_kb // >_<
+    {owo}
     vibe hp <=3 0 {uwu}
         hr_memory_write_u32 (en_addr idx / 16 //) / 0 // >_<
         hr_memory_write_u32 (en_addr idx / 24 //) / AI_DEAD // >_<
-        hr_memory_write_u32 (en_addr idx / 28 //) / 14 // >_<
+        hr_memory_write_u32 (en_addr idx / 28 //) / 16 // >_<
         vibe (is_eq kind / EN_BARREL //) </3 0 {uwu}
-            ~//~ Barrel splash blast radius (2.2 tiles)
+            ~//~ Explosive barrel chain detonation + fireball VFX + camera shake!
             fr d-_-b bx ~> hr_memory_read_u32 (en_addr idx / 8 //) // >_<
             fr d-_-b by ~> hr_memory_read_u32 (en_addr idx / 12 //) // >_<
+            spawn_barrel_explosion bx / by // >_<
             sfx_emit SFX_BOOM // >_<
+            st_set ST_SHAKE_T / 12 // >_<
+            st_set ST_MUZZLE_T / 6 // >_<
             set_msg 10 / 60 // >_<
             jk d-_-b j ~> 0 >_<
             doomscroll j <3 MAX_ENEMIES {uwu}
@@ -645,8 +639,8 @@ cook damage_enemy |d-_-b idx, d-_-b dmg| ~> d-_-b {uwu}
                         fr d-_-b jx ~> hr_memory_read_u32 (en_addr j / 8 //) // >_<
                         fr d-_-b jy ~> hr_memory_read_u32 (en_addr j / 12 //) // >_<
                         fr d-_-b md ~> mdist (jx -_- bx) / (jy -_- by) // >_<
-                        vibe md <3 2400 &&> (doom_has_los bx / by / jx / jy //) </3 0 {uwu}
-                            damage_enemy j / 75 // >_<
+                        vibe md <3 2500 &&> (doom_has_los bx / by / jx / jy //) </3 0 {uwu}
+                            damage_enemy j / 90 / bx / by / 210 // >_<
                         {owo}
                     {owo}
                 {owo}
@@ -655,8 +649,8 @@ cook damage_enemy |d-_-b idx, d-_-b dmg| ~> d-_-b {uwu}
             fr d-_-b ppx ~> st_get ST_PX // >_<
             fr d-_-b ppy ~> st_get ST_PY // >_<
             fr d-_-b pmd ~> mdist (ppx -_- bx) / (ppy -_- by) // >_<
-            vibe pmd <3 2000 &&> (doom_has_los bx / by / ppx / ppy //) </3 0 {uwu}
-                hurt_player 22 // >_<
+            vibe pmd <3 1900 &&> (doom_has_los bx / by / ppx / ppy //) </3 0 {uwu}
+                hurt_player 24 // >_<
             {owo}
             cooked 1 >_<
         {owo}
@@ -664,25 +658,50 @@ cook damage_enemy |d-_-b idx, d-_-b dmg| ~> d-_-b {uwu}
         jk d-_-b pts ~> 100 >_<
         vibe (is_eq kind / EN_TROOPER //) </3 0 {uwu} pts ~> 150 >_< {owo}
         vibe (is_eq kind / EN_BARON //) </3 0 {uwu} pts ~> 400 >_< {owo}
+        vibe (is_eq kind / EN_BOSS //) </3 0 {uwu}
+            pts ~> 1200 >_<
+            st_set ST_SHAKE_T / 14 // >_<
+            set_msg 13 / 90 // >_<
+        {owo}
         st_set ST_SCORE / (st_get ST_SCORE // +_+ pts) // >_<
+        spawn_blood_burst (hr_memory_read_u32 (en_addr idx / 8 //) //) / (hr_memory_read_u32 (en_addr idx / 12 //) //) / 7 / (is_eq kind / EN_BOSS //) // >_<
         sfx_emit SFX_ENEMY_DIE // >_<
         cooked 1 >_<
     {owo}
     hr_memory_write_u32 (en_addr idx / 16 //) / hp // >_<
-    hr_memory_write_u32 (en_addr idx / 24 //) / AI_PAIN // >_<
-    hr_memory_write_u32 (en_addr idx / 28 //) / 6 // >_<
+    spawn_blood_burst (hr_memory_read_u32 (en_addr idx / 8 //) //) / (hr_memory_read_u32 (en_addr idx / 12 //) //) / 3 / (is_eq kind / EN_BARREL //) // >_<
+    ~//~ Boss resists every-shot stun so it stays threatening!
+    vibe (is_eq kind / EN_BOSS //) <=3 0 ||> (rng_next // &> 3) <=3 0 {uwu}
+        hr_memory_write_u32 (en_addr idx / 24 //) / AI_PAIN // >_<
+        hr_memory_write_u32 (en_addr idx / 28 //) / 5 // >_<
+    {owo}
     sfx_emit SFX_HIT // >_<
     cooked 1 >_<
 {owo}
 
-~//~ ── Weapon Firing (Hitscan Pistol/Shotgun + Plasma Projectile) ──────────
-cook fire_hitscan_ray |d-_-b ray_ang, d-_-b dmg| ~> d-_-b {uwu}
+~//~ ── Ray-Aligned Hitscan Occlusion (Zero Corner-Clip Shots) ───────────────
+cook trace_wall_dist |d-_-b px, d-_-b py, d-_-b dir_x, d-_-b dir_y| ~> d-_-b {uwu}
+    jk d-_-b d ~> 128 >_<
+    doomscroll d <3 14000 {uwu}
+        fr d-_-b sx ~> px +_+ ((dir_x *_* d) <>> 10) >_<
+        fr d-_-b sy ~> py +_+ ((dir_y *_* d) <>> 10) >_<
+        vibe tile_is_solid (sx <>> 10) / (sy <>> 10) // </3 0 {uwu}
+            cooked d >_<
+        {owo}
+        d ~> d +_+ 128 >_<
+    {owo}
+    cooked 14000 >_<
+{owo}
+
+cook fire_hitscan_ray |d-_-b ray_ang, d-_-b dmg, d-_-b kb, d-_-b max_range| ~> d-_-b {uwu}
     fr d-_-b px ~> st_get ST_PX // >_<
     fr d-_-b py ~> st_get ST_PY // >_<
     fr d-_-b dir_x ~> cos_q10 ray_ang // >_<
     fr d-_-b dir_y ~> sin_q10 ray_ang // >_<
+    jk d-_-b wall_d ~> trace_wall_dist px / py / dir_x / dir_y // >_<
+    vibe max_range <3 wall_d {uwu} wall_d ~> max_range >_< {owo}
     jk d-_-b best_i ~> 0 -_- 1 >_<
-    jk d-_-b best_d ~> 999999 >_<
+    jk d-_-b best_d ~> wall_d >_<
     jk d-_-b i ~> 0 >_<
     doomscroll i <3 MAX_ENEMIES {uwu}
         vibe hr_memory_read_u32 (en_addr i / 0 //) // </3 0 {uwu}
@@ -692,7 +711,7 @@ cook fire_hitscan_ray |d-_-b ray_ang, d-_-b dmg| ~> d-_-b {uwu}
                 fr d-_-b ey ~> hr_memory_read_u32 (en_addr i / 12 //) // -_- py >_<
                 fr d-_-b fwd ~> ((ex *_* dir_x) +_+ (ey *_* dir_y)) <>> 10 >_<
                 fr d-_-b side ~> iabs (((ex *_* (0 -_- dir_y)) +_+ (ey *_* dir_x)) <>> 10) // >_<
-                vibe fwd </3 16 &&> fwd <3 best_d &&> side <3 380 {uwu}
+                vibe fwd </3 16 &&> fwd <3 best_d &&> side <3 340 {uwu}
                     vibe doom_has_los px / py / (ex +_+ px) / (ey +_+ py) // </3 0 {uwu}
                         best_d ~> fwd >_<
                         best_i ~> i >_<
@@ -703,8 +722,12 @@ cook fire_hitscan_ray |d-_-b ray_ang, d-_-b dmg| ~> d-_-b {uwu}
         i ~> i +_+ 1 >_<
     {owo}
     vibe best_i <=/3 0 {uwu}
-        damage_enemy best_i / dmg // >_<
+        damage_enemy best_i / dmg / px / py / kb // >_<
         cooked 1 >_<
+    {owo}
+    vibe wall_d <3 max_range {uwu}
+        fr d-_-b hit_d ~> clamp (wall_d -_- 96) / 64 / max_range // >_<
+        spawn_wall_spark (px +_+ ((dir_x *_* hit_d) <>> 10)) / (py +_+ ((dir_y *_* hit_d) <>> 10)) // >_<
     {owo}
     cooked 0 >_<
 {owo}
@@ -723,14 +746,16 @@ cook try_fire_weapon || ~> d-_-b {uwu}
         {owo}
         vibe sh </3 0 {uwu}
             st_set ST_AMMO_SHELLS / (sh -_- 1) // >_<
-            st_set ST_FIRE_CD / 18 // >_<
-            st_set ST_MUZZLE_T / 5 // >_<
+            st_set ST_FIRE_CD / 17 // >_<
+            st_set ST_MUZZLE_T / 4 // >_<
+            st_set ST_SHAKE_T / 5 // >_<
+            st_set ST_SHELL_T / 12 // >_<
             sfx_emit SFX_SHOTGUN // >_<
-            fire_hitscan_ray (ang -_- 110) / 14 // >_<
-            fire_hitscan_ray (ang -_- 55) / 14 // >_<
-            fire_hitscan_ray ang / 16 // >_<
-            fire_hitscan_ray (ang +_+ 55) / 14 // >_<
-            fire_hitscan_ray (ang +_+ 110) / 14 // >_<
+            fire_hitscan_ray (ang -_- 150) / 14 / 95 / 5600 // >_<
+            fire_hitscan_ray (ang -_- 75) / 15 / 110 / 6400 // >_<
+            fire_hitscan_ray ang / 18 / 130 / 7200 // >_<
+            fire_hitscan_ray (ang +_+ 75) / 15 / 110 / 6400 // >_<
+            fire_hitscan_ray (ang +_+ 150) / 14 / 95 / 5600 // >_<
             cooked 1 >_<
         {owo}
     {owo}
@@ -744,37 +769,35 @@ cook try_fire_weapon || ~> d-_-b {uwu}
         {owo}
         vibe cl </3 0 {uwu}
             st_set ST_AMMO_CELLS / (cl -_- 1) // >_<
-            st_set ST_FIRE_CD / 7 // >_<
-            st_set ST_MUZZLE_T / 3 // >_<
+            st_set ST_FIRE_CD / 6 // >_<
+            st_set ST_MUZZLE_T / 2 // >_<
+            st_set ST_SHAKE_T / 2 // >_<
             sfx_emit SFX_PLASMA // >_<
-            fr d-_-b vx ~> (cos_q10 ang // *_* 280) <>> 10 >_<
-            fr d-_-b vy ~> (sin_q10 ang // *_* 280) <>> 10 >_<
-            spawn_proj 1 / (st_get ST_PX // +_+ vx) / (st_get ST_PY // +_+ vy) / vx / vy / 28 // >_<
+            fr d-_-b vx ~> (cos_q10 ang // *_* 320) <>> 10 >_<
+            fr d-_-b vy ~> (sin_q10 ang // *_* 320) <>> 10 >_<
+            fr d-_-b sx ~> st_get ST_PX // +_+ ((vx *_* 3) <>> 1) >_<
+            fr d-_-b sy ~> st_get ST_PY // +_+ ((vy *_* 3) <>> 1) >_<
+            spawn_proj 1 / sx / sy / vx / vy / 28 // >_<
             cooked 1 >_<
         {owo}
     {owo}
 
-    ~//~ Default Weapon 1: Cobalt Pistol (always keeps emergency reserve or uses bullets)
+    ~//~ Default Weapon 1: Cobalt Pistol (pinpoint sidearm with infinite emergency reserve)
     jk d-_-b bullets ~> st_get ST_AMMO_PISTOL // >_<
     vibe bullets </3 0 {uwu}
         st_set ST_AMMO_PISTOL / (bullets -_- 1) // >_<
     {owo}
-    st_set ST_FIRE_CD / 9 // >_<
+    st_set ST_FIRE_CD / 8 // >_<
     st_set ST_MUZZLE_T / 3 // >_<
+    st_set ST_SHAKE_T / 2 // >_<
     sfx_emit SFX_PISTOL // >_<
-    fire_hitscan_ray ang / 18 // >_<
+    fire_hitscan_ray ang / 19 / 70 / 12500 // >_<
     cooked 1 >_<
 {owo}
 
-~//~ ── Doors, Pickups, Projectiles & Enemy AI Update ───────────────────────
-cook try_use_ahead || ~> d-_-b {uwu}
-    fr d-_-b px ~> st_get ST_PX // >_<
-    fr d-_-b py ~> st_get ST_PY // >_<
-    fr d-_-b ang ~> st_get ST_ANGLE // >_<
-    fr d-_-b tx ~> (px +_+ (cos_q10 ang //)) <>> 10 >_<
-    fr d-_-b ty ~> (py +_+ (sin_q10 ang //)) <>> 10 >_<
+~//~ ── Multi-Point [E] Use, Safe Auto-Closing Doors & Pickups ───────────────
+cook try_use_tile |d-_-b tx, d-_-b ty| ~> d-_-b {uwu}
     fr d-_-b t ~> map_get tx / ty // >_<
-
     vibe (is_eq t / TILE_EXIT //) </3 0 {uwu}
         sfx_emit SFX_EXIT // >_<
         st_set ST_SCORE / (st_get ST_SCORE // +_+ 500) // >_<
@@ -787,22 +810,26 @@ cook try_use_ahead || ~> d-_-b {uwu}
         {owo}
         cooked 1 >_<
     {owo}
-
     vibe (is_eq t / TILE_DOOR //) </3 0 {uwu}
         fr d-_-b ds0 ~> door_get_state tx / ty // >_<
-        vibe (is_eq ds0 / 0 //) </3 0 {uwu}
-            door_set tx / ty / 4 / 1 / 0 // >_<
+        vibe (is_eq ds0 / 0 //) </3 0 ||> (is_eq ds0 / 3 //) </3 0 {uwu}
+            fr d-_-b cur_o ~> door_get_open tx / ty // >_<
+            jk d-_-b start_o ~> cur_o >_<
+            vibe start_o <3 4 {uwu} start_o ~> 4 >_< {owo}
+            door_set tx / ty / start_o / 1 / 0 // >_<
             sfx_emit SFX_DOOR // >_<
             set_msg 9 / 40 // >_<
         {owo}
         cooked 1 >_<
     {owo}
-
     vibe (is_eq t / TILE_LOCK_BLUE //) </3 0 {uwu}
         vibe (st_get ST_KEYS // &> 1) </3 0 {uwu}
             fr d-_-b ds0 ~> door_get_state tx / ty // >_<
-        vibe (is_eq ds0 / 0 //) </3 0 {uwu}
-                door_set tx / ty / 4 / 1 / 0 // >_<
+            vibe (is_eq ds0 / 0 //) </3 0 ||> (is_eq ds0 / 3 //) </3 0 {uwu}
+                fr d-_-b cur_o ~> door_get_open tx / ty // >_<
+                jk d-_-b start_o ~> cur_o >_<
+                vibe start_o <3 4 {uwu} start_o ~> 4 >_< {owo}
+                door_set tx / ty / start_o / 1 / 0 // >_<
                 sfx_emit SFX_DOOR // >_<
                 set_msg 9 / 40 // >_<
             {owo}
@@ -810,33 +837,98 @@ cook try_use_ahead || ~> d-_-b {uwu}
         {owo}
         sfx_emit SFX_LOCKED // >_<
         set_msg 8 / 60 // >_<
-        cooked 0 >_<
+        cooked 1 >_<
     {owo}
     cooked 0 >_<
 {owo}
 
+cook try_use_ahead || ~> d-_-b {uwu}
+    fr d-_-b px ~> st_get ST_PX // >_<
+    fr d-_-b py ~> st_get ST_PY // >_<
+    fr d-_-b ang ~> st_get ST_ANGLE // >_<
+    fr d-_-b dx ~> cos_q10 ang // >_<
+    fr d-_-b dy ~> sin_q10 ang // >_<
+    ~//~ Probe 0.50, 0.82, 1.15, and 1.52 tiles ahead so oblique or distant presses register smoothly
+    fr d-_-b tx0 ~> (px +_+ ((dx *_* 512) <>> 10)) <>> 10 >_<
+    fr d-_-b ty0 ~> (py +_+ ((dy *_* 512) <>> 10)) <>> 10 >_<
+    vibe try_use_tile tx0 / ty0 // </3 0 {uwu} cooked 1 >_< {owo}
+    fr d-_-b tx1 ~> (px +_+ ((dx *_* 840) <>> 10)) <>> 10 >_<
+    fr d-_-b ty1 ~> (py +_+ ((dy *_* 840) <>> 10)) <>> 10 >_<
+    vibe try_use_tile tx1 / ty1 // </3 0 {uwu} cooked 1 >_< {owo}
+    fr d-_-b tx2 ~> (px +_+ ((dx *_* 1180) <>> 10)) <>> 10 >_<
+    fr d-_-b ty2 ~> (py +_+ ((dy *_* 1180) <>> 10)) <>> 10 >_<
+    vibe try_use_tile tx2 / ty2 // </3 0 {uwu} cooked 1 >_< {owo}
+    fr d-_-b tx3 ~> (px +_+ ((dx *_* 1560) <>> 10)) <>> 10 >_<
+    fr d-_-b ty3 ~> (py +_+ ((dy *_* 1560) <>> 10)) <>> 10 >_<
+    cooked try_use_tile tx3 / ty3 // >_<
+{owo}
+
+cook doorway_is_clear |d-_-b tx, d-_-b ty| ~> d-_-b {uwu}
+    fr d-_-b cx ~> (tx <<> 10) +_+ Q10_HALF >_<
+    fr d-_-b cy ~> (ty <<> 10) +_+ Q10_HALF >_<
+    fr d-_-b px ~> st_get ST_PX // >_<
+    fr d-_-b py ~> st_get ST_PY // >_<
+    vibe iabs (px -_- cx) // <3 760 &&> iabs (py -_- cy) // <3 760 {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_ENEMIES {uwu}
+        vibe hr_memory_read_u32 (en_addr i / 0 //) // </3 0 {uwu}
+            vibe (is_eq (hr_memory_read_u32 (en_addr i / 24 //) //) / AI_DEAD //) <=3 0 {uwu}
+                fr d-_-b ex ~> hr_memory_read_u32 (en_addr i / 8 //) // >_<
+                fr d-_-b ey ~> hr_memory_read_u32 (en_addr i / 12 //) // >_<
+                vibe iabs (ex -_- cx) // <3 760 &&> iabs (ey -_- cy) // <3 760 {uwu}
+                    cooked 0 >_<
+                {owo}
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
 cook update_doors || ~> d-_-b {uwu}
+    jk d-_-b flipped ~> 0 >_<
     jk d-_-b ty ~> 0 >_<
     doomscroll ty <3 MAP_SIZE {uwu}
         jk d-_-b tx ~> 0 >_<
         doomscroll tx <3 MAP_SIZE {uwu}
             fr d-_-b raw ~> hr_memory_read_u32 (MEM_DOOR +_+ ((ty *_* MAP_SIZE +_+ tx) <<> 2)) // >_<
             vibe raw </3 0 {uwu}
-                jk d-_-b open_q8 ~> raw &> 511 >_<
+                fr d-_-b prev_open ~> raw &> 511 >_<
+                jk d-_-b open_q8 ~> prev_open >_<
                 jk d-_-b ds ~> (raw <>> 12) &> 7 >_<
                 jk d-_-b hold_t ~> (raw <>> 16) &> 511 >_<
                 vibe (is_eq ds / 1 //) </3 0 {uwu}
-                    open_q8 ~> open_q8 +_+ 16 >_<
+                    open_q8 ~> open_q8 +_+ 18 >_<
                     vibe open_q8 <=/3 256 {uwu}
                         open_q8 ~> 256 >_<
                         ds ~> 2 >_<
-                        hold_t ~> 160 >_<
+                        hold_t ~> 150 >_<
                     {owo}
                 {owo}
                 vibe (is_eq ds / 2 //) </3 0 {uwu}
                     vibe hold_t </3 0 {uwu}
                         hold_t ~> hold_t -_- 1 >_<
                     {owo}
+                    vibe hold_t <=3 0 &&> doorway_is_clear tx / ty // </3 0 {uwu}
+                        ds ~> 3 >_<
+                    {owo}
+                {owo}
+                vibe (is_eq ds / 3 //) </3 0 {uwu}
+                    vibe doorway_is_clear tx / ty // <=3 0 {uwu}
+                        ds ~> 1 >_<
+                    {owo}
+                    vibe doorway_is_clear tx / ty // </3 0 {uwu}
+                        open_q8 ~> open_q8 -_- 12 >_<
+                        vibe open_q8 <=3 0 {uwu}
+                            open_q8 ~> 0 >_<
+                            ds ~> 0 >_<
+                        {owo}
+                    {owo}
+                {owo}
+                vibe (prev_open <3 200 &&> open_q8 <=/3 200) ||> (prev_open <=/3 200 &&> open_q8 <3 200) {uwu}
+                    flipped ~> 1 >_<
                 {owo}
                 door_set tx / ty / open_q8 / ds / hold_t // >_<
             {owo}
@@ -844,7 +936,7 @@ cook update_doors || ~> d-_-b {uwu}
         {owo}
         ty ~> ty +_+ 1 >_<
     {owo}
-    cooked 0 >_<
+    cooked flipped >_<
 {owo}
 
 cook update_pickups || ~> d-_-b {uwu}
@@ -856,7 +948,7 @@ cook update_pickups || ~> d-_-b {uwu}
             fr d-_-b ix ~> hr_memory_read_u32 (it_addr i / 8 //) // >_<
             fr d-_-b iy ~> hr_memory_read_u32 (it_addr i / 12 //) // >_<
             fr d-_-b md ~> mdist (px -_- ix) / (py -_- iy) // >_<
-            vibe md <3 620 {uwu}
+            vibe md <3 760 {uwu}
                 fr d-_-b kind ~> hr_memory_read_u32 (it_addr i / 4 //) // >_<
                 fr d-_-b val ~> hr_memory_read_u32 (it_addr i / 16 //) // >_<
                 jk d-_-b consumed ~> 0 >_<
@@ -865,12 +957,12 @@ cook update_pickups || ~> d-_-b {uwu}
                     set_msg 1 / 50 // >_<
                     consumed ~> 1 >_<
                 {owo}
-                vibe (is_eq kind / IT_SHELLS //) </3 0 {uwu}
+                vibe (is_eq kind / IT_SHELLS //) </3 0 &&> st_get ST_AMMO_SHELLS // <3 50 {uwu}
                     st_set ST_AMMO_SHELLS / (clamp (st_get ST_AMMO_SHELLS // +_+ val) / 0 / 50 //) // >_<
                     set_msg 2 / 50 // >_<
                     consumed ~> 1 >_<
                 {owo}
-                vibe (is_eq kind / IT_CELLS //) </3 0 {uwu}
+                vibe (is_eq kind / IT_CELLS //) </3 0 &&> st_get ST_AMMO_CELLS // <3 120 {uwu}
                     st_set ST_AMMO_CELLS / (clamp (st_get ST_AMMO_CELLS // +_+ val) / 0 / 120 //) // >_<
                     set_msg 3 / 50 // >_<
                     consumed ~> 1 >_<
@@ -918,7 +1010,7 @@ cook update_projectiles || ~> d-_-b {uwu}
     jk d-_-b i ~> 0 >_<
     doomscroll i <3 MAX_PROJ {uwu}
         vibe hr_memory_read_u32 (proj_addr i / 0 //) // </3 0 {uwu}
-            fr d-_-b fp ~> hr_memory_read_u32 (proj_addr i / 4 //) // >_<
+            fr d-_-b pk ~> hr_memory_read_u32 (proj_addr i / 4 //) // >_<
             fr d-_-b pvx ~> hr_memory_read_u32 (proj_addr i / 16 //) // >_<
             fr d-_-b pvy ~> hr_memory_read_u32 (proj_addr i / 20 //) // >_<
             jk d-_-b x ~> (hr_memory_read_u32 (proj_addr i / 8 //) //) +_+ pvx >_<
@@ -926,13 +1018,14 @@ cook update_projectiles || ~> d-_-b {uwu}
             fr d-_-b dmg ~> hr_memory_read_u32 (proj_addr i / 24 //) // >_<
             fr d-_-b ttl ~> hr_memory_read_u32 (proj_addr i / 28 //) // -_- 1 >_<
             vibe ttl <=3 0 ||> tile_is_solid (x <>> 10) / (y <>> 10) // </3 0 {uwu}
+                spawn_proj_burst (x -_- pvx) / (y -_- pvy) / pk // >_<
                 hr_memory_write_u32 (proj_addr i / 0 //) / 0 // >_<
             {owo}
             vibe ttl </3 0 &&> tile_is_solid (x <>> 10) / (y <>> 10) // <=3 0 {uwu}
                 hr_memory_write_u32 (proj_addr i / 8 //) / x // >_<
                 hr_memory_write_u32 (proj_addr i / 12 //) / y // >_<
                 hr_memory_write_u32 (proj_addr i / 28 //) / ttl // >_<
-                vibe fp </3 0 {uwu}
+                vibe (is_eq pk / 1 //) </3 0 {uwu}
                     jk d-_-b e ~> 0 >_<
                     doomscroll e <3 MAX_ENEMIES {uwu}
                         fr d-_-b e_act ~> hr_memory_read_u32 (en_addr e / 0 //) // >_<
@@ -940,9 +1033,8 @@ cook update_projectiles || ~> d-_-b {uwu}
                         vibe e_act </3 0 &&> (is_eq e_st / AI_DEAD //) <=3 0 {uwu}
                             fr d-_-b e_ex ~> hr_memory_read_u32 (en_addr e / 8 //) // >_<
                             fr d-_-b e_ey ~> hr_memory_read_u32 (en_addr e / 12 //) // >_<
-                            fr d-_-b md ~> mdist (x -_- e_ex) / (y -_- e_ey) // >_<
-                            vibe md <3 440 {uwu}
-                                damage_enemy e / dmg // >_<
+                            vibe mdist (x -_- e_ex) / (y -_- e_ey) // <3 450 {uwu}
+                                damage_enemy e / dmg / x / y / 85 // >_<
                                 hr_memory_write_u32 (proj_addr i / 0 //) / 0 // >_<
                                 e ~> MAX_ENEMIES >_<
                             {owo}
@@ -950,8 +1042,8 @@ cook update_projectiles || ~> d-_-b {uwu}
                         e ~> e +_+ 1 >_<
                     {owo}
                 {owo}
-                vibe fp <=3 0 {uwu}
-                    vibe mdist (x -_- px) / (y -_- py) // <3 420 {uwu}
+                vibe (is_eq pk / 1 //) <=3 0 {uwu}
+                    vibe mdist (x -_- px) / (y -_- py) // <3 410 {uwu}
                         hurt_player dmg // >_<
                         hr_memory_write_u32 (proj_addr i / 0 //) / 0 // >_<
                     {owo}
@@ -963,7 +1055,25 @@ cook update_projectiles || ~> d-_-b {uwu}
     cooked 0 >_<
 {owo}
 
+cook fire_boss_volley |d-_-b ex, d-_-b ey, d-_-b dx, d-_-b dy, d-_-b md, d-_-b anim| ~> d-_-b {uwu}
+    fr d-_-b bvx ~> safe_div (dx *_* 145) / md // >_<
+    fr d-_-b bvy ~> safe_div (dy *_* 145) / md // >_<
+    vibe (anim &> 1) <=3 0 {uwu}
+        ~//~ Aimed heavy plasma orb
+        spawn_proj 2 / ex / ey / (safe_div (dx *_* 175) / md //) / (safe_div (dy *_* 175) / md //) / 18 // >_<
+        cooked 0 >_<
+    {owo}
+    ~//~ 3-bolt spread fan volley (center + left/right perpendicular offset!)
+    spawn_proj 2 / ex / ey / bvx / bvy / 12 // >_<
+    fr d-_-b px_off ~> (0 -_- bvy) <>> 2 >_<
+    fr d-_-b py_off ~> bvx <>> 2 >_<
+    spawn_proj 0 / ex / ey / (bvx +_+ px_off) / (bvy +_+ py_off) / 10 // >_<
+    spawn_proj 0 / ex / ey / (bvx -_- px_off) / (bvy -_- py_off) / 10 // >_<
+    cooked 0 >_<
+{owo}
+
 cook update_enemies || ~> d-_-b {uwu}
+    vibe st_get ST_AGGRO_ARMED // <=3 0 {uwu} cooked 0 >_< {owo}
     fr d-_-b px ~> st_get ST_PX // >_<
     fr d-_-b py ~> st_get ST_PY // >_<
     jk d-_-b i ~> 0 >_<
@@ -972,13 +1082,17 @@ cook update_enemies || ~> d-_-b {uwu}
             fr d-_-b kind ~> hr_memory_read_u32 (en_addr i / 4 //) // >_<
             jk d-_-b st ~> hr_memory_read_u32 (en_addr i / 24 //) // >_<
             jk d-_-b tmr ~> hr_memory_read_u32 (en_addr i / 28 //) // >_<
+            vibe (is_eq st / AI_DEAD //) </3 0 &&> tmr </3 0 {uwu}
+                hr_memory_write_u32 (en_addr i / 28 //) / (tmr -_- 1) // >_<
+            {owo}
             vibe (is_eq kind / EN_BARREL //) <=3 0 &&> (is_eq st / AI_DEAD //) <=3 0 {uwu}
                 fr d-_-b ex ~> hr_memory_read_u32 (en_addr i / 8 //) // >_<
                 fr d-_-b ey ~> hr_memory_read_u32 (en_addr i / 12 //) // >_<
                 fr d-_-b dx ~> px -_- ex >_<
                 fr d-_-b dy ~> py -_- ey >_<
                 fr d-_-b md ~> mdist dx / dy // >_<
-                hr_memory_write_u32 (en_addr i / 32 //) / (hr_memory_read_u32 (en_addr i / 32 //) // +_+ 1) // >_<
+                fr d-_-b anim ~> hr_memory_read_u32 (en_addr i / 32 //) // +_+ 1 >_<
+                hr_memory_write_u32 (en_addr i / 32 //) / anim // >_<
 
                 jk d-_-b handled_ai ~> 0 >_<
                 vibe (is_eq st / AI_PAIN //) </3 0 {uwu}
@@ -992,14 +1106,17 @@ cook update_enemies || ~> d-_-b {uwu}
                 vibe handled_ai <=3 0 &&> (is_eq st / AI_IDLE //) </3 0 {uwu}
                     vibe md <3 8200 &&> doom_has_los ex / ey / px / py // </3 0 {uwu}
                         hr_memory_write_u32 (en_addr i / 24 //) / AI_CHASE // >_<
-                        hr_memory_write_u32 (en_addr i / 28 //) / 30 // >_<
+                        hr_memory_write_u32 (en_addr i / 28 //) / 28 // >_<
                     {owo}
                     handled_ai ~> 1 >_<
                 {owo}
 
                 vibe handled_ai <=3 0 &&> (is_eq st / AI_CHASE //) </3 0 {uwu}
-                    fr d-_-b spd ~> 24 +_+ (is_eq kind / EN_IMP // *_* 8) >_<
-                    vibe md </3 1150 {uwu}
+                    jk d-_-b spd ~> 24 >_<
+                    vibe (is_eq kind / EN_IMP //) </3 0 {uwu} spd ~> 34 >_< {owo}
+                    vibe (is_eq kind / EN_BARON //) </3 0 {uwu} spd ~> 22 >_< {owo}
+                    vibe (is_eq kind / EN_BOSS //) </3 0 {uwu} spd ~> 20 >_< {owo}
+                    vibe md </3 1180 {uwu}
                         fr d-_-b nx ~> ex +_+ (safe_div (dx *_* spd) / md //) >_<
                         fr d-_-b ny ~> ey +_+ (safe_div (dy *_* spd) / md //) >_<
                         vibe can_stand nx / ey / ENEMY_RADIUS // </3 0 {uwu}
@@ -1010,9 +1127,9 @@ cook update_enemies || ~> d-_-b {uwu}
                         {owo}
                     {owo}
                     tmr ~> tmr -_- 1 >_<
-                    vibe tmr <=3 0 &&> md <3 8400 &&> doom_has_los ex / ey / px / py // </3 0 {uwu}
+                    vibe tmr <=3 0 &&> md <3 8600 &&> doom_has_los ex / ey / px / py // </3 0 {uwu}
                         hr_memory_write_u32 (en_addr i / 24 //) / AI_WINDUP // >_<
-                        hr_memory_write_u32 (en_addr i / 28 //) / 14 // >_<
+                        hr_memory_write_u32 (en_addr i / 28 //) / 13 // >_<
                     {owo}
                     vibe tmr </3 0 {uwu}
                         hr_memory_write_u32 (en_addr i / 28 //) / tmr // >_<
@@ -1023,13 +1140,21 @@ cook update_enemies || ~> d-_-b {uwu}
                     tmr ~> tmr -_- 1 >_<
                     vibe tmr <=3 0 {uwu}
                         vibe md </3 0 &&> doom_has_los ex / ey / px / py // </3 0 {uwu}
-                            jk d-_-b pspd ~> 110 >_<
-                            jk d-_-b pdmg ~> 8 >_<
-                            vibe (is_eq kind / EN_TROOPER //) </3 0 {uwu} pspd ~> 145 >_< pdmg ~> 10 >_< {owo}
-                            vibe (is_eq kind / EN_BARON //) </3 0 {uwu} pspd ~> 130 >_< pdmg ~> 16 >_< {owo}
-                            spawn_proj 0 / ex / ey / (safe_div (dx *_* pspd) / md //) / (safe_div (dy *_* pspd) / md //) / pdmg // >_<
+                            vibe (is_eq kind / EN_BOSS //) </3 0 {uwu}
+                                fire_boss_volley ex / ey / dx / dy / md / (anim <>> 4) // >_<
+                            {owo}
+                            vibe (is_eq kind / EN_BOSS //) <=3 0 {uwu}
+                                jk d-_-b pspd ~> 120 >_<
+                                jk d-_-b pdmg ~> 9 >_<
+                                jk d-_-b pkind ~> 0 >_<
+                                vibe (is_eq kind / EN_TROOPER //) </3 0 {uwu} pspd ~> 158 >_< pdmg ~> 11 >_< {owo}
+                                vibe (is_eq kind / EN_BARON //) </3 0 {uwu} pspd ~> 140 >_< pdmg ~> 16 >_< pkind ~> 2 >_< {owo}
+                                spawn_proj pkind / ex / ey / (safe_div (dx *_* pspd) / md //) / (safe_div (dy *_* pspd) / md //) / pdmg // >_<
+                            {owo}
                         {owo}
-                        fr d-_-b cool ~> 48 +_+ (rng_next // %_% 26) >_<
+                        jk d-_-b base_cd ~> 42 >_<
+                        vibe (is_eq kind / EN_BOSS //) </3 0 {uwu} base_cd ~> 30 >_< {owo}
+                        fr d-_-b cool ~> base_cd +_+ (rng_next // %_% 22) >_<
                         hr_memory_write_u32 (en_addr i / 24 //) / AI_CHASE // >_<
                         hr_memory_write_u32 (en_addr i / 28 //) / cool // >_<
                     {owo}

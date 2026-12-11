@@ -7,10 +7,12 @@ on:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -30,6 +32,7 @@ jobs:
         with:
           path: hr-os
       - uses: ./hr-os/.github/actions/checkout-hr-lang
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: wasm32-unknown-unknown
@@ -40,22 +43,28 @@ jobs:
         with:
           workspaces: |
             hr-lang -> target
+            hr-lang/hr-frontend -> target
       - name: Build sibling hr_frontend.wasm, Cobalt Web Shell, hros_kernel.wasm, and static site
         run: |
           (cd boot/web_shell && npm ci --ignore-scripts --no-audit --no-fund)
           CARGO_TARGET_DIR="${HR_LANG_ROOT}/hr-frontend/target" cargo +stable rustc --locked --lib --crate-type cdylib \
             --manifest-path "${HR_LANG_ROOT}/hr-frontend/Cargo.toml" --target wasm32-unknown-unknown --release
           (cd "${HR_LANG_ROOT}" && cargo +stable build --locked --bin hr-lang)
-          python3 -B boot/web_shell/build.py
-          python3 -B site/build_site.py --out-dir dist/site
+          mkdir -p target
+          "${HR_LANG_ROOT}/target/debug/hr-lang" build --emit-wasm64 -o target/hros_kernel.wasm boot/kernel_full.hr
+          python3 -B boot/web_shell/build.py --skip-wasm-rebuild
+          python3 -B site/build_site.py --out-dir dist/site --skip-wasm-rebuild --skip-webshell-rebuild
           test -s dist/site/index.html
+          test -s dist/site/styles.css
           test -s dist/site/site.js
           test -s dist/site/catalog.js
           test -s dist/site/hr_frontend.wasm
           test -s dist/site/hros_kernel.wasm
           test -s dist/site/desktop_shell.html
           test -s dist/site/test_pages/acid2.html
-      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
+          test -s dist/site/assets/01_qemu_desktop_boot.png
+          test -s dist/site/assets/09_qemu_hr_doom.gif
+          test -f dist/site/.nojekyll
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: hr-os/dist/site
@@ -64,9 +73,6 @@ jobs:
     name: Deploy to GitHub Pages
     needs: build-site
     runs-on: ubuntu-24.04
-    permissions:
-      pages: write
-      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

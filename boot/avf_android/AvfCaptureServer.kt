@@ -18,6 +18,7 @@ import org.json.JSONObject
 private const val CAPTURE_SERVER_BACKLOG = 8
 private const val CAPTURE_THREAD_NAME = "avf-capture-http"
 private const val CAPTURE_CLIENT_TIMEOUT_MS = 5000
+private const val LIVE_FRAME_FRESH_MS = 500L
 private const val MAX_HTTP_REQ_HEADER_BYTES = 8192
 private const val PNG_QUALITY_LOSSLESS = 100
 
@@ -244,8 +245,11 @@ internal class AvfCaptureServer(
             when {
                 method == "GET" && path == ROUTE_SCREENSHOT -> {
                     if (query[QUERY_REFRESH] == "1") {
-                        backend.requestFullFrameRefresh()
-                        Thread.sleep(80L)
+                        val pre = backend.snapshotFramebuffer(includePixels = false, includeConsole = false)
+                        if (!pre.hasDesktopPixels || pre.lastFrameAgeMs < 0L || pre.lastFrameAgeMs > LIVE_FRAME_FRESH_MS) {
+                            backend.requestFullFrameRefresh()
+                            Thread.sleep(80L)
+                        }
                     }
                     val snap = backend.snapshotFramebuffer(includePixels = true, includeConsole = false)
                     val pngBytes = encodeArgbToPng(snap.pixelsCopy, snap.width, snap.height)

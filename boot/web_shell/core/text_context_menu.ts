@@ -21,7 +21,7 @@ import { SVG_ICONS } from '../ui/icons';
 const TEXT_MENU_ID = 'hros-text-context-menu';
 const MENU_MIN_WIDTH_PX = 186;
 const MENU_DEDUP_WINDOW_MS = 90;
-const SKIP_WINDOW_IDS: ReadonlySet<string> = new Set(['win-app-minesweeper']);
+const SKIP_WINDOW_IDS: ReadonlySet<string> = new Set(['win-app-minesweeper', 'win-app-doom']);
 
 let lastContextMenuAtMs = 0;
 

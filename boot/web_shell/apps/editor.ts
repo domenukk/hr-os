@@ -95,7 +95,8 @@ export function bindEditorControls(
   bindEditorPaneSplitters(body);
 
   const diagnosticsMap = new Map<number, string>();
-  void HR_WASM_BACKEND.ensureRustCompilerLoaded();
+  const startCompiler = (): void => { void HR_WASM_BACKEND.ensureRustCompilerLoaded(); };
+  if (typeof setTimeout === 'function') setTimeout(startCompiler, 0); else startCompiler();
   let activeFindQuery = '';
   let viewMode: VsViewMode = VsViewMode.FormDesigner;
   let syntaxMode = true;

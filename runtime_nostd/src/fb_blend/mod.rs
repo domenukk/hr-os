@@ -422,7 +422,6 @@ pub unsafe fn blend_row_avx2(dst: *mut u32, src: *const u32, count: usize, globa
         } else {
             blend_row_sse2(dst, src, count, global_alpha);
         }
-        return;
     }
     #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
     {
@@ -508,7 +507,6 @@ pub unsafe extern "C" fn hr_fb_draw_glyph_row_avx2(
         } else {
             draw_glyph_row_sse2(dst, row_mask, fg_color, bg_color);
         }
-        return;
     }
     #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
     for col in 0..8 {
@@ -1076,9 +1074,9 @@ mod tests {
                 super::hr_fb_draw_glyph_row_avx2(g_rt.as_mut_ptr(), mask, fg, bg);
             }
             assert_eq!(g_sse, g_rt);
-            for col in 0..8 {
+            for (col, &actual) in g_rt.iter().enumerate() {
                 let expect = if (mask & (128 >> col)) != 0 { fg } else { bg };
-                assert_eq!(g_rt[col], expect);
+                assert_eq!(actual, expect);
             }
         }
     }

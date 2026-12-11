@@ -31,13 +31,13 @@ use pci_transport::{
     uart0_has_rx, uart0_try_read_byte, uart0_write_str, uart0_write_u64, VsockPciHw,
     VSOCK_CHUNK_BYTES,
 };
-use protocol::{AvfChannel, TELEMETRY_SNAPSHOT_BYTES};
 #[cfg(all(target_os = "none", target_arch = "aarch64"))]
 use protocol::{
-    AvfDiagText, AvfFbRectHdr, VirtioVsockHdr, VsockOp, AVF_BRIDGE_VSOCK_PORT, AVF_FB_ENC_RAW_BGRX,
-    AVF_FB_ENC_RLE32_BGRX, MAX_AVF_FRAME_BYTES, VIRTIO_VSOCK_SHUTDOWN_SEND,
-    VIRTIO_VSOCK_TYPE_STREAM,
+    evaluate_credit_wait, AvfDiagText, AvfFbRectHdr, CreditWaitAction, VirtioVsockHdr, VsockOp,
+    AVF_BRIDGE_VSOCK_PORT, AVF_FB_ENC_RAW_BGRX, AVF_FB_ENC_RLE32_BGRX, MAX_AVF_FRAME_BYTES,
+    VIRTIO_VSOCK_SHUTDOWN_SEND, VIRTIO_VSOCK_TYPE_STREAM,
 };
+use protocol::{AvfChannel, TELEMETRY_SNAPSHOT_BYTES};
 #[cfg(any(test, all(target_os = "none", target_arch = "aarch64")))]
 use protocol::{AvfFrameHdr, AvfHidKind, AvfHidPacket, AVF_FRAME_FLAG_MORE};
 
@@ -57,8 +57,6 @@ pub const AVF_BUDDY_END: u64 = 0xFC00_0000;
 const LOCAL_BUF_ALLOC: u32 = 64 * 1024;
 #[cfg(all(target_os = "none", target_arch = "aarch64"))]
 const CREDIT_UPDATE_THRESHOLD: u32 = 16 * 1024;
-#[cfg(all(target_os = "none", target_arch = "aarch64"))]
-const CREDIT_WAIT_ITERS: u32 = 1_000_000;
 #[cfg(all(target_os = "none", target_arch = "aarch64"))]
 const DESKTOP_STRIP_ROWS: usize = 100;
 #[cfg(all(target_os = "none", target_arch = "aarch64"))]
@@ -628,8 +626,11 @@ impl BridgeState {
             if avail == 0 {
                 let pcid = self.peer_cid;
                 let pport = self.peer_port;
+                let start_ticks = read_ticks_u64();
+                let mut last_probe_ticks = start_ticks;
+                let mut spin_iter: u32 = 0;
                 self.send_ctrl(pcid, pport, VsockOp::CreditRequest, 0);
-                for _ in 0..CREDIT_WAIT_ITERS {
+                loop {
                     if !self.connected {
                         return if wrote_any {
                             SendStreamResult::PartialErr
@@ -642,7 +643,21 @@ impl BridgeState {
                     if avail > 0 {
                         break;
                     }
-                    core::hint::spin_loop();
+                    spin_iter = spin_iter.saturating_add(1);
+                    let now_ticks = read_ticks_u64();
+                    match evaluate_credit_wait(start_ticks, last_probe_ticks, now_ticks, spin_iter)
+                    {
+                        CreditWaitAction::Timeout => break,
+                        CreditWaitAction::Reprobe => {
+                            last_probe_ticks = now_ticks;
+                            if let Some(hw) = self.hw.as_mut() {
+                                // SAFETY: Serialized under `VSOCK_LOCK`; wakes Linux 5.10 vhost-vsock rxq.
+                                unsafe { hw.notify_rx() };
+                            }
+                            self.send_ctrl(pcid, pport, VsockOp::CreditRequest, 0);
+                        }
+                        CreditWaitAction::Continue => core::hint::spin_loop(),
+                    }
                 }
                 if avail == 0 {
                     self.tx_errors = self.tx_errors.saturating_add(1);

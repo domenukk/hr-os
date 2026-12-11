@@ -213,14 +213,22 @@ html[data-hros-layout="phone"] #start-menu-btn {
   padding: 0 13px;
   font-size: 13px;
 }
-html[data-hros-layout="phone"] #taskbar-tabs {
-  overflow-x: auto;
+html[data-hros-layout="phone"] #taskbar-window-tabs {
+  overflow: hidden;
   flex-wrap: nowrap;
+  gap: 2px;
+  padding: 0 2px;
 }
 html[data-hros-layout="phone"] .taskbar-tab {
-  min-width: 68px;
+  min-width: 34px;
+  max-width: 38px;
+  flex: 0 0 36px;
   height: 28px;
-  font-size: 11px;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+  font-size: 0;
+  overflow: hidden;
 }
 html[data-hros-layout="phone"] #desktop-icons-container,
 html[data-hros-layout="phone"] .desktop-icons {

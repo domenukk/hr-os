@@ -641,12 +641,12 @@ pub(crate) fn e2e8_link_object_with_runtime_x86_64() {
     }
 }
 
-/// E2E9: The `cargo run -- build` command produces a working binary.
+/// E2E9: The sibling `hr-lang` `build` command produces a working ELF binary.
 #[cfg(feature = "codegen")]
 #[test]
 pub(crate) fn e2e9_build_command_produces_binary() {
     let _lock = CARGO_RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let root = project_root();
+    let hr_lang = hr_lang_root();
     let src = create_minimal_hr_program("build_cmd");
     let bin_path = std::env::temp_dir().join("hr_e2e_build_cmd");
 
@@ -665,7 +665,7 @@ pub(crate) fn e2e9_build_command_produces_binary() {
             "-o",
             bin_path.to_str().unwrap(),
         ],
-        root.to_str().unwrap(),
+        hr_lang.to_str().unwrap(),
     );
     assert!(ok, "Build command failed: {stderr}");
     assert!(bin_path.exists(), "Build command should produce binary");

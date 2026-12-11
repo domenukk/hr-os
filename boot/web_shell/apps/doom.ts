@@ -1,12 +1,12 @@
 /**
- * HR-DOOM — Thin Cobalt Web Shell Host for the Native HR-Lang Raycasting Engine
- * =============================================================================
+ * DOM — Thin Cobalt Web Shell Host for the Native HR-Lang Raycasting Engine
+ * =========================================================================
  * 100% of game state, trig LUT, DDA raycasting, procedural 16x16 wall texturing,
- * sliding & keycard-locked doors, Z-buffered billboards, 3 weapons, explosive
- * barrels, projectile combat, line-of-sight enemy AI, and 3 playable sectors
- * (`E1M1`, `E1M2`, `E1M3`) run inside real WebAssembly compiled from
- * `boot/src/apps/doom_engine.hr` + `boot/src/apps/doom_renderer.hr` via
- * `hr_frontend.wasm`.
+ * auto-closing sliding & keycard-locked doors, fog-of-war automap, Z-buffered
+ * billboards, 3 weapons + emergency reserve, explosive barrel chains, knockback,
+ * camera shake, 4 enemy archetypes (incl. Cyber-Baron boss), and 3 distinct
+ * looping sectors (`E1M1`, `E1M2`, `E1M3`) run inside real WebAssembly compiled
+ * from `boot/src/apps/doom_{engine,levels,textures,vfx,sprites,weapons,renderer}.hr`.
  */
 
 import {
@@ -19,128 +19,79 @@ import {
   escapeHtml,
   getHostGlobals,
 } from '../core/types';
-import { applySolidSurface, solidifyDomSurfaces } from '../core/surface';
-import { AUDIO_ENGINE } from '../core/audio';
+import { applySolidSurface, isStandardRgbBrowser, solidifyDomSurfaces } from '../core/surface';
 import { EXFAT_SERVICE } from '../core/exfat_service';
 import { VFS_INSTANCE } from '../core/vfs';
 import { SVG_ICONS } from '../ui/icons';
 import { openFileInEditor } from './editor';
+import { playDomSfxMask } from './doom_sfx';
 
 const EMBEDDED_DOOM_ENGINE_WASM_B64 = '__HROS_DOOM_ENGINE_WASM_B64__';
 const EMBEDDED_DOOM_ENGINE_HR_SRC_B64 = '__HROS_DOOM_ENGINE_HR_SRC_B64__';
+const DOOM_EXFAT_HR_FILES: readonly string[] = [
+  '/mnt/exfat/doom_engine.hr',
+  '/mnt/exfat/doom_levels.hr',
+  '/mnt/exfat/doom_textures.hr',
+  '/mnt/exfat/doom_vfx.hr',
+  '/mnt/exfat/doom_sprites.hr',
+  '/mnt/exfat/doom_weapons.hr',
+  '/mnt/exfat/doom_renderer.hr',
+];
+const DOOM_BUNDLE_HR_PATH = '/mnt/exfat/doom_bundle.hr';
 
-function decodeEmbeddedDoomSource(): string {
-  const bytes = decodeBase64WasmBytes(EMBEDDED_DOOM_ENGINE_HR_SRC_B64);
-  if (bytes.byteLength === 0) return '';
-  if (typeof TextDecoder !== 'undefined') {
-    return new TextDecoder('utf-8').decode(bytes);
-  }
-  let out = '';
-  for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
-  return out;
-}
-
-const DOOM_FB_WIDTH = 160;
-const DOOM_FB_HEIGHT = 96;
-const DOOM_MAP_SIZE = 16;
-const DOOM_MAX_ENEMIES = 16;
-const DOOM_MAX_ITEMS = 16;
-const DOOM_MAX_PROJ = 8;
-
-const MEM_MAP_BASE = 6144;
-const MEM_DOOR_BASE = 7168;
-const MEM_STATE_BASE = 8192;
-const MEM_ENEMIES_BASE = 9216;
-const MEM_ITEMS_BASE = 10240;
-const MEM_PROJ_BASE = 11264;
-const MEM_FB_BASE = 16384;
+import {
+  DOOM_FACE_HEIGHT,
+  DOOM_FACE_WIDTH,
+  DOOM_FB_HEIGHT,
+  DOOM_FB_WIDTH,
+  DOOM_MAP_SIZE,
+  DOOM_MAX_ENEMIES,
+  DOOM_MAX_ITEMS,
+  DoomGameMode,
+  DoomInputBit,
+  DoomStateOffset,
+  MEM_DOOR_BASE,
+  MEM_ENEMIES_BASE,
+  MEM_FB_BASE,
+  MEM_ITEMS_BASE,
+  MEM_MAP_BASE,
+  MEM_SEEN_BASE,
+  MEM_STATE_BASE,
+  computeMinimapDigest,
+  drawMarineFace,
+  renderDoomHtml,
+  renderMinimapFromWasm,
+} from './doom_hud';
+export { DoomGameMode, DoomInputBit, renderDoomHtml };
 
 const DOOM_TICK_INTERVAL_MS = 33;
+const DOOM_MAX_ACCUM_MS = 198;
+const DOOM_MAX_SUBSTEPS = 6;
 const MOUSE_TURN_SENSITIVITY_Q4 = 9;
+const POINTER_LOCK_SENSITIVITY_Q4 = 6;
 const DRAG_CLICK_THRESHOLD_PX = 5;
+const PORTRAIT_DECK_MAX_VIEWPORT_W = 700;
 
-enum DoomStateOffset {
-  Px = 0,
-  Py = 4,
-  Angle = 8,
-  Hp = 12,
-  Armor = 16,
-  AmmoPistol = 20,
-  AmmoShells = 24,
-  AmmoCells = 28,
-  Weapon = 32,
-  WeaponsOwned = 36,
-  FireCd = 40,
-  MuzzleT = 44,
-  PainT = 48,
-  PickupT = 52,
-  Keys = 60,
-  Kills = 64,
-  TotalEnemies = 68,
-  Level = 72,
-  Mode = 76,
-  Ticks = 80,
-  Sfx = 84,
-  Score = 88,
-  MsgId = 96,
-}
-
-export enum DoomGameMode {
-  Title = 0,
-  Playing = 1,
-  LevelClear = 2,
-  Victory = 3,
-  Dead = 4,
-}
-
-export enum DoomInputBit {
-  Forward = 1,
-  Back = 2,
-  StrafeLeft = 4,
-  StrafeRight = 8,
-  TurnLeft = 16,
-  TurnRight = 32,
-  Fire = 64,
-  Use = 128,
-  Weapon1 = 256,
-  Weapon2 = 512,
-  Weapon3 = 1024,
-  Sprint = 2048,
-}
-
-enum DoomSfxBit {
-  Pistol = 1,
-  Shotgun = 2,
-  Plasma = 4,
-  Hit = 8,
-  EnemyDie = 16,
-  Hurt = 32,
-  Pickup = 64,
-  Door = 128,
-  Boom = 256,
-  Exit = 512,
-  Locked = 1024,
-}
-
-const DOOM_SECTOR_LABELS: readonly string[] = [
+const DOM_SECTOR_LABELS: readonly string[] = [
   'E1M1: Cobalt Hangar',
   'E1M2: Toxic Reactor',
   'E1M3: Cyber Sanctum',
 ];
 
-const DOOM_MESSAGES: Readonly<Record<number, string>> = {
-  1: '+ Picked up Medkit (+HP)',
-  2: '+ Picked up Shotgun Shells',
-  3: '+ Picked up Plasma Cells',
-  4: '+ Picked up Combat Armor',
-  5: '★ Acquired BLUE KEYCARD!',
-  6: '★ Acquired PUMP SHOTGUN [2]!',
-  7: '★ Acquired PLASMA RIFLE [3]!',
-  8: '🔒 Locked — Requires BLUE KEYCARD',
+const DOM_MESSAGES: Readonly<Record<number, string>> = {
+  1: '+ Medkit (+HP)',
+  2: '+ Shotgun Shells',
+  3: '+ Plasma Cells',
+  4: '+ Combat Armor',
+  5: '★ BLUE KEYCARD acquired!',
+  6: '★ PUMP SHOTGUN [2] acquired!',
+  7: '★ PLASMA RIFLE [3] acquired!',
+  8: 'Locked — Requires BLUE KEYCARD',
   9: '▸ Blast door opening...',
-  10: '💥 KABOOM! Explosive barrel detonated!',
+  10: 'KABOOM! Barrel detonated!',
   11: '✓ SECTOR CLEAR! Portal activated!',
-  12: '⚠ Out of ammo — Switched to Pistol [1]',
+  12: 'Out of ammo — Switched to Pistol [1]',
+  13: '★ CYBER-BARON DESTROYED! (+1200)',
 };
 
 interface DoomWasmExports {
@@ -174,15 +125,15 @@ export interface DoomSnapshot {
   readonly level: number;
   readonly mode: DoomGameMode;
   readonly ticks: number;
+  readonly lvlTicks: number;
   readonly score: number;
   readonly msgId: number;
+  readonly aggroArmed: boolean;
   readonly minimapOpen: boolean;
 }
 
 function decodeBase64WasmBytes(b64: string): Uint8Array {
-  if (!b64 || b64.startsWith('__HROS_')) {
-    return new Uint8Array(0);
-  }
+  if (!b64 || b64.startsWith('__HROS_')) return new Uint8Array(0);
   const nodeBuf = getHostGlobals().Buffer;
   if (typeof nodeBuf !== 'undefined') {
     return new Uint8Array(nodeBuf.from(b64, 'base64'));
@@ -190,18 +141,25 @@ function decodeBase64WasmBytes(b64: string): Uint8Array {
   if (typeof atob === 'function') {
     const raw = atob(b64);
     const out = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) {
-      out[i] = raw.charCodeAt(i) & 0xff;
-    }
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i) & 0xff;
     return out;
   }
   return new Uint8Array(0);
 }
 
-function instantiateDoomWasm(): { readonly exports: DoomWasmExports; readonly byteLength: number } {
+function decodeEmbeddedDomSource(): string {
+  const bytes = decodeBase64WasmBytes(EMBEDDED_DOOM_ENGINE_HR_SRC_B64);
+  if (bytes.byteLength === 0) return '';
+  if (typeof TextDecoder !== 'undefined') return new TextDecoder('utf-8').decode(bytes);
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
+  return out;
+}
+
+function instantiateDomWasm(): { readonly exports: DoomWasmExports; readonly byteLength: number } {
   const bytes = decodeBase64WasmBytes(EMBEDDED_DOOM_ENGINE_WASM_B64);
   if (bytes.byteLength < 8) {
-    throw new Error('HR-DOOM WebAssembly engine binary missing (run boot/web_shell/build.py)');
+    throw new Error('DOM WebAssembly engine binary missing (run boot/web_shell/build.py)');
   }
   const mod = new WebAssembly.Module(bytes.buffer as ArrayBuffer);
   const imports: WebAssembly.Imports = {};
@@ -211,231 +169,20 @@ function instantiateDoomWasm(): { readonly exports: DoomWasmExports; readonly by
     imports[imp.module] = ns;
   }
   const inst = new WebAssembly.Instance(mod, imports);
-  return { exports: inst.exports as unknown as DoomWasmExports, byteLength: bytes.byteLength };
+  const exports = inst.exports as unknown as DoomWasmExports;
+  const MIN_DOOM_WASM_PAGES = 16;
+  const curPages = Math.floor(exports.memory.buffer.byteLength / 65536);
+  if (curPages < MIN_DOOM_WASM_PAGES) {
+    exports.memory.grow(MIN_DOOM_WASM_PAGES - curPages);
+  }
+  return { exports, byteLength: bytes.byteLength };
 }
 
-function playDoomSfxMask(mask: number): void {
-  if (mask === 0) return;
-  try {
-    if (mask & DoomSfxBit.Boom) AUDIO_ENGINE.playTone(72, 220, 220);
-    else if (mask & DoomSfxBit.Shotgun) AUDIO_ENGINE.playTone(115, 130, 190);
-    else if (mask & DoomSfxBit.Plasma) AUDIO_ENGINE.playTone(620, 80, 130);
-    else if (mask & DoomSfxBit.Pistol) AUDIO_ENGINE.playTone(210, 75, 145);
-    if (mask & DoomSfxBit.EnemyDie) AUDIO_ENGINE.playTone(145, 160, 145);
-    else if (mask & DoomSfxBit.Hit) AUDIO_ENGINE.playTone(440, 45, 96);
-    if (mask & DoomSfxBit.Hurt) AUDIO_ENGINE.playTone(95, 140, 175);
-    if (mask & DoomSfxBit.Pickup) AUDIO_ENGINE.playTone(740, 90, 112);
-    if (mask & DoomSfxBit.Door) AUDIO_ENGINE.playTone(165, 170, 112);
-    if (mask & DoomSfxBit.Locked) AUDIO_ENGINE.playTone(130, 110, 130);
-    if (mask & DoomSfxBit.Exit) AUDIO_ENGINE.playTone(880, 240, 160);
-  } catch (err) {
-    console.warn('[HR-DOOM] SFX playback skipped:', err);
-  }
-}
-
-function renderMarineFaceSvg(hp: number, painT: number, muzzleT: number, mode: DoomGameMode): string {
-  const skin = mode === DoomGameMode.Dead ? '#94a3b8' : painT > 0 ? '#fca5a5' : '#f1c27d';
-  const eyes =
-    mode === DoomGameMode.Dead
-      ? `<line x1="9" y1="10" x2="13" y2="14" stroke="#1e293b" stroke-width="1.6"/><line x1="13" y1="10" x2="9" y2="14" stroke="#1e293b" stroke-width="1.6"/><line x1="19" y1="10" x2="23" y2="14" stroke="#1e293b" stroke-width="1.6"/><line x1="23" y1="10" x2="19" y2="14" stroke="#1e293b" stroke-width="1.6"/>`
-      : mode === DoomGameMode.Victory
-      ? `<rect x="8" y="10" width="6" height="4" fill="#0f172a"/><rect x="18" y="10" width="6" height="4" fill="#0f172a"/><line x1="14" y1="12" x2="18" y2="12" stroke="#0f172a" stroke-width="1.4"/>`
-      : `<rect x="10" y="11" width="3" height="3" fill="${muzzleT > 0 ? '#dc2626' : '#0f172a'}"/><rect x="19" y="11" width="3" height="3" fill="${muzzleT > 0 ? '#dc2626' : '#0f172a'}"/>`;
-  const mouth =
-    mode === DoomGameMode.Dead
-      ? `<rect x="12" y="20" width="8" height="3" fill="#334155"/>`
-      : painT > 0
-      ? `<ellipse cx="16" cy="21" rx="4" ry="2.5" fill="#7f1d1d"/>`
-      : muzzleT > 0
-      ? `<path d="M11 20h10v3H11z" fill="#ffffff" stroke="#0f172a" stroke-width="1"/>`
-      : hp >= 50
-      ? `<path d="M12 21Q16 23 20 21" fill="none" stroke="#7c2d12" stroke-width="1.6"/>`
-      : `<path d="M12 22Q16 19 20 22" fill="none" stroke="#7f1d1d" stroke-width="1.6"/>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 28" width="32" height="28" style="display:block;"><rect width="32" height="28" fill="#1e293b" stroke="#7f9db9" stroke-width="1"/><rect x="6" y="4" width="20" height="22" rx="4" fill="${skin}" stroke="#334155" stroke-width="1"/><path d="M6 9Q16 2 26 9v-3Q16 0 6 6z" fill="#334155"/>${eyes}${mouth}</svg>`;
-}
-
-function computeMinimapDigest(
-  mem32: Int32Array,
-  pxQ6: number,
-  pyQ6: number,
-  angQ5: number,
-  level: number,
-  kills: number
-): number {
-  let h = (level * 31 + kills * 131 + pxQ6 * 977 + pyQ6 * 1999 + angQ5 * 3571) | 0;
-  for (let i = 0; i < DOOM_MAX_ITEMS; i++) {
-    const act = mem32[(MEM_ITEMS_BASE + i * 24) >> 2];
-    if (act) h = (Math.imul(h, 31) + i + 1) | 0;
-  }
-  for (let i = 0; i < DOOM_MAX_ENEMIES; i++) {
-    const base = (MEM_ENEMIES_BASE + i * 40) >> 2;
-    if (!mem32[base]) continue;
-    const st = mem32[base + 6];
-    if (st === 5) continue;
-    h = (Math.imul(h, 31) + ((mem32[base + 2] >> 6) ^ (mem32[base + 3] >> 6) ^ st)) | 0;
-  }
-  for (let i = 0; i < DOOM_MAX_PROJ; i++) {
-    const base = (MEM_PROJ_BASE + i * 32) >> 2;
-    if (!mem32[base]) continue;
-    h = (Math.imul(h, 31) + ((mem32[base + 2] >> 6) ^ (mem32[base + 3] >> 6))) | 0;
-  }
-  for (let idx = 0; idx < DOOM_MAP_SIZE * DOOM_MAP_SIZE; idx++) {
-    const tile = mem32[(MEM_MAP_BASE >> 2) + idx];
-    if (tile === 4 || tile === 6) {
-      const openBit = (mem32[(MEM_DOOR_BASE >> 2) + idx] & 511) >= 200 ? 1 : 0;
-      h = (Math.imul(h, 31) + (idx << 1) + openBit) | 0;
-    }
-  }
-  return h;
-}
-
-function renderMinimapFromWasm(ctx: CanvasRenderingContext2D, mem32: Int32Array): void {
-  const cell = 7;
-  ctx.fillStyle = '#090d16';
-  ctx.fillRect(0, 0, DOOM_MAP_SIZE * cell, DOOM_MAP_SIZE * cell);
-  for (let y = 0; y < DOOM_MAP_SIZE; y++) {
-    for (let x = 0; x < DOOM_MAP_SIZE; x++) {
-      const tile = mem32[(MEM_MAP_BASE + ((y * DOOM_MAP_SIZE + x) << 2)) >> 2];
-      if (tile === 0) continue;
-      if (tile === 4 || tile === 6) {
-        const openQ8 = mem32[(MEM_DOOR_BASE + ((y * DOOM_MAP_SIZE + x) << 2)) >> 2] & 511;
-        if (openQ8 >= 200) continue;
-        ctx.fillStyle = tile === 6 ? '#3b82f6' : '#facc15';
-      } else if (tile === 5) {
-        ctx.fillStyle = '#22c55e';
-      } else if (tile === 2) {
-        ctx.fillStyle = '#b91c1c';
-      } else if (tile === 3) {
-        ctx.fillStyle = '#15803d';
-      } else if (tile === 7) {
-        ctx.fillStyle = '#d97706';
-      } else {
-        ctx.fillStyle = '#64748b';
-      }
-      ctx.fillRect(x * cell, y * cell, cell - 1, cell - 1);
-    }
-  }
-  for (let i = 0; i < DOOM_MAX_ITEMS; i++) {
-    if (!mem32[(MEM_ITEMS_BASE + i * 24) >> 2]) continue;
-    const kind = mem32[(MEM_ITEMS_BASE + i * 24 + 4) >> 2];
-    const ix = (mem32[(MEM_ITEMS_BASE + i * 24 + 8) >> 2] * cell) / 1024;
-    const iy = (mem32[(MEM_ITEMS_BASE + i * 24 + 12) >> 2] * cell) / 1024;
-    ctx.fillStyle = kind === 5 ? '#38bdf8' : '#fde047';
-    ctx.fillRect(ix - 1, iy - 1, 3, 3);
-  }
-  for (let i = 0; i < DOOM_MAX_ENEMIES; i++) {
-    if (!mem32[(MEM_ENEMIES_BASE + i * 40) >> 2]) continue;
-    const st = mem32[(MEM_ENEMIES_BASE + i * 40 + 24) >> 2];
-    if (st === 5) continue;
-    const kind = mem32[(MEM_ENEMIES_BASE + i * 40 + 4) >> 2];
-    const ex = (mem32[(MEM_ENEMIES_BASE + i * 40 + 8) >> 2] * cell) / 1024;
-    const ey = (mem32[(MEM_ENEMIES_BASE + i * 40 + 12) >> 2] * cell) / 1024;
-    ctx.fillStyle = kind === 4 ? '#f97316' : '#ef4444';
-    ctx.fillRect(ex - 2, ey - 2, 4, 4);
-  }
-  for (let i = 0; i < DOOM_MAX_PROJ; i++) {
-    if (!mem32[(MEM_PROJ_BASE + i * 32) >> 2]) continue;
-    const px = (mem32[(MEM_PROJ_BASE + i * 32 + 8) >> 2] * cell) / 1024;
-    const py = (mem32[(MEM_PROJ_BASE + i * 32 + 12) >> 2] * cell) / 1024;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(px - 1, py - 1, 2, 2);
-  }
-  const px = (mem32[(MEM_STATE_BASE + DoomStateOffset.Px) >> 2] * cell) / 1024;
-  const py = (mem32[(MEM_STATE_BASE + DoomStateOffset.Py) >> 2] * cell) / 1024;
-  const angRad = ((mem32[(MEM_STATE_BASE + DoomStateOffset.Angle) >> 2] & 4095) * Math.PI * 2) / 4096;
-  ctx.fillStyle = '#4ade80';
-  ctx.fillRect(px - 2, py - 2, 4, 4);
-  ctx.strokeStyle = '#4ade80';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.moveTo(px, py);
-  ctx.lineTo(px + Math.cos(angRad) * 8, py + Math.sin(angRad) * 8);
-  ctx.stroke();
-}
-
-export function renderDoomHtml(): string {
-  const btnCss =
-    'background-color:#f4f2e8;border-top:1px solid #ffffff;border-left:1px solid #ffffff;border-right:1px solid #7f9db9;border-bottom:1px solid #7f9db9;color:#0f172a;font-size:10px;font-weight:bold;height:20px;line-height:17px;padding:0 7px;white-space:nowrap;box-sizing:border-box;cursor:pointer;';
-  const padBtnCss =
-    'background-color:#f4f2e8;border-top:1px solid #ffffff;border-left:1px solid #ffffff;border-right:1px solid #7f9db9;border-bottom:1px solid #7f9db9;color:#0f172a;font-size:9px;font-weight:bold;height:18px;line-height:15px;padding:0 5px;white-space:nowrap;flex-shrink:0;box-sizing:border-box;cursor:pointer;';
-  return `
-    <div id="doom-root" style="width:100%;height:100%;display:flex;flex-direction:column;background-color:#ece9d8;color:#0f172a;font-family:DejaVu Sans,sans-serif;box-sizing:border-box;user-select:none;overflow:hidden;">
-      <!-- Cobalt Classic Toolbar -->
-      <div style="flex:0 0 26px;background-color:#ece9d8;border-bottom:1px solid #aca899;padding:2px 6px;display:flex;align-items:center;gap:4px;box-sizing:border-box;">
-        <button id="doom-btn-new" style="${btnCss}">New</button>
-        <select id="doom-level-select" style="background-color:#ffffff;border:1px solid #7f9db9;color:#0f172a;font-size:10px;height:20px;padding:0 3px;">
-          <option value="0">E1M1: Cobalt Hangar</option>
-          <option value="1">E1M2: Toxic Reactor</option>
-          <option value="2">E1M3: Cyber Sanctum</option>
-        </select>
-        <button id="doom-btn-map" title="Toggle 1:1 SSoT Automap (Tab)" style="${btnCss}">Map [Tab]</button>
-        <button id="doom-btn-sfx" title="Toggle Retro Synth SFX" style="${btnCss}">SFX: ON</button>
-        <button id="doom-btn-src" title="Inspect HR-Lang Engine Source in HR-Code 6.0" style="${btnCss}color:#003c74;">.hr Source</button>
-        <span style="flex:1;"></span>
-        <span id="doom-wasm-badge" style="font-family:DejaVu Sans Mono,monospace;font-size:9.5px;color:#15803d;font-weight:bold;font-variant-numeric:tabular-nums;">HR-WASM</span>
-      </div>
-
-      <!-- 2.5D Raycaster Viewport -->
-      <div id="doom-stage" style="position:relative;flex:1 1 auto;min-height:0;background-color:#0f172a;margin:4px 6px 2px 6px;border-top:2px solid #7f9db9;border-left:2px solid #7f9db9;border-right:2px solid #ffffff;border-bottom:2px solid #ffffff;overflow:hidden;cursor:crosshair;">
-        <canvas id="doom-canvas" width="${DOOM_FB_WIDTH}" height="${DOOM_FB_HEIGHT}" style="width:100%;height:100%;display:block;image-rendering:pixelated;"></canvas>
-        <canvas id="doom-minimap" width="112" height="112" style="display:none;position:absolute;top:6px;right:6px;width:112px;height:112px;border:1px solid #38bdf8;background-color:#090d16;image-rendering:pixelated;pointer-events:none;"></canvas>
-        <div id="doom-msg-banner" style="display:none;position:absolute;top:6px;left:6px;background-color:#0f172a;color:#fde047;border:1px solid #ca8a04;padding:2px 7px;font-family:DejaVu Sans Mono,monospace;font-size:10px;font-weight:bold;pointer-events:none;"></div>
-        <div id="doom-overlay" style="display:none;position:absolute;inset:0;background-color:#0f172a;color:#ffffff;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:16px;text-align:center;">
-          <div id="doom-ov-title" style="font-size:20px;font-weight:bold;color:#facc15;letter-spacing:1px;">SECTOR CLEAR</div>
-          <div id="doom-ov-sub" style="font-size:11px;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;"></div>
-          <button id="doom-ov-action" style="background-color:#e3efff;border-top:2px solid #ffffff;border-left:2px solid #ffffff;border-right:2px solid #003c74;border-bottom:2px solid #003c74;color:#003c74;font-size:11px;font-weight:bold;padding:4px 16px;cursor:pointer;">Continue</button>
-        </div>
-      </div>
-
-      <!-- Classic Doom Bottom HUD Status Bar (tabular-nums, fixed widths) -->
-      <div style="flex:0 0 42px;margin:2px 6px;background-color:#d4d0c8;border-top:1px solid #ffffff;border-left:1px solid #ffffff;border-right:1px solid #7f9db9;border-bottom:1px solid #7f9db9;padding:3px 6px;display:flex;align-items:center;justify-content:space-between;gap:6px;box-sizing:border-box;font-family:DejaVu Sans Mono,monospace;font-variant-numeric:tabular-nums;">
-        <div style="width:52px;text-align:center;background-color:#ffffff;border:1px solid #7f9db9;padding:1px 2px;">
-          <div id="doom-hud-ammo" style="font-size:14px;font-weight:bold;color:#b45309;line-height:1.1;">60</div>
-          <div style="font-size:7.5px;color:#475569;font-family:DejaVu Sans,sans-serif;font-weight:bold;">AMMO</div>
-        </div>
-        <div style="width:54px;text-align:center;background-color:#ffffff;border:1px solid #7f9db9;padding:1px 2px;">
-          <div id="doom-hud-hp" style="font-size:14px;font-weight:bold;color:#b91c1c;line-height:1.1;">100%</div>
-          <div style="font-size:7.5px;color:#475569;font-family:DejaVu Sans,sans-serif;font-weight:bold;">HEALTH</div>
-        </div>
-        <div id="doom-hud-face" style="width:32px;height:28px;flex-shrink:0;"></div>
-        <div style="width:52px;text-align:center;background-color:#ffffff;border:1px solid #7f9db9;padding:1px 2px;">
-          <div id="doom-hud-armor" style="font-size:14px;font-weight:bold;color:#15803d;line-height:1.1;">25%</div>
-          <div style="font-size:7.5px;color:#475569;font-family:DejaVu Sans,sans-serif;font-weight:bold;">ARMOR</div>
-        </div>
-        <div style="display:flex;gap:2px;">
-          <button class="doom-weap-btn" data-weap="1" style="${btnCss}padding:2px 5px;font-size:9px;">1:PST</button>
-          <button class="doom-weap-btn" data-weap="2" style="${btnCss}padding:2px 5px;font-size:9px;">2:SHG</button>
-          <button class="doom-weap-btn" data-weap="3" style="${btnCss}padding:2px 5px;font-size:9px;">3:PLS</button>
-        </div>
-        <div style="width:42px;text-align:center;background-color:#ffffff;border:1px solid #7f9db9;padding:1px 2px;">
-          <div id="doom-hud-key" style="font-size:9px;font-weight:bold;color:#64748b;line-height:1.4;">--</div>
-          <div style="font-size:7.5px;color:#475569;font-family:DejaVu Sans,sans-serif;font-weight:bold;">KEY</div>
-        </div>
-        <div style="width:54px;text-align:center;background-color:#ffffff;border:1px solid #7f9db9;padding:1px 2px;">
-          <div id="doom-hud-kills" style="font-size:11px;font-weight:bold;color:#003c74;line-height:1.25;">0/7</div>
-          <div style="font-size:7.5px;color:#475569;font-family:DejaVu Sans,sans-serif;font-weight:bold;">KILLS</div>
-        </div>
-        <div style="width:58px;text-align:center;background-color:#ffffff;border:1px solid #7f9db9;padding:1px 2px;">
-          <div id="doom-hud-score" style="font-size:11px;font-weight:bold;color:#0f172a;line-height:1.25;">0</div>
-          <div style="font-size:7.5px;color:#475569;font-family:DejaVu Sans,sans-serif;font-weight:bold;">SCORE</div>
-        </div>
-      </div>
-
-      <!-- Touch Controls & Key Hint Strip -->
-      <div style="flex:0 0 24px;background-color:#ece9d8;border-top:1px solid #aca899;padding:1px 6px;display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:8.5px;color:#334155;box-sizing:border-box;overflow:hidden;">
-        <div style="display:flex;align-items:center;gap:2px;flex-shrink:0;">
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.TurnLeft}" style="${padBtnCss}">&#9664;</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.Forward}" style="${padBtnCss}">&#9650;</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.Back}" style="${padBtnCss}">&#9660;</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.TurnRight}" style="${padBtnCss}">&#9654;</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.Fire}" style="${padBtnCss}color:#b91c1c;">FIRE</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.Use}" style="${padBtnCss}color:#003c74;">USE [E]</button>
-        </div>
-        <span style="white-space:nowrap;flex:1;text-align:center;min-width:0;overflow:hidden;text-overflow:ellipsis;">WASD: Move &#8226; Drag: Turn &#8226; Space: Fire &#8226; E: Use &#8226; 1-3: Weap</span>
-        <span id="doom-hud-fps" style="min-width:42px;margin-right:12px;flex-shrink:0;text-align:right;font-family:DejaVu Sans Mono,monospace;font-variant-numeric:tabular-nums;">30 FPS</span>
-      </div>
-    </div>
-  `;
+function formatSectorTime(lvlTicks: number): string {
+  const totalSec = Math.max(0, Math.floor((lvlTicks * DOOM_TICK_INTERVAL_MS) / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
 }
 
 export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface): void {
@@ -445,6 +192,9 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
   const canvas = body.querySelector('#doom-canvas') as HTMLCanvasElement | null;
   const minimap = body.querySelector('#doom-minimap') as HTMLCanvasElement | null;
   const stage = body.querySelector('#doom-stage') as HTMLElement | null;
+  const touchDeck = body.querySelector('#doom-touch-deck') as HTMLElement | null;
+  const desktopPads = body.querySelector('#doom-desktop-pads') as HTMLElement | null;
+  const keyHint = body.querySelector('#doom-key-hint') as HTMLElement | null;
   const msgEl = body.querySelector('#doom-msg-banner') as HTMLElement | null;
   const overlay = body.querySelector('#doom-overlay') as HTMLElement | null;
   const ovTitle = body.querySelector('#doom-ov-title') as HTMLElement | null;
@@ -453,6 +203,7 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
   const levelSel = body.querySelector('#doom-level-select') as HTMLSelectElement | null;
   const newBtn = body.querySelector('#doom-btn-new') as HTMLElement | null;
   const mapBtn = body.querySelector('#doom-btn-map') as HTMLElement | null;
+  const mlookBtn = body.querySelector('#doom-btn-mlook') as HTMLElement | null;
   const sfxBtn = body.querySelector('#doom-btn-sfx') as HTMLElement | null;
   const srcBtn = body.querySelector('#doom-btn-src') as HTMLElement | null;
   const badgeEl = body.querySelector('#doom-wasm-badge') as HTMLElement | null;
@@ -467,31 +218,35 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
 
   let engine: { readonly exports: DoomWasmExports; readonly byteLength: number };
   try {
-    engine = instantiateDoomWasm();
+    engine = instantiateDomWasm();
   } catch (err) {
     if (stage) {
-      stage.innerHTML = `<div style="padding:16px;color:#fecaca;font-family:monospace;font-size:11px;">[HR-DOOM ERROR] ${escapeHtml(String(err))}</div>`;
+      stage.innerHTML = `<div style="padding:16px;color:#fecaca;font-family:monospace;font-size:11px;">[DOM ERROR] ${escapeHtml(String(err))}</div>`;
     }
     return;
   }
 
   const dex = engine.exports;
   if (badgeEl) {
-    badgeEl.textContent = `HR-WASM ${(engine.byteLength / 1024).toFixed(1)} KB`;
+    badgeEl.textContent = `DOM ${(engine.byteLength / 1024).toFixed(1)}K`;
   }
 
+  const faceCv = body.querySelector('#doom-hud-face-cv') as HTMLCanvasElement | null;
   const ctx2d = canvas?.getContext('2d') || null;
   const miniCtx = minimap?.getContext('2d') || null;
+  const faceCtx = faceCv?.getContext('2d') || null;
   const imgData = ctx2d ? ctx2d.createImageData(DOOM_FB_WIDTH, DOOM_FB_HEIGHT) : null;
 
   let heldMask = 0;
   let pulseMask = 0;
   let pendingTurnQ4 = 0;
   let dragging = false;
+  let activeTouchId: number | null = null;
   let movedPx = 0;
   let lastClientX = 0;
   let minimapOpen = true;
   let sfxEnabled = true;
+  let paused = false;
   let lastFaceKey = '';
   let lastOverlayMode: DoomGameMode = DoomGameMode.Playing;
   let lastAmmo = Number.NaN;
@@ -504,17 +259,49 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
   let lastWeaponsOwned = Number.NaN;
   let lastMsgId = Number.NaN;
   let lastMinimapDigest = Number.NaN;
-  let framesInSec = 0;
+  let liveFramesInSec = 0;
   let fpsWindowStart = Date.now();
-  let lastFps = 30;
+  let lastLiveFps = 30;
+  let lastTickWallMs = Date.now();
+  let accumMs = 0;
 
   if (minimap) minimap.style.display = 'block';
+  if (stage) applySolidSurface(stage, '#070a0f');
+
+  const supportsPointerLock =
+    isStandardRgbBrowser() &&
+    Boolean(stage && typeof stage.requestPointerLock === 'function');
+  if (mlookBtn && supportsPointerLock) {
+    mlookBtn.style.display = 'inline-block';
+  }
+
+  const isPointerLocked = (): boolean =>
+    Boolean(stage && typeof document !== 'undefined' && document.pointerLockElement === stage);
+
+  const syncResponsiveDeck = (): void => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+    const isPortraitTouch = vw <= PORTRAIT_DECK_MAX_VIEWPORT_W && vh > vw;
+    if (touchDeck) touchDeck.style.display = isPortraitTouch ? 'flex' : 'none';
+    if (desktopPads) desktopPads.style.display = isPortraitTouch ? 'none' : 'flex';
+    if (keyHint) {
+      keyHint.textContent = isPortraitTouch
+        ? 'Drag stage: Turn • Tap: Fire'
+        : 'WASD • Drag/Mouse • Space/LMB: Fire • E/RMB: Use • 1-3';
+    }
+    if (badgeEl) {
+      badgeEl.style.display = vw < 430 ? 'none' : 'inline';
+    }
+    if (mlookBtn && supportsPointerLock) {
+      mlookBtn.style.display = isPortraitTouch ? 'none' : 'inline-block';
+    }
+  };
+  syncResponsiveDeck();
 
   const weapBtns: Array<{ readonly el: HTMLElement; readonly id: number }> = [];
   body.querySelectorAll('.doom-weap-btn').forEach(btn => {
     const el = btn as HTMLElement;
-    const id = parseInt(el.getAttribute('data-weap') || '1', 10);
-    weapBtns.push({ el, id });
+    weapBtns.push({ el, id: parseInt(el.getAttribute('data-weap') || '1', 10) });
   });
 
   let cachedMemBuf: ArrayBuffer | null = null;
@@ -572,8 +359,10 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
       level: rd(DoomStateOffset.Level),
       mode: rd(DoomStateOffset.Mode) as DoomGameMode,
       ticks: rd(DoomStateOffset.Ticks),
+      lvlTicks: rd(DoomStateOffset.LvlTicks),
       score: rd(DoomStateOffset.Score),
       msgId: rd(DoomStateOffset.MsgId),
+      aggroArmed: rd(DoomStateOffset.AggroArmed) !== 0,
       minimapOpen,
     };
   };
@@ -603,6 +392,7 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
 
     const painT = m32[(MEM_STATE_BASE + DoomStateOffset.PainT) >> 2];
     const muzzleT = m32[(MEM_STATE_BASE + DoomStateOffset.MuzzleT) >> 2];
+    const hitT = m32[(MEM_STATE_BASE + DoomStateOffset.HitT) >> 2];
     if (ammoEl && snap.ammo !== lastAmmo) {
       lastAmmo = snap.ammo;
       ammoEl.textContent = String(snap.ammo);
@@ -610,7 +400,7 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     if (hpEl && snap.hp !== lastHp) {
       lastHp = snap.hp;
       hpEl.textContent = `${snap.hp}%`;
-      hpEl.style.color = snap.hp <= 25 ? '#dc2626' : snap.hp <= 55 ? '#b45309' : '#15803d';
+      hpEl.style.color = snap.hp <= 25 ? '#f87171' : snap.hp <= 55 ? '#fbbf24' : '#4ade80';
     }
     if (armorEl && snap.armor !== lastArmor) {
       lastArmor = snap.armor;
@@ -621,7 +411,7 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
       if (hasBlue !== lastHasBlue) {
         lastHasBlue = hasBlue;
         keyEl.textContent = hasBlue ? 'BLUE' : '--';
-        keyEl.style.color = hasBlue ? '#0054e3' : '#64748b';
+        keyEl.style.color = hasBlue ? '#38bdf8' : '#64748b';
       }
     }
     if (killsEl) {
@@ -638,28 +428,31 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     if (levelSel && levelSel.value !== String(snap.level)) {
       levelSel.value = String(snap.level);
     }
-
     if (snap.weapon !== lastWeapon || snap.weaponsOwned !== lastWeaponsOwned) {
       lastWeapon = snap.weapon;
       lastWeaponsOwned = snap.weaponsOwned;
       for (const { el, id: wId } of weapBtns) {
         const owned = (snap.weaponsOwned & (1 << (wId - 1))) !== 0;
         const active = snap.weapon === wId;
-        el.style.opacity = owned ? '1' : '0.45';
-        applySolidSurface(el, active ? '#316ac5' : '#f4f2e8');
-        el.style.color = active ? '#ffffff' : '#0f172a';
+        el.style.opacity = owned ? '1' : '0.38';
+        applySolidSurface(el, active ? '#92400e' : '#1f2630');
+        el.style.color = active ? '#fef08a' : '#cbd5e1';
+        el.style.borderColor = active ? '#f59e0b' : '#475569';
       }
     }
 
-    const faceKey = `${snap.hp >= 50 ? 1 : 0}:${painT > 0 ? 1 : 0}:${muzzleT > 0 ? 1 : 0}:${snap.mode}`;
-    if (faceEl && faceKey !== lastFaceKey) {
+    const firing = muzzleT > 0 || hitT > 0;
+    const hpTier = snap.hp <= 25 ? 0 : snap.hp <= 55 ? 1 : 2;
+    const faceKey = `${hpTier}:${painT > 0 ? 1 : 0}:${firing ? 1 : 0}:${snap.mode}`;
+    if (faceKey !== lastFaceKey) {
       lastFaceKey = faceKey;
-      faceEl.innerHTML = renderMarineFaceSvg(snap.hp, painT, muzzleT, snap.mode);
+      if (faceEl) faceEl.dataset.faceState = faceKey;
+      if (faceCtx) drawMarineFace(faceCtx, snap.hp, painT, firing, snap.mode);
     }
 
     if (msgEl && snap.msgId !== lastMsgId) {
       lastMsgId = snap.msgId;
-      const text = DOOM_MESSAGES[snap.msgId];
+      const text = DOM_MESSAGES[snap.msgId];
       if (text) {
         msgEl.textContent = text;
         msgEl.style.display = 'block';
@@ -670,31 +463,36 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
 
     if (overlay && snap.mode !== lastOverlayMode) {
       lastOverlayMode = snap.mode;
+      const timeStr = formatSectorTime(snap.lvlTicks);
       if (snap.mode === DoomGameMode.LevelClear) {
+        if (isPointerLocked() && document.exitPointerLock) document.exitPointerLock();
         overlay.style.display = 'flex';
         if (ovTitle) {
-          ovTitle.textContent = `${DOOM_SECTOR_LABELS[snap.level] || 'SECTOR'} CLEAR!`;
+          ovTitle.textContent = `${DOM_SECTOR_LABELS[snap.level] || 'SECTOR'} CLEAR!`;
           ovTitle.style.color = '#4ade80';
         }
-        if (ovSub) ovSub.textContent = `Kills: ${snap.kills}/${snap.totalEnemies} • Score: ${snap.score}`;
+        if (ovSub) ovSub.textContent = `Kills: ${snap.kills}/${snap.totalEnemies}  •  Time: ${timeStr}  •  Score: ${snap.score}`;
         if (ovAction) ovAction.textContent = 'Next Sector →';
       } else if (snap.mode === DoomGameMode.Victory) {
+        if (isPointerLocked() && document.exitPointerLock) document.exitPointerLock();
         overlay.style.display = 'flex';
         if (ovTitle) {
           ovTitle.textContent = 'VICTORY — ALL SECTORS CLEARED!';
           ovTitle.style.color = '#facc15';
         }
-        if (ovSub) ovSub.textContent = `Final Score: ${snap.score} • Powered by HR-Lang WASM`;
+        if (ovSub) ovSub.textContent = `Kills: ${snap.kills}/${snap.totalEnemies}  •  Time: ${timeStr}  •  Final Score: ${snap.score}`;
         if (ovAction) ovAction.textContent = 'Play Again';
       } else if (snap.mode === DoomGameMode.Dead) {
+        if (isPointerLocked() && document.exitPointerLock) document.exitPointerLock();
         overlay.style.display = 'flex';
         if (ovTitle) {
           ovTitle.textContent = 'YOU WERE FRAGGED';
           ovTitle.style.color = '#f87171';
         }
-        if (ovSub) ovSub.textContent = `Sector: ${DOOM_SECTOR_LABELS[snap.level] || 'E1M1'} • Score: ${snap.score}`;
-        if (ovAction) ovAction.textContent = 'Respawn [R]';
-      } else {
+        if (ovSub) ovSub.textContent = `${DOM_SECTOR_LABELS[snap.level] || 'E1M1'}  •  Kills: ${snap.kills}/${snap.totalEnemies}  •  Score: ${snap.score}`;
+        const isTouch = typeof window !== 'undefined' && window.innerWidth <= PORTRAIT_DECK_MAX_VIEWPORT_W && window.innerHeight > window.innerWidth;
+        if (ovAction) ovAction.textContent = isTouch ? 'Respawn' : 'Respawn [R]';
+      } else if (!paused) {
         overlay.style.display = 'none';
       }
     }
@@ -705,15 +503,58 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     pulseMask = 0;
     pendingTurnQ4 = 0;
     dragging = false;
+    activeTouchId = null;
     movedPx = 0;
   };
 
+  const setPaused = (next: boolean): void => {
+    const curMode = readSt(DoomStateOffset.Mode) as DoomGameMode;
+    if (curMode !== DoomGameMode.Playing) {
+      paused = false;
+      return;
+    }
+    paused = next;
+    resetInputs();
+    lastTickWallMs = Date.now();
+    accumMs = 0;
+    if (paused && isPointerLocked() && document.exitPointerLock) {
+      document.exitPointerLock();
+    }
+    if (overlay) {
+      if (paused) {
+        overlay.style.display = 'flex';
+        if (ovTitle) {
+          ovTitle.textContent = 'PAUSED';
+          ovTitle.style.color = '#facc15';
+        }
+        if (ovSub) ovSub.textContent = `${DOM_SECTOR_LABELS[readSt(DoomStateOffset.Level)] || 'E1M1'}  •  Press P to resume`;
+        if (ovAction) ovAction.textContent = 'Resume [P]';
+      } else {
+        overlay.style.display = 'none';
+        lastOverlayMode = DoomGameMode.Playing;
+      }
+    }
+  };
+
   const startLevel = (lv: number): void => {
+    paused = false;
     resetInputs();
     lastMinimapDigest = Number.NaN;
+    accumMs = 0;
+    lastTickWallMs = Date.now();
     dex.doom_init(lv);
     dex.doom_render();
     syncHudAndBlit();
+  };
+
+  const cycleWeapon = (dir: number): void => {
+    const owned = readSt(DoomStateOffset.WeaponsOwned);
+    const cur = readSt(DoomStateOffset.Weapon);
+    const order = [1, 2, 3].filter(id => (owned & (1 << (id - 1))) !== 0);
+    if (order.length < 2) return;
+    const idx = Math.max(0, order.indexOf(cur));
+    const next = order[(idx + dir + order.length) % order.length];
+    pulseMask |= next === 2 ? DoomInputBit.Weapon2 : next === 3 ? DoomInputBit.Weapon3 : DoomInputBit.Weapon1;
   };
 
   startLevel(0);
@@ -730,41 +571,70 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
       if (typeof levelSel.blur === 'function') levelSel.blur();
     };
   }
+  const toggleMinimap = (): void => {
+    minimapOpen = !minimapOpen;
+    if (minimap) minimap.style.display = minimapOpen ? 'block' : 'none';
+    if (minimapOpen) lastMinimapDigest = Number.NaN;
+    syncHudAndBlit();
+  };
   if (mapBtn) {
     mapBtn.onclick = () => {
-      minimapOpen = !minimapOpen;
-      if (minimap) minimap.style.display = minimapOpen ? 'block' : 'none';
-      if (minimapOpen) lastMinimapDigest = Number.NaN;
-      syncHudAndBlit();
+      toggleMinimap();
+      if (typeof mapBtn.blur === 'function') mapBtn.blur();
+    };
+  }
+  if (mlookBtn && supportsPointerLock && stage) {
+    mlookBtn.onclick = () => {
+      if (isPointerLocked()) {
+        document.exitPointerLock?.();
+      } else {
+        try {
+          stage.requestPointerLock();
+        } catch (err) {
+          console.debug('[DOM] Pointer lock unavailable:', err);
+        }
+      }
+      if (typeof mlookBtn.blur === 'function') mlookBtn.blur();
     };
   }
   if (sfxBtn) {
     sfxBtn.onclick = () => {
       sfxEnabled = !sfxEnabled;
       sfxBtn.textContent = sfxEnabled ? 'SFX: ON' : 'SFX: OFF';
+      if (typeof sfxBtn.blur === 'function') sfxBtn.blur();
     };
   }
   if (srcBtn) {
     srcBtn.onclick = () => {
-      const hrPath = '/mnt/exfat/doom_engine.hr';
-      let src = EXFAT_SERVICE.readFile(hrPath) || VFS_INSTANCE.readFile(hrPath) || '';
+      const readPath = (p: string): string =>
+        EXFAT_SERVICE.readFile(p) || VFS_INSTANCE.readFile(p) || '';
+      let src = readPath(DOOM_BUNDLE_HR_PATH);
       if (!src || src.length < 256) {
-        const embedded = decodeEmbeddedDoomSource();
-        if (embedded.length > 0) {
-          src = embedded;
-          EXFAT_SERVICE.writeFile(hrPath, embedded);
-          VFS_INSTANCE.writeFile(hrPath, embedded);
+        const parts = DOOM_EXFAT_HR_FILES.map(readPath);
+        src = parts.every(part => part.length >= 64)
+          ? parts.join('\n')
+          : decodeEmbeddedDomSource();
+        if (src.length > 0) {
+          EXFAT_SERVICE.writeFile(DOOM_BUNDLE_HR_PATH, src);
+          VFS_INSTANCE.writeFile(DOOM_BUNDLE_HR_PATH, src);
         }
       }
       const targetWm = wm || window.__hros_wm;
-      if (targetWm && src) openFileInEditor(targetWm, hrPath, String(src));
+      if (targetWm && src) openFileInEditor(targetWm, DOOM_BUNDLE_HR_PATH, String(src));
     };
   }
   if (ovAction) {
     ovAction.onclick = () => {
+      if (paused) {
+        setPaused(false);
+        return;
+      }
       const m = readSt(DoomStateOffset.Mode) as DoomGameMode;
       if (m === DoomGameMode.LevelClear) {
         resetInputs();
+        lastMinimapDigest = Number.NaN;
+        accumMs = 0;
+        lastTickWallMs = Date.now();
         dex.doom_next_level();
         syncHudAndBlit();
       } else {
@@ -778,43 +648,125 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
       pulseMask |= wId === 2 ? DoomInputBit.Weapon2 : wId === 3 ? DoomInputBit.Weapon3 : DoomInputBit.Weapon1;
     };
   });
+
+  const touchCleanups: Array<() => void> = [];
+  const onTouch = (el: EventTarget, type: string, fn: (ev: TouchEvent) => void): void => {
+    const h = fn as EventListener;
+    el.addEventListener(type, h, { passive: false });
+    touchCleanups.push(() => el.removeEventListener(type, h));
+  };
   body.querySelectorAll('.doom-pad-btn').forEach(btn => {
     const el = btn as HTMLElement;
     const bit = parseInt(el.getAttribute('data-bit') || '0', 10);
-    el.onmousedown = () => {
-      heldMask |= bit;
-    };
-    const release = () => {
-      heldMask &= ~bit;
-    };
+    const press = () => { heldMask |= bit; };
+    const release = () => { heldMask &= ~bit; };
+    el.onmousedown = press;
     el.onmouseup = release;
     el.onmouseleave = release;
+    onTouch(el, 'touchstart', ev => { ev.preventDefault(); press(); });
+    const touchRelease = (ev: TouchEvent) => { ev.preventDefault(); release(); };
+    onTouch(el, 'touchend', touchRelease);
+    onTouch(el, 'touchcancel', touchRelease);
   });
 
-  // Left-drag mouse turn + click-to-fire on viewport
-  if (canvas) {
-    canvas.onmousedown = (ev: MouseEvent) => {
+  const pointerEl = stage || canvas;
+  if (canvas && pointerEl) {
+    const isInteractiveChild = (target: EventTarget | null): boolean => {
+      const el = target as HTMLElement | null;
+      return Boolean(el && typeof el.closest === 'function' && (el.closest('#doom-overlay') || el.closest('button')));
+    };
+    const findTouch = (list: TouchList, id: number): Touch | null => {
+      for (let i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i];
+      return null;
+    };
+    pointerEl.oncontextmenu = (ev: MouseEvent) => {
+      if (isInteractiveChild(ev.target)) return;
+      ev.preventDefault();
+    };
+    pointerEl.onmousedown = (ev: MouseEvent) => {
+      if (isInteractiveChild(ev.target)) return;
+      if (ev.button === 2) {
+        ev.preventDefault();
+        pulseMask |= DoomInputBit.Use;
+        return;
+      }
       if (ev.button !== 0) return;
+      ev.preventDefault();
+      if (isPointerLocked()) {
+        heldMask |= DoomInputBit.Fire;
+        return;
+      }
       dragging = true;
       movedPx = 0;
       lastClientX = ev.clientX;
     };
     const onWinMouseMove = (ev: MouseEvent): void => {
+      if (isPointerLocked()) {
+        pendingTurnQ4 += Math.round((ev.movementX || 0) * POINTER_LOCK_SENSITIVITY_Q4);
+        return;
+      }
       if (!dragging) return;
       const dx = ev.clientX - lastClientX;
       lastClientX = ev.clientX;
       movedPx += Math.abs(dx);
       pendingTurnQ4 += Math.round(dx * MOUSE_TURN_SENSITIVITY_Q4);
     };
-    const onWinMouseUp = (): void => {
+    const onWinMouseUp = (ev: MouseEvent): void => {
+      if (isPointerLocked() && ev.button === 0) {
+        heldMask &= ~DoomInputBit.Fire;
+        return;
+      }
       if (!dragging) return;
       dragging = false;
-      if (movedPx <= DRAG_CLICK_THRESHOLD_PX) {
-        pulseMask |= DoomInputBit.Fire;
-      }
+      if (movedPx <= DRAG_CLICK_THRESHOLD_PX) pulseMask |= DoomInputBit.Fire;
+    };
+    const onStageWheel = (ev: WheelEvent): void => {
+      if (isInteractiveChild(ev.target) || ev.deltaY === 0) return;
+      ev.preventDefault();
+      cycleWeapon(ev.deltaY > 0 ? 1 : -1);
+    };
+    const onPointerLockChange = (): void => {
+      if (!mlookBtn) return;
+      const locked = isPointerLocked();
+      mlookBtn.textContent = locked ? 'Locked' : 'Mouselook';
+      applySolidSurface(mlookBtn, locked ? '#316ac5' : '#f4f2e8');
+      mlookBtn.style.color = locked ? '#ffffff' : '#0f172a';
+      if (!locked) heldMask &= ~DoomInputBit.Fire;
     };
     window.addEventListener('mousemove', onWinMouseMove);
     window.addEventListener('mouseup', onWinMouseUp);
+    window.addEventListener('resize', syncResponsiveDeck);
+    pointerEl.addEventListener('wheel', onStageWheel, { passive: false });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('pointerlockchange', onPointerLockChange);
+    }
+
+    onTouch(pointerEl, 'touchstart', ev => {
+      if (activeTouchId !== null || isInteractiveChild(ev.target) || ev.changedTouches.length === 0) return;
+      ev.preventDefault();
+      const t = ev.changedTouches[0];
+      activeTouchId = t.identifier;
+      movedPx = 0;
+      lastClientX = t.clientX;
+    });
+    onTouch(pointerEl, 'touchmove', ev => {
+      if (activeTouchId === null) return;
+      const t = findTouch(ev.changedTouches, activeTouchId);
+      if (!t) return;
+      ev.preventDefault();
+      const dx = t.clientX - lastClientX;
+      lastClientX = t.clientX;
+      movedPx += Math.abs(dx);
+      pendingTurnQ4 += Math.round(dx * MOUSE_TURN_SENSITIVITY_Q4);
+    });
+    const endTouch = (ev: TouchEvent, fireIfTap: boolean): void => {
+      if (activeTouchId === null || !findTouch(ev.changedTouches, activeTouchId)) return;
+      ev.preventDefault();
+      activeTouchId = null;
+      if (fireIfTap && movedPx <= DRAG_CLICK_THRESHOLD_PX) pulseMask |= DoomInputBit.Fire;
+    };
+    onTouch(pointerEl, 'touchend', ev => endTouch(ev, true));
+    onTouch(pointerEl, 'touchcancel', ev => endTouch(ev, false));
 
     const eventToBit = (e: KeyboardEvent): number => {
       switch (e.code) {
@@ -901,14 +853,17 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
       if (!isWindowActive() || e.altKey || e.metaKey) return;
       const tag = ((e.target as HTMLElement | null)?.tagName || '').toUpperCase();
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.key === 'Tab') {
+      if (e.key === 'Tab' || e.key === 'm' || e.key === 'M') {
         e.preventDefault();
-        minimapOpen = !minimapOpen;
-        if (minimap) minimap.style.display = minimapOpen ? 'block' : 'none';
-        if (minimapOpen) lastMinimapDigest = Number.NaN;
-        syncHudAndBlit();
+        toggleMinimap();
         return;
       }
+      if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault();
+        setPaused(!paused);
+        return;
+      }
+      if (paused) return;
       if (e.key === 'r' || e.key === 'R') {
         const curMode = readSt(DoomStateOffset.Mode) as DoomGameMode;
         if (curMode !== DoomGameMode.Playing || e.shiftKey) {
@@ -929,6 +884,9 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
       if (bit !== 0) {
         e.preventDefault();
         heldMask |= bit;
+        // Latch tap into pulseMask so synchronous keydown+keyup in bare-metal Servo
+        // (or sub-frame browser taps) always execute at least one simulation tick.
+        pulseMask |= bit;
       }
     };
 
@@ -941,7 +899,7 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', resetInputs);
 
-    const stepOneFrame = (extraMask: number = 0, extraTurnQ4: number = 0): DoomSnapshot => {
+    const stepOneFrame = (extraMask: number = 0, extraTurnQ4: number = 0, countLiveFps: boolean = false): DoomSnapshot => {
       const frameMask = heldMask | pulseMask | extraMask;
       pulseMask = 0;
       const turn = pendingTurnQ4 + extraTurnQ4;
@@ -949,39 +907,75 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
       dex.doom_tick(frameMask, turn);
       dex.doom_render();
       const sfx = dex.doom_clear_sfx();
-      if (sfxEnabled && sfx !== 0) playDoomSfxMask(sfx);
+      if (sfxEnabled && sfx !== 0) playDomSfxMask(sfx);
       syncHudAndBlit();
-      framesInSec++;
-      const now = Date.now();
-      if (now - fpsWindowStart >= 1000) {
-        lastFps = Math.max(1, Math.round((framesInSec * 1000) / Math.max(1, now - fpsWindowStart)));
-        framesInSec = 0;
-        fpsWindowStart = now;
-        if (fpsEl) fpsEl.textContent = `${lastFps} FPS`;
+      if (countLiveFps) {
+        liveFramesInSec++;
+        const now = Date.now();
+        if (now - fpsWindowStart >= 1000) {
+          lastLiveFps = Math.max(1, Math.round((liveFramesInSec * 1000) / Math.max(1, now - fpsWindowStart)));
+          liveFramesInSec = 0;
+          fpsWindowStart = now;
+          if (fpsEl) fpsEl.textContent = `${lastLiveFps} FPS`;
+        }
       }
       return getSnapshot();
     };
 
     const timerId = window.setInterval(() => {
-      if (isWindowActive()) {
-        stepOneFrame();
+      const now = Date.now();
+      const dt = Math.max(0, Math.min(DOOM_MAX_ACCUM_MS, now - lastTickWallMs));
+      lastTickWallMs = now;
+      if (!isWindowActive() || paused) {
+        accumMs = 0;
+        return;
+      }
+      accumMs = Math.min(DOOM_MAX_ACCUM_MS, accumMs + dt);
+      let steps = 0;
+      let mergedSfx = 0;
+      while (accumMs >= DOOM_TICK_INTERVAL_MS && steps < DOOM_MAX_SUBSTEPS) {
+        accumMs -= DOOM_TICK_INTERVAL_MS;
+        const mask = heldMask | pulseMask;
+        pulseMask = 0;
+        const turn = pendingTurnQ4;
+        pendingTurnQ4 = 0;
+        dex.doom_tick(mask, turn);
+        mergedSfx |= dex.doom_clear_sfx();
+        steps++;
+      }
+      if (steps > 0) {
+        dex.doom_render();
+        if (sfxEnabled && mergedSfx !== 0) playDomSfxMask(mergedSfx);
+        syncHudAndBlit();
+        liveFramesInSec++;
+        if (now - fpsWindowStart >= 1000) {
+          lastLiveFps = Math.max(1, Math.round((liveFramesInSec * 1000) / Math.max(1, now - fpsWindowStart)));
+          liveFramesInSec = 0;
+          fpsWindowStart = now;
+          if (fpsEl) fpsEl.textContent = `${lastLiveFps} FPS`;
+        }
       }
     }, DOOM_TICK_INTERVAL_MS);
 
     (window as unknown as Record<string, unknown>).__hros_doom_debug = {
       getSnapshot,
-      stepOneFrame,
+      stepOneFrame: (mask: number = 0, turn: number = 0) => stepOneFrame(mask, turn, false),
       startLevel,
       getWasmBytes: () => engine.byteLength,
       isUsingRealHrWasm: () => true,
       getTile: (tx: number, ty: number) =>
         getMem32()[(MEM_MAP_BASE + ((ty * DOOM_MAP_SIZE + tx) << 2)) >> 2],
+      getSeen: (tx: number, ty: number) =>
+        getMem32()[(MEM_SEEN_BASE + ((ty * DOOM_MAP_SIZE + tx) << 2)) >> 2],
       getDoorOpen: (tx: number, ty: number) =>
         getMem32()[(MEM_DOOR_BASE + ((ty * DOOM_MAP_SIZE + tx) << 2)) >> 2] & 511,
       setGodMode: (on: boolean) => {
         getMem32()[(MEM_STATE_BASE + 112) >> 2] = on ? 1 : 0;
       },
       getEnemy: (idx: number) => {
+        if (idx < 0 || idx >= DOOM_MAX_ENEMIES) {
+          return { active: 0, kind: 0, x: 0, y: 0, hp: 0, state: 0 };
+        }
         const m32 = getMem32();
         const b = MEM_ENEMIES_BASE + idx * 40;
         return {
@@ -994,6 +988,9 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
         };
       },
       getItem: (idx: number) => {
+        if (idx < 0 || idx >= DOOM_MAX_ITEMS) {
+          return { active: 0, kind: 0, x: 0, y: 0 };
+        }
         const m32 = getMem32();
         const b = MEM_ITEMS_BASE + idx * 24;
         return {
@@ -1009,11 +1006,18 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     if (winEl) {
       WINDOW_CLOSE_HOOKS.set(winEl, () => {
         window.clearInterval(timerId);
+        if (isPointerLocked() && document.exitPointerLock) document.exitPointerLock();
         window.removeEventListener('mousemove', onWinMouseMove);
         window.removeEventListener('mouseup', onWinMouseUp);
+        window.removeEventListener('resize', syncResponsiveDeck);
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('keyup', onKeyUp);
         window.removeEventListener('blur', resetInputs);
+        pointerEl.removeEventListener('wheel', onStageWheel);
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('pointerlockchange', onPointerLockChange);
+        }
+        for (const fn of touchCleanups) fn();
         resetInputs();
         BOUND_DOM_ELEMENTS.delete(body);
       });
@@ -1023,37 +1027,41 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
 
 export const DoomApp: AppDefinition = {
   id: AppId.Doom,
-  name: 'HR-DOOM',
-  subtitle: 'HR-Lang 2.5D Raycaster',
+  name: 'DOM',
+  subtitle: 'Retro 2.5D Raycaster',
   category: 'Games',
   binaryPath: '/bin/hr_doom.elf',
   iconSvg: SVG_ICONS.doom,
   windowIconSvg: SVG_ICONS.doom,
   iconBg: '#7f1d1d',
   iconGlow: '#ef4444',
-  defaultWidth: 560,
-  defaultHeight: 432,
+  defaultWidth: 580,
+  defaultHeight: 444,
   startMenuSlot: StartMenuSlot.FrequentLeft,
-  startMenuLabel: 'HR-DOOM',
+  startMenuLabel: 'DOM',
   desktopShortcut: true,
-  desktopShortcutLabel: 'HR-DOOM',
-  desktopIconBadgeHtml: `<div class="app-icon-wrapper" style="background: #7f1d1d; border: 2px solid #fca5a5; border-top: 4px solid #facc15;"><span style="color:#fef08a;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;font-weight:bold;">DOOM</span><span style="display:none;">${SVG_ICONS.doom}</span></div>`,
-  cliAliases: ['doom', 'hr-doom', 'hr_doom', 'hr_doom.elf', 'raycaster'],
+  desktopShortcutLabel: 'DOM',
+  desktopIconBadgeHtml: `<div class="app-icon-wrapper" style="background: #7f1d1d; border: 2px solid #fca5a5; border-top: 4px solid #facc15;"><span style="color:#fef08a;font-family:DejaVu Sans Mono,monospace;font-size:9.5px;font-weight:bold;letter-spacing:0.5px;">DOM</span><span style="display:none;">${SVG_ICONS.doom}</span></div>`,
+  cliAliases: ['dom', 'doom', 'hr-dom', 'hr-doom', 'hr_doom', 'hr_doom.elf', 'raycaster'],
   renderStaticHtml: () => renderDoomHtml(),
   bindControls: (_winEl: HTMLElement, bodyEl: HTMLElement, wm: WindowManagerInterface) =>
     bindDoomControls(bodyEl, wm),
   launch: (wm: WindowManagerInterface) => {
+    const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 800;
+    const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 600;
+    const winW = vw >= 900 ? 640 : 560;
+    const winH = vh >= 700 ? 488 : 432;
     wm.openWindow({
       id: AppId.Doom,
       appId: AppId.Doom,
       binaryPath: '/bin/hr_doom.elf',
-      title: 'HR-DOOM — Native HR-Lang Raycaster',
+      title: 'DOM — Retro Raycaster',
       iconSvg: SVG_ICONS.doom,
       iconBg: 'transparent',
-      width: 560,
-      height: 432,
-      x: 112,
-      y: 34,
+      width: winW,
+      height: winH,
+      x: Math.max(84, Math.round((vw - winW) * 0.45)),
+      y: Math.max(24, Math.round((vh - 36 - winH) * 0.35)),
       contentRenderer: body => {
         applySolidSurface(body, '#ece9d8');
         if (!body.querySelector('#doom-root')) {

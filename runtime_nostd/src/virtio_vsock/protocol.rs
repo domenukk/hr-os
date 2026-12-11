@@ -247,6 +247,39 @@ impl AvfNetOp {
 
 pub const TELEMETRY_SNAPSHOT_BYTES: usize = 48;
 
+/// Wall-clock timeout waiting for peer vsock TX credit (`6_000` ticks @ 1000 Hz = `6.0 s`).
+pub const CREDIT_WAIT_TIMEOUT_TICKS: u64 = 6_000;
+/// Interval between `OP_CREDIT_REQUEST` + `rxq` kick reprobes (`50` ticks @ 1000 Hz = `50 ms`).
+pub const CREDIT_REPROBE_INTERVAL_TICKS: u64 = 50;
+/// Hard safety cap on credit-wait spin iterations if hardware timer ticks ever stall.
+pub const CREDIT_WAIT_MAX_SPINS: u32 = u32::MAX;
+
+/// Next action for a peer-credit-exhausted `virtio-vsock` TX wait iteration.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum CreditWaitAction {
+    Continue,
+    Reprobe,
+    Timeout,
+}
+
+#[inline]
+pub const fn evaluate_credit_wait(
+    start_ticks: u64,
+    last_probe_ticks: u64,
+    now_ticks: u64,
+    spin_iter: u32,
+) -> CreditWaitAction {
+    if now_ticks.saturating_sub(start_ticks) >= CREDIT_WAIT_TIMEOUT_TICKS
+        || spin_iter >= CREDIT_WAIT_MAX_SPINS
+    {
+        CreditWaitAction::Timeout
+    } else if now_ticks.saturating_sub(last_probe_ticks) >= CREDIT_REPROBE_INTERVAL_TICKS {
+        CreditWaitAction::Reprobe
+    } else {
+        CreditWaitAction::Continue
+    }
+}
+
 const DIAG_HOST_CONNECTED_PORT: &str = "[HROS-AVF] vsock host connected port=";
 const DIAG_FIELD_BUF_ALLOC: &str = " buf_alloc=";
 const DIAG_FIELD_FWD: &str = " fwd=";
