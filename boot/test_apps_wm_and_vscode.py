@@ -193,14 +193,14 @@ def compile_temp_webshell_bundle(tmp_dir: Path) -> Path:
             "--target",
             "ES2020",
             "--module",
-            "None",
+            "ES2020",
             "--lib",
             "DOM,ES2020",
             "--strict",
             "--noImplicitAny",
             "--removeComments",
-            "--outFile",
-            str(bundle_js),
+            "--outDir",
+            str(tmp_dir),
             str(bundle_ts),
         ]
     res = subprocess.run(cmd, cwd=str(PROJECT_ROOT), capture_output=True, text=True, check=False)

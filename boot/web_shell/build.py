@@ -345,6 +345,7 @@ BUNDLE_FILES: list[str] = [
     f"{BASE}/apps/editor_autocomplete.ts",
     f"{BASE}/apps/editor_designer.ts",
     f"{BASE}/apps/editor_disk_dialog.ts",
+    f"{BASE}/apps/editor_new_project.ts",
     f"{BASE}/apps/editor_menus.ts",
     f"{BASE}/apps/editor.ts",
     f"{BASE}/apps/explorer_views.ts",
@@ -445,7 +446,7 @@ def main(argv: list[str] | None = None) -> None:
 
     with tempfile.TemporaryDirectory(prefix="hros_webshell_build_") as tmp_dir:
         tmp_bundle_path = os.path.join(tmp_dir, "desktop_bundle.ts")
-        tmp_raw_js_path = os.path.join(tmp_dir, "desktop_raw.js")
+        tmp_raw_js_path = os.path.join(tmp_dir, "desktop_bundle.js")
         tmp_containers_path = os.path.join(tmp_dir, "extracted_app_containers.json")
         tmp_solid_html_path = os.path.join(tmp_dir, "desktop_shell_solidified.html")
 
@@ -486,12 +487,12 @@ export * from './apps/registry';
         )
         cmd = tsc_prefix + [
             "--target", "ES2020",
-            "--module", "None",
+            "--module", "ES2020",
             "--lib", "DOM,ES2020",
             "--strict",
             "--noImplicitAny",
             "--removeComments",
-            "--outFile", tmp_raw_js_path,
+            "--outDir", tmp_dir,
             tmp_bundle_path,
         ]
         res = subprocess.run(cmd, cwd=str(PROJECT_ROOT), capture_output=True, text=True)

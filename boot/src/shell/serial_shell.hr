@@ -356,6 +356,26 @@ cook shell_exec |d-_-b buf_addr, d-_-b buf_len, SerialPort serial| {uwu}
         cooked >_<
     {owo}
 
+    ~//~ Bare-metal #![no_std] cit W^X slab + CFI + cache self-test
+    vibe cmd_match buf_addr / buf_len / {{cit}} // =_= 1 {uwu}
+        fr d-_-b cit_res ~> hr_cit_selftest // >_<
+        serial's print {{[CIT] Selftest result: }} // >_<
+        serial's print_num cit_res // >_<
+        serial's newline // >_<
+        cooked >_<
+    {owo}
+
+    ~//~ Compile and execute HR-Lang code via cached cit W^X slabs
+    vibe cmd_starts_with buf_addr / buf_len / {{cit }} // =_= 1 {uwu}
+        fr d-_-b cit_src ~> buf_addr +_+ 4 >_<
+        fr d-_-b cit_src_len ~> buf_len -_- 4 >_<
+        fr d-_-b cit_val ~> hr_cit_compile_and_run cit_src / cit_src_len // >_<
+        serial's print {{[CIT] Result: }} // >_<
+        serial's print_num cit_val // >_<
+        serial's newline // >_<
+        cooked >_<
+    {owo}
+
     ~//~ JIT compile and execute HR-Lang code from the command line
     vibe cmd_starts_with buf_addr / buf_len / {{jit }} // =_= 1 {uwu}
         fr d-_-b jit_pid ~> proc_create {{jit}} // >_<

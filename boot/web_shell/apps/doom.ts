@@ -4,8 +4,8 @@
  * 100% of game state, trig LUT, DDA raycasting, procedural 16x16 wall texturing,
  * auto-closing sliding & keycard-locked doors, fog-of-war automap, Z-buffered
  * billboards, 3 weapons + emergency reserve, explosive barrel chains, knockback,
- * camera shake, 4 enemy archetypes (incl. Cyber-Baron boss), and 3 distinct
- * looping sectors (`E1M1`, `E1M2`, `E1M3`) run inside real WebAssembly compiled
+ * camera shake, 4 enemy archetypes (incl. Cyber-Baron boss), secret push-walls,
+ * and 5 distinct campaign sectors (`E1M1`..`E1M5`) run inside real WebAssembly compiled
  * from `boot/src/apps/doom_{engine,levels,textures,vfx,sprites,weapons,renderer}.hr`.
  */
 
@@ -17,39 +17,40 @@ import {
   WINDOW_CLOSE_HOOKS,
   WindowManagerInterface,
   escapeHtml,
-  getHostGlobals,
 } from '../core/types';
 import { applySolidSurface, isStandardRgbBrowser, solidifyDomSurfaces } from '../core/surface';
 import { EXFAT_SERVICE } from '../core/exfat_service';
 import { VFS_INSTANCE } from '../core/vfs';
 import { SVG_ICONS } from '../ui/icons';
 import { openFileInEditor } from './editor';
-import { playDomSfxMask } from './doom_sfx';
+import {
+  DOOM_BUNDLE_HR_PATH,
+  DOOM_EXFAT_HR_FILES,
+  DoomSnapshot,
+  decodeEmbeddedDomSource,
+  instantiateDomWasm,
+  playDomSfxMask,
+} from './doom_sfx';
 
 const EMBEDDED_DOOM_ENGINE_WASM_B64 = '__HROS_DOOM_ENGINE_WASM_B64__';
 const EMBEDDED_DOOM_ENGINE_HR_SRC_B64 = '__HROS_DOOM_ENGINE_HR_SRC_B64__';
-const DOOM_EXFAT_HR_FILES: readonly string[] = [
-  '/mnt/exfat/doom_engine.hr',
-  '/mnt/exfat/doom_levels.hr',
-  '/mnt/exfat/doom_textures.hr',
-  '/mnt/exfat/doom_vfx.hr',
-  '/mnt/exfat/doom_sprites.hr',
-  '/mnt/exfat/doom_weapons.hr',
-  '/mnt/exfat/doom_renderer.hr',
-];
-const DOOM_BUNDLE_HR_PATH = '/mnt/exfat/doom_bundle.hr';
 
 import {
-  DOOM_FACE_HEIGHT,
-  DOOM_FACE_WIDTH,
+  DOM_CAMPAIGN_SECTORS,
+  DOM_DIFFICULTY_LABELS,
+  DOM_MESSAGES,
   DOOM_FB_HEIGHT,
   DOOM_FB_WIDTH,
   DOOM_MAP_SIZE,
   DOOM_MAX_ENEMIES,
   DOOM_MAX_ITEMS,
+  DomOverlayKind,
+  DoomDifficulty,
   DoomGameMode,
   DoomInputBit,
   DoomStateOffset,
+  DoomTallyStats,
+  DoomWasmExports,
   MEM_DOOR_BASE,
   MEM_ENEMIES_BASE,
   MEM_FB_BASE,
@@ -58,11 +59,20 @@ import {
   MEM_SEEN_BASE,
   MEM_STATE_BASE,
   computeMinimapDigest,
+  doomKeyEventToInputBit,
   drawMarineFace,
+  formatParSeconds,
+  renderDomDeadOverlayHtml,
+  renderDomDesktopBadgeHtml,
+  renderDomIntermissionOverlayHtml,
+  renderDomPausedOverlayHtml,
+  renderDomStoryDossierHtml,
+  renderDomTitleOverlayHtml,
+  renderDomVictoryOverlayHtml,
   renderDoomHtml,
   renderMinimapFromWasm,
 } from './doom_hud';
-export { DoomGameMode, DoomInputBit, renderDoomHtml };
+export { DoomDifficulty, DoomGameMode, DoomInputBit, renderDoomHtml };
 
 const DOOM_TICK_INTERVAL_MS = 33;
 const DOOM_MAX_ACCUM_MS = 198;
@@ -72,117 +82,8 @@ const POINTER_LOCK_SENSITIVITY_Q4 = 6;
 const DRAG_CLICK_THRESHOLD_PX = 5;
 const PORTRAIT_DECK_MAX_VIEWPORT_W = 700;
 
-const DOM_SECTOR_LABELS: readonly string[] = [
-  'E1M1: Cobalt Hangar',
-  'E1M2: Toxic Reactor',
-  'E1M3: Cyber Sanctum',
-];
-
-const DOM_MESSAGES: Readonly<Record<number, string>> = {
-  1: '+ Medkit (+HP)',
-  2: '+ Shotgun Shells',
-  3: '+ Plasma Cells',
-  4: '+ Combat Armor',
-  5: '★ BLUE KEYCARD acquired!',
-  6: '★ PUMP SHOTGUN [2] acquired!',
-  7: '★ PLASMA RIFLE [3] acquired!',
-  8: 'Locked — Requires BLUE KEYCARD',
-  9: '▸ Blast door opening...',
-  10: 'KABOOM! Barrel detonated!',
-  11: '✓ SECTOR CLEAR! Portal activated!',
-  12: 'Out of ammo — Switched to Pistol [1]',
-  13: '★ CYBER-BARON DESTROYED! (+1200)',
-};
-
-interface DoomWasmExports {
-  readonly memory: WebAssembly.Memory;
-  readonly doom_init: (levelIdx: number) => number;
-  readonly doom_next_level: () => number;
-  readonly doom_tick: (inputMask: number, turnDelta: number) => number;
-  readonly doom_render: () => number;
-  readonly doom_clear_sfx: () => number;
-  readonly doom_get_state: (offset: number) => number;
-  readonly doom_get_fb_ptr: () => number;
-  readonly doom_get_fb_width: () => number;
-  readonly doom_get_fb_height: () => number;
-}
-
-export interface DoomSnapshot {
-  readonly wasmBytes: number;
-  readonly px: number;
-  readonly py: number;
-  readonly tileX: number;
-  readonly tileY: number;
-  readonly angle: number;
-  readonly hp: number;
-  readonly armor: number;
-  readonly ammo: number;
-  readonly weapon: number;
-  readonly weaponsOwned: number;
-  readonly keys: number;
-  readonly kills: number;
-  readonly totalEnemies: number;
-  readonly level: number;
-  readonly mode: DoomGameMode;
-  readonly ticks: number;
-  readonly lvlTicks: number;
-  readonly score: number;
-  readonly msgId: number;
-  readonly aggroArmed: boolean;
-  readonly minimapOpen: boolean;
-}
-
-function decodeBase64WasmBytes(b64: string): Uint8Array {
-  if (!b64 || b64.startsWith('__HROS_')) return new Uint8Array(0);
-  const nodeBuf = getHostGlobals().Buffer;
-  if (typeof nodeBuf !== 'undefined') {
-    return new Uint8Array(nodeBuf.from(b64, 'base64'));
-  }
-  if (typeof atob === 'function') {
-    const raw = atob(b64);
-    const out = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i) & 0xff;
-    return out;
-  }
-  return new Uint8Array(0);
-}
-
-function decodeEmbeddedDomSource(): string {
-  const bytes = decodeBase64WasmBytes(EMBEDDED_DOOM_ENGINE_HR_SRC_B64);
-  if (bytes.byteLength === 0) return '';
-  if (typeof TextDecoder !== 'undefined') return new TextDecoder('utf-8').decode(bytes);
-  let out = '';
-  for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
-  return out;
-}
-
-function instantiateDomWasm(): { readonly exports: DoomWasmExports; readonly byteLength: number } {
-  const bytes = decodeBase64WasmBytes(EMBEDDED_DOOM_ENGINE_WASM_B64);
-  if (bytes.byteLength < 8) {
-    throw new Error('DOM WebAssembly engine binary missing (run boot/web_shell/build.py)');
-  }
-  const mod = new WebAssembly.Module(bytes.buffer as ArrayBuffer);
-  const imports: WebAssembly.Imports = {};
-  for (const imp of WebAssembly.Module.imports(mod)) {
-    const ns = (imports[imp.module] as Record<string, WebAssembly.ImportValue>) || {};
-    ns[imp.name] = () => 0;
-    imports[imp.module] = ns;
-  }
-  const inst = new WebAssembly.Instance(mod, imports);
-  const exports = inst.exports as unknown as DoomWasmExports;
-  const MIN_DOOM_WASM_PAGES = 16;
-  const curPages = Math.floor(exports.memory.buffer.byteLength / 65536);
-  if (curPages < MIN_DOOM_WASM_PAGES) {
-    exports.memory.grow(MIN_DOOM_WASM_PAGES - curPages);
-  }
-  return { exports, byteLength: bytes.byteLength };
-}
-
 function formatSectorTime(lvlTicks: number): string {
-  const totalSec = Math.max(0, Math.floor((lvlTicks * DOOM_TICK_INTERVAL_MS) / 1000));
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+  return formatParSeconds(Math.floor((lvlTicks * DOOM_TICK_INTERVAL_MS) / 1000));
 }
 
 export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface): void {
@@ -192,16 +93,17 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
   const canvas = body.querySelector('#doom-canvas') as HTMLCanvasElement | null;
   const minimap = body.querySelector('#doom-minimap') as HTMLCanvasElement | null;
   const stage = body.querySelector('#doom-stage') as HTMLElement | null;
+  const viewport = body.querySelector('#doom-viewport') as HTMLElement | null;
+  const hudBar = body.querySelector('#doom-hud-bar') as HTMLElement | null;
   const touchDeck = body.querySelector('#doom-touch-deck') as HTMLElement | null;
   const desktopPads = body.querySelector('#doom-desktop-pads') as HTMLElement | null;
   const keyHint = body.querySelector('#doom-key-hint') as HTMLElement | null;
   const msgEl = body.querySelector('#doom-msg-banner') as HTMLElement | null;
+  const objStripEl = body.querySelector('#doom-obj-strip') as HTMLElement | null;
   const overlay = body.querySelector('#doom-overlay') as HTMLElement | null;
-  const ovTitle = body.querySelector('#doom-ov-title') as HTMLElement | null;
-  const ovSub = body.querySelector('#doom-ov-sub') as HTMLElement | null;
-  const ovAction = body.querySelector('#doom-ov-action') as HTMLButtonElement | null;
   const levelSel = body.querySelector('#doom-level-select') as HTMLSelectElement | null;
   const newBtn = body.querySelector('#doom-btn-new') as HTMLElement | null;
+  const storyBtn = body.querySelector('#doom-btn-story') as HTMLElement | null;
   const mapBtn = body.querySelector('#doom-btn-map') as HTMLElement | null;
   const mlookBtn = body.querySelector('#doom-btn-mlook') as HTMLElement | null;
   const sfxBtn = body.querySelector('#doom-btn-sfx') as HTMLElement | null;
@@ -218,7 +120,7 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
 
   let engine: { readonly exports: DoomWasmExports; readonly byteLength: number };
   try {
-    engine = instantiateDomWasm();
+    engine = instantiateDomWasm(EMBEDDED_DOOM_ENGINE_WASM_B64);
   } catch (err) {
     if (stage) {
       stage.innerHTML = `<div style="padding:16px;color:#fecaca;font-family:monospace;font-size:11px;">[DOM ERROR] ${escapeHtml(String(err))}</div>`;
@@ -227,13 +129,10 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
   }
 
   const dex = engine.exports;
-  if (badgeEl) {
-    badgeEl.textContent = `DOM ${(engine.byteLength / 1024).toFixed(1)}K`;
-  }
 
   const faceCv = body.querySelector('#doom-hud-face-cv') as HTMLCanvasElement | null;
-  const ctx2d = canvas?.getContext('2d') || null;
-  const miniCtx = minimap?.getContext('2d') || null;
+  const ctx2d = canvas?.getContext('2d', { alpha: false }) || canvas?.getContext('2d') || null;
+  const miniCtx = minimap?.getContext('2d', { alpha: false }) || minimap?.getContext('2d') || null;
   const faceCtx = faceCv?.getContext('2d') || null;
   const imgData = ctx2d ? ctx2d.createImageData(DOOM_FB_WIDTH, DOOM_FB_HEIGHT) : null;
 
@@ -247,23 +146,35 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
   let minimapOpen = true;
   let sfxEnabled = true;
   let paused = false;
-  let lastFaceKey = '';
-  let lastOverlayMode: DoomGameMode = DoomGameMode.Playing;
+  let activeOverlay: DomOverlayKind = DomOverlayKind.Title;
+  let selectedDifficulty: DoomDifficulty = DoomDifficulty.Marine;
+  let lastFaceKey = -1;
+  let lastOverlayRenderKey = '';
+  let lastObjKey = -1;
   let lastAmmo = Number.NaN;
   let lastHp = Number.NaN;
   let lastArmor = Number.NaN;
   let lastHasBlue: boolean | null = null;
-  let lastKillsKey = '';
+  let lastKills = -1;
+  let lastTotalEnemies = -1;
+  let lastLevelVal = -1;
   let lastScore = Number.NaN;
   let lastWeapon = Number.NaN;
   let lastWeaponsOwned = Number.NaN;
   let lastMsgId = Number.NaN;
+  let lastMinimapVisible: boolean | null = null;
+  let lastMsgVisible: boolean | null = null;
+  let lastOverlayVisibleKind: DomOverlayKind = DomOverlayKind.None;
   let lastMinimapDigest = Number.NaN;
   let liveFramesInSec = 0;
   let fpsWindowStart = Date.now();
   let lastLiveFps = 30;
   let lastTickWallMs = Date.now();
   let accumMs = 0;
+  const syncSkillBadge = (): void => {
+    if (badgeEl) badgeEl.textContent = (DOM_DIFFICULTY_LABELS[selectedDifficulty] || 'Marine').toUpperCase();
+  };
+  syncSkillBadge();
 
   if (minimap) minimap.style.display = 'block';
   if (stage) applySolidSurface(stage, '#070a0f');
@@ -282,19 +193,42 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
     const isPortraitTouch = vw <= PORTRAIT_DECK_MAX_VIEWPORT_W && vh > vw;
-    if (touchDeck) touchDeck.style.display = isPortraitTouch ? 'flex' : 'none';
+    const overlayActive = activeOverlay !== DomOverlayKind.None;
+    if (touchDeck) {
+      touchDeck.style.display = isPortraitTouch ? 'flex' : 'none';
+      touchDeck.style.flex = isPortraitTouch && !overlayActive ? '1 1 auto' : '0 0 auto';
+    }
+    if (stage) {
+      stage.style.flex = isPortraitTouch && !overlayActive ? '0 0 auto' : '1 1 auto';
+      stage.style.aspectRatio = isPortraitTouch && !overlayActive ? '320 / 192' : '';
+    }
+    if (viewport) {
+      viewport.style.width = isPortraitTouch ? '100%' : 'auto';
+      viewport.style.height = isPortraitTouch && overlayActive ? 'auto' : '100%';
+    }
+    if (minimap) {
+      const mSz = isPortraitTouch ? '80px' : '112px';
+      minimap.style.width = mSz;
+      minimap.style.height = mSz;
+    }
+    if (msgEl) {
+      msgEl.style.maxWidth = isPortraitTouch ? 'calc(100% - 94px)' : 'calc(100% - 130px)';
+      msgEl.style.fontSize = isPortraitTouch ? '8.5px' : '9.5px';
+    }
+    if (hudBar) {
+      hudBar.style.display = isPortraitTouch ? 'grid' : 'flex';
+      hudBar.style.gridTemplateColumns = isPortraitTouch ? '1.35fr 1fr 0.85fr 1fr' : '';
+      hudBar.style.gap = isPortraitTouch ? '3px' : '4px';
+    }
+    if (fpsEl) fpsEl.style.marginRight = isPortraitTouch ? '18px' : '10px';
     if (desktopPads) desktopPads.style.display = isPortraitTouch ? 'none' : 'flex';
     if (keyHint) {
       keyHint.textContent = isPortraitTouch
         ? 'Drag stage: Turn • Tap: Fire'
         : 'WASD • Drag/Mouse • Space/LMB: Fire • E/RMB: Use • 1-3';
     }
-    if (badgeEl) {
-      badgeEl.style.display = vw < 430 ? 'none' : 'inline';
-    }
-    if (mlookBtn && supportsPointerLock) {
-      mlookBtn.style.display = isPortraitTouch ? 'none' : 'inline-block';
-    }
+    if (badgeEl) badgeEl.style.display = vw < 430 ? 'none' : 'inline';
+    if (mlookBtn && supportsPointerLock) mlookBtn.style.display = isPortraitTouch ? 'none' : 'inline-block';
   };
   syncResponsiveDeck();
 
@@ -356,8 +290,14 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
       keys: rd(DoomStateOffset.Keys),
       kills: rd(DoomStateOffset.Kills),
       totalEnemies: rd(DoomStateOffset.TotalEnemies),
+      itemsGot: rd(DoomStateOffset.ItemsGot),
+      itemsTotal: rd(DoomStateOffset.ItemsTotal),
+      secretsGot: rd(DoomStateOffset.SecretsGot),
+      secretsTotal: rd(DoomStateOffset.SecretsTotal),
+      difficulty: rd(DoomStateOffset.Difficulty) as DoomDifficulty,
       level: rd(DoomStateOffset.Level),
       mode: rd(DoomStateOffset.Mode) as DoomGameMode,
+      overlayKind: activeOverlay,
       ticks: rd(DoomStateOffset.Ticks),
       lvlTicks: rd(DoomStateOffset.LvlTicks),
       score: rd(DoomStateOffset.Score),
@@ -414,18 +354,17 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
         keyEl.style.color = hasBlue ? '#38bdf8' : '#64748b';
       }
     }
-    if (killsEl) {
-      const killsKey = `${snap.kills}/${snap.totalEnemies}`;
-      if (killsKey !== lastKillsKey) {
-        lastKillsKey = killsKey;
-        killsEl.textContent = killsKey;
-      }
+    if (killsEl && (snap.kills !== lastKills || snap.totalEnemies !== lastTotalEnemies)) {
+      lastKills = snap.kills;
+      lastTotalEnemies = snap.totalEnemies;
+      killsEl.textContent = `${snap.kills}/${snap.totalEnemies}`;
     }
     if (scoreEl && snap.score !== lastScore) {
       lastScore = snap.score;
       scoreEl.textContent = String(snap.score);
     }
-    if (levelSel && levelSel.value !== String(snap.level)) {
+    if (levelSel && snap.level !== lastLevelVal) {
+      lastLevelVal = snap.level;
       levelSel.value = String(snap.level);
     }
     if (snap.weapon !== lastWeapon || snap.weaponsOwned !== lastWeaponsOwned) {
@@ -442,60 +381,166 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     }
 
     const firing = muzzleT > 0 || hitT > 0;
-    const hpTier = snap.hp <= 25 ? 0 : snap.hp <= 55 ? 1 : 2;
-    const faceKey = `${hpTier}:${painT > 0 ? 1 : 0}:${firing ? 1 : 0}:${snap.mode}`;
+    const pickupT = m32[(MEM_STATE_BASE + DoomStateOffset.PickupT) >> 2];
+    const glanceBucket = (snap.ticks >> 5) & 3;
+    const glanceDir = glanceBucket === 1 ? -1 : glanceBucket === 3 ? 1 : 0;
+    const hpTier = snap.hp <= 25 ? 0 : snap.hp <= 60 ? 1 : 2;
+    const faceKey =
+      hpTier |
+      ((painT > 0 ? 1 : 0) << 2) |
+      ((firing ? 1 : 0) << 3) |
+      ((pickupT > 0 ? 1 : 0) << 4) |
+      (((glanceDir + 1) & 3) << 5) |
+      ((snap.mode & 7) << 7);
     if (faceKey !== lastFaceKey) {
       lastFaceKey = faceKey;
-      if (faceEl) faceEl.dataset.faceState = faceKey;
-      if (faceCtx) drawMarineFace(faceCtx, snap.hp, painT, firing, snap.mode);
+      if (faceEl) {
+        faceEl.dataset.faceState = `${hpTier}:${painT > 0 ? 1 : 0}:${firing ? 1 : 0}:${pickupT > 0 ? 1 : 0}:${glanceDir}:${snap.mode}`;
+      }
+      if (faceCtx) drawMarineFace(faceCtx, snap.hp, painT, firing, snap.mode, pickupT, glanceDir);
     }
 
-    if (msgEl && snap.msgId !== lastMsgId) {
-      lastMsgId = snap.msgId;
-      const text = DOM_MESSAGES[snap.msgId];
-      if (text) {
-        msgEl.textContent = text;
-        msgEl.style.display = 'block';
+    const desiredOverlay =
+      snap.mode === DoomGameMode.LevelClear
+        ? DomOverlayKind.Intermission
+        : snap.mode === DoomGameMode.Victory
+        ? DomOverlayKind.Victory
+        : snap.mode === DoomGameMode.Dead
+        ? DomOverlayKind.Dead
+        : activeOverlay === DomOverlayKind.Title || activeOverlay === DomOverlayKind.Story
+        ? activeOverlay
+        : paused
+        ? DomOverlayKind.Paused
+        : DomOverlayKind.None;
+
+    if (desiredOverlay !== activeOverlay) {
+      activeOverlay = desiredOverlay;
+      syncResponsiveDeck();
+    }
+    const gameplayHudVisible = activeOverlay === DomOverlayKind.None && snap.mode === DoomGameMode.Playing;
+    const wantMinimap = gameplayHudVisible && minimapOpen;
+    if (minimap && wantMinimap !== lastMinimapVisible) {
+      lastMinimapVisible = wantMinimap;
+      minimap.style.display = wantMinimap ? 'block' : 'none';
+    }
+    if (msgEl) {
+      let wantMsg = false;
+      if (gameplayHudVisible) {
+        if (snap.msgId !== lastMsgId) {
+          lastMsgId = snap.msgId;
+          msgEl.textContent = DOM_MESSAGES[snap.msgId] || '';
+        }
+        wantMsg = Boolean(DOM_MESSAGES[snap.msgId]);
+      }
+      if (wantMsg !== lastMsgVisible) {
+        lastMsgVisible = wantMsg;
+        msgEl.style.display = wantMsg ? 'block' : 'none';
+      }
+    }
+    if (objStripEl) {
+      const hasBlue = (snap.keys & 1) !== 0;
+      const objKey =
+        (gameplayHudVisible ? 1 : 0) |
+        ((snap.level & 15) << 1) |
+        ((hasBlue ? 1 : 0) << 5) |
+        ((snap.secretsGot & 31) << 6) |
+        ((snap.secretsTotal & 31) << 11);
+      if (objKey !== lastObjKey) {
+        lastObjKey = objKey;
+        if (gameplayHudVisible) {
+          const secSpec = DOM_CAMPAIGN_SECTORS[snap.level] || DOM_CAMPAIGN_SECTORS[0];
+          const objTxt = hasBlue ? secSpec.objectiveHasKey : secSpec.objectiveNoKey;
+          objStripEl.textContent = `${secSpec.code} OBJ: ${objTxt}  •  Secrets ${snap.secretsGot}/${snap.secretsTotal}`;
+          objStripEl.style.display = 'block';
+        } else {
+          objStripEl.style.display = 'none';
+        }
+      }
+    }
+
+    if (overlay) {
+      if (activeOverlay === DomOverlayKind.None) {
+        if (lastOverlayVisibleKind !== DomOverlayKind.None || lastOverlayRenderKey === '') {
+          lastOverlayVisibleKind = DomOverlayKind.None;
+          lastOverlayRenderKey = 'none';
+          overlay.style.display = 'none';
+        }
       } else {
-        msgEl.style.display = 'none';
+        const overlayKey = `${activeOverlay}:${snap.level}:${snap.kills}:${snap.itemsGot}:${snap.secretsGot}:${snap.score}:${selectedDifficulty}:${snap.keys}`;
+        if (overlayKey !== lastOverlayRenderKey) {
+          lastOverlayVisibleKind = activeOverlay;
+          lastOverlayRenderKey = overlayKey;
+          renderActiveOverlay(snap);
+        }
       }
     }
+  };
 
-    if (overlay && snap.mode !== lastOverlayMode) {
-      lastOverlayMode = snap.mode;
-      const timeStr = formatSectorTime(snap.lvlTicks);
-      if (snap.mode === DoomGameMode.LevelClear) {
-        if (isPointerLocked() && document.exitPointerLock) document.exitPointerLock();
-        overlay.style.display = 'flex';
-        if (ovTitle) {
-          ovTitle.textContent = `${DOM_SECTOR_LABELS[snap.level] || 'SECTOR'} CLEAR!`;
-          ovTitle.style.color = '#4ade80';
-        }
-        if (ovSub) ovSub.textContent = `Kills: ${snap.kills}/${snap.totalEnemies}  •  Time: ${timeStr}  •  Score: ${snap.score}`;
-        if (ovAction) ovAction.textContent = 'Next Sector →';
-      } else if (snap.mode === DoomGameMode.Victory) {
-        if (isPointerLocked() && document.exitPointerLock) document.exitPointerLock();
-        overlay.style.display = 'flex';
-        if (ovTitle) {
-          ovTitle.textContent = 'VICTORY — ALL SECTORS CLEARED!';
-          ovTitle.style.color = '#facc15';
-        }
-        if (ovSub) ovSub.textContent = `Kills: ${snap.kills}/${snap.totalEnemies}  •  Time: ${timeStr}  •  Final Score: ${snap.score}`;
-        if (ovAction) ovAction.textContent = 'Play Again';
-      } else if (snap.mode === DoomGameMode.Dead) {
-        if (isPointerLocked() && document.exitPointerLock) document.exitPointerLock();
-        overlay.style.display = 'flex';
-        if (ovTitle) {
-          ovTitle.textContent = 'YOU WERE FRAGGED';
-          ovTitle.style.color = '#f87171';
-        }
-        if (ovSub) ovSub.textContent = `${DOM_SECTOR_LABELS[snap.level] || 'E1M1'}  •  Kills: ${snap.kills}/${snap.totalEnemies}  •  Score: ${snap.score}`;
-        const isTouch = typeof window !== 'undefined' && window.innerWidth <= PORTRAIT_DECK_MAX_VIEWPORT_W && window.innerHeight > window.innerWidth;
-        if (ovAction) ovAction.textContent = isTouch ? 'Respawn' : 'Respawn [R]';
-      } else if (!paused) {
-        overlay.style.display = 'none';
-      }
+  const toTallyStats = (snap: DoomSnapshot): DoomTallyStats => ({
+    level: snap.level,
+    kills: snap.kills,
+    totalEnemies: snap.totalEnemies,
+    itemsGot: snap.itemsGot,
+    itemsTotal: snap.itemsTotal,
+    secretsGot: snap.secretsGot,
+    secretsTotal: snap.secretsTotal,
+    lvlTicks: snap.lvlTicks,
+    score: snap.score,
+    hasBlueKey: (snap.keys & 1) !== 0,
+  });
+
+  const bindOverlayButtons = (): void => {
+    if (!overlay) return;
+    const actionBtn = overlay.querySelector('#doom-ov-action') as HTMLButtonElement | null;
+    if (actionBtn) {
+      actionBtn.onclick = () => triggerOverlayPrimaryAction();
     }
+    const titleBtn = overlay.querySelector('#doom-ov-title-btn') as HTMLButtonElement | null;
+    if (titleBtn) {
+      titleBtn.onclick = () => openTitleScreen();
+    }
+    overlay.querySelectorAll('.doom-diff-btn').forEach(btn => {
+      (btn as HTMLElement).onclick = () => {
+        const d = parseInt((btn as HTMLElement).getAttribute('data-diff') || '1', 10);
+        setDifficulty(d as DoomDifficulty);
+      };
+    });
+    overlay.querySelectorAll('.doom-sector-chip').forEach(btn => {
+      (btn as HTMLElement).onclick = () => {
+        const lv = parseInt((btn as HTMLElement).getAttribute('data-sector') || '0', 10) || 0;
+        startLevel(lv);
+      };
+    });
+  };
+
+  const renderActiveOverlay = (snap: DoomSnapshot): void => {
+    if (!overlay) return;
+    if (activeOverlay === DomOverlayKind.None) {
+      overlay.style.display = 'none';
+      return;
+    }
+    if (isPointerLocked() && document.exitPointerLock) document.exitPointerLock();
+    overlay.style.display = 'flex';
+    const timeStr = formatSectorTime(snap.lvlTicks);
+    const stats = toTallyStats(snap);
+    if (activeOverlay === DomOverlayKind.Title) {
+      overlay.innerHTML = renderDomTitleOverlayHtml(selectedDifficulty);
+    } else if (activeOverlay === DomOverlayKind.Story) {
+      overlay.innerHTML = renderDomStoryDossierHtml(stats);
+    } else if (activeOverlay === DomOverlayKind.Intermission) {
+      overlay.innerHTML = renderDomIntermissionOverlayHtml(stats, timeStr);
+    } else if (activeOverlay === DomOverlayKind.Victory) {
+      overlay.innerHTML = renderDomVictoryOverlayHtml(stats, timeStr);
+    } else if (activeOverlay === DomOverlayKind.Dead) {
+      const isTouch =
+        typeof window !== 'undefined' &&
+        window.innerWidth <= PORTRAIT_DECK_MAX_VIEWPORT_W &&
+        window.innerHeight > window.innerWidth;
+      overlay.innerHTML = renderDomDeadOverlayHtml(stats, isTouch);
+    } else {
+      overlay.innerHTML = renderDomPausedOverlayHtml(snap.level);
+    }
+    bindOverlayButtons();
   };
 
   const resetInputs = (): void => {
@@ -507,44 +552,112 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     movedPx = 0;
   };
 
+  const setDifficulty = (diff: DoomDifficulty): void => {
+    const clamped = Math.max(0, Math.min(2, diff)) as DoomDifficulty;
+    selectedDifficulty = clamped;
+    if (typeof dex.doom_set_difficulty === 'function') {
+      dex.doom_set_difficulty(clamped);
+    } else {
+      getMem32()[(MEM_STATE_BASE + DoomStateOffset.Difficulty) >> 2] = clamped;
+    }
+    syncSkillBadge();
+    lastOverlayRenderKey = '';
+    syncHudAndBlit();
+  };
+
+  const openTitleScreen = (): void => {
+    paused = false;
+    activeOverlay = DomOverlayKind.Title;
+    resetInputs();
+    lastOverlayRenderKey = '';
+    syncResponsiveDeck();
+    syncHudAndBlit();
+  };
+
+  const toggleStoryDossier = (): void => {
+    const curMode = readSt(DoomStateOffset.Mode) as DoomGameMode;
+    if (curMode !== DoomGameMode.Playing) return;
+    if (activeOverlay === DomOverlayKind.Story) {
+      activeOverlay = DomOverlayKind.None;
+      paused = false;
+    } else {
+      activeOverlay = DomOverlayKind.Story;
+      paused = false;
+      resetInputs();
+    }
+    lastTickWallMs = Date.now();
+    accumMs = 0;
+    lastOverlayRenderKey = '';
+    syncResponsiveDeck();
+    syncHudAndBlit();
+  };
+
   const setPaused = (next: boolean): void => {
     const curMode = readSt(DoomStateOffset.Mode) as DoomGameMode;
-    if (curMode !== DoomGameMode.Playing) {
+    if (curMode !== DoomGameMode.Playing || activeOverlay === DomOverlayKind.Title) {
       paused = false;
       return;
     }
     paused = next;
+    activeOverlay = next ? DomOverlayKind.Paused : DomOverlayKind.None;
     resetInputs();
     lastTickWallMs = Date.now();
     accumMs = 0;
-    if (paused && isPointerLocked() && document.exitPointerLock) {
-      document.exitPointerLock();
-    }
-    if (overlay) {
-      if (paused) {
-        overlay.style.display = 'flex';
-        if (ovTitle) {
-          ovTitle.textContent = 'PAUSED';
-          ovTitle.style.color = '#facc15';
-        }
-        if (ovSub) ovSub.textContent = `${DOM_SECTOR_LABELS[readSt(DoomStateOffset.Level)] || 'E1M1'}  •  Press P to resume`;
-        if (ovAction) ovAction.textContent = 'Resume [P]';
-      } else {
-        overlay.style.display = 'none';
-        lastOverlayMode = DoomGameMode.Playing;
-      }
-    }
+    lastOverlayRenderKey = '';
+    syncHudAndBlit();
   };
 
   const startLevel = (lv: number): void => {
     paused = false;
+    activeOverlay = DomOverlayKind.None;
     resetInputs();
     lastMinimapDigest = Number.NaN;
+    lastOverlayRenderKey = '';
+    lastObjKey = -1;
     accumMs = 0;
     lastTickWallMs = Date.now();
+    if (typeof dex.doom_set_difficulty === 'function') {
+      dex.doom_set_difficulty(selectedDifficulty);
+    }
     dex.doom_init(lv);
     dex.doom_render();
+    syncResponsiveDeck();
     syncHudAndBlit();
+  };
+
+  const triggerNextLevel = (): void => {
+    paused = false;
+    activeOverlay = DomOverlayKind.None;
+    resetInputs();
+    lastMinimapDigest = Number.NaN;
+    lastOverlayRenderKey = '';
+    lastObjKey = -1;
+    accumMs = 0;
+    lastTickWallMs = Date.now();
+    dex.doom_next_level();
+    syncResponsiveDeck();
+    syncHudAndBlit();
+  };
+
+  const triggerOverlayPrimaryAction = (): void => {
+    if (activeOverlay === DomOverlayKind.Title) {
+      startLevel(0);
+      return;
+    }
+    if (activeOverlay === DomOverlayKind.Story) {
+      toggleStoryDossier();
+      return;
+    }
+    if (paused) {
+      setPaused(false);
+      return;
+    }
+    const m = readSt(DoomStateOffset.Mode) as DoomGameMode;
+    if (m === DoomGameMode.LevelClear) {
+      triggerNextLevel();
+    } else {
+      startLevel(m === DoomGameMode.Victory ? 0 : readSt(DoomStateOffset.Level));
+    }
   };
 
   const cycleWeapon = (dir: number): void => {
@@ -557,12 +670,23 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     pulseMask |= next === 2 ? DoomInputBit.Weapon2 : next === 3 ? DoomInputBit.Weapon3 : DoomInputBit.Weapon1;
   };
 
-  startLevel(0);
+  // Boot E1M1 live behind the Campaign Title & Briefing Screen!
+  dex.doom_init(0);
+  if (typeof dex.doom_set_difficulty === 'function') dex.doom_set_difficulty(selectedDifficulty);
+  dex.doom_render();
+  activeOverlay = DomOverlayKind.Title;
+  syncHudAndBlit();
 
   if (newBtn) {
     newBtn.onclick = () => {
-      startLevel(parseInt(levelSel?.value || '0', 10) || 0);
+      openTitleScreen();
       if (typeof newBtn.blur === 'function') newBtn.blur();
+    };
+  }
+  if (storyBtn) {
+    storyBtn.onclick = () => {
+      toggleStoryDossier();
+      if (typeof storyBtn.blur === 'function') storyBtn.blur();
     };
   }
   if (levelSel) {
@@ -600,7 +724,7 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
   if (sfxBtn) {
     sfxBtn.onclick = () => {
       sfxEnabled = !sfxEnabled;
-      sfxBtn.textContent = sfxEnabled ? 'SFX: ON' : 'SFX: OFF';
+      sfxBtn.textContent = sfxEnabled ? 'SFX' : 'Mute';
       if (typeof sfxBtn.blur === 'function') sfxBtn.blur();
     };
   }
@@ -613,7 +737,7 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
         const parts = DOOM_EXFAT_HR_FILES.map(readPath);
         src = parts.every(part => part.length >= 64)
           ? parts.join('\n')
-          : decodeEmbeddedDomSource();
+          : decodeEmbeddedDomSource(EMBEDDED_DOOM_ENGINE_HR_SRC_B64);
         if (src.length > 0) {
           EXFAT_SERVICE.writeFile(DOOM_BUNDLE_HR_PATH, src);
           VFS_INSTANCE.writeFile(DOOM_BUNDLE_HR_PATH, src);
@@ -621,25 +745,6 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
       }
       const targetWm = wm || window.__hros_wm;
       if (targetWm && src) openFileInEditor(targetWm, DOOM_BUNDLE_HR_PATH, String(src));
-    };
-  }
-  if (ovAction) {
-    ovAction.onclick = () => {
-      if (paused) {
-        setPaused(false);
-        return;
-      }
-      const m = readSt(DoomStateOffset.Mode) as DoomGameMode;
-      if (m === DoomGameMode.LevelClear) {
-        resetInputs();
-        lastMinimapDigest = Number.NaN;
-        accumMs = 0;
-        lastTickWallMs = Date.now();
-        dex.doom_next_level();
-        syncHudAndBlit();
-      } else {
-        startLevel(m === DoomGameMode.Victory ? 0 : readSt(DoomStateOffset.Level));
-      }
     };
   }
   body.querySelectorAll('.doom-weap-btn').forEach(btn => {
@@ -768,82 +873,6 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     onTouch(pointerEl, 'touchend', ev => endTouch(ev, true));
     onTouch(pointerEl, 'touchcancel', ev => endTouch(ev, false));
 
-    const eventToBit = (e: KeyboardEvent): number => {
-      switch (e.code) {
-        case 'KeyW':
-        case 'ArrowUp':
-          return DoomInputBit.Forward;
-        case 'KeyS':
-        case 'ArrowDown':
-          return DoomInputBit.Back;
-        case 'KeyA':
-          return DoomInputBit.StrafeLeft;
-        case 'KeyD':
-          return DoomInputBit.StrafeRight;
-        case 'ArrowLeft':
-        case 'KeyQ':
-          return DoomInputBit.TurnLeft;
-        case 'ArrowRight':
-        case 'KeyZ':
-          return DoomInputBit.TurnRight;
-        case 'Space':
-        case 'KeyF':
-        case 'ControlLeft':
-        case 'ControlRight':
-          return DoomInputBit.Fire;
-        case 'KeyE':
-          return DoomInputBit.Use;
-        case 'Digit1':
-          return DoomInputBit.Weapon1;
-        case 'Digit2':
-          return DoomInputBit.Weapon2;
-        case 'Digit3':
-          return DoomInputBit.Weapon3;
-        case 'ShiftLeft':
-        case 'ShiftRight':
-          return DoomInputBit.Sprint;
-        default:
-          break;
-      }
-      switch (e.key.toLowerCase()) {
-        case 'w':
-        case 'arrowup':
-          return DoomInputBit.Forward;
-        case 's':
-        case 'arrowdown':
-          return DoomInputBit.Back;
-        case 'a':
-          return DoomInputBit.StrafeLeft;
-        case 'd':
-          return DoomInputBit.StrafeRight;
-        case 'arrowleft':
-        case 'q':
-          return DoomInputBit.TurnLeft;
-        case 'arrowright':
-        case 'z':
-          return DoomInputBit.TurnRight;
-        case ' ':
-        case 'f':
-        case 'control':
-          return DoomInputBit.Fire;
-        case 'e':
-          return DoomInputBit.Use;
-        case '1':
-        case '!':
-          return DoomInputBit.Weapon1;
-        case '2':
-        case '@':
-          return DoomInputBit.Weapon2;
-        case '3':
-        case '#':
-          return DoomInputBit.Weapon3;
-        case 'shift':
-          return DoomInputBit.Sprint;
-        default:
-          return 0;
-      }
-    };
-
     const isWindowActive = (): boolean => {
       const winEl = body.closest('.window-frame');
       return Boolean(winEl && winEl.classList.contains('active'));
@@ -858,12 +887,30 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
         toggleMinimap();
         return;
       }
+      if (e.key === 'h' || e.key === 'H') {
+        e.preventDefault();
+        toggleStoryDossier();
+        return;
+      }
+      if (e.key === 'Escape' && (activeOverlay === DomOverlayKind.Story || paused)) {
+        e.preventDefault();
+        if (activeOverlay === DomOverlayKind.Story) toggleStoryDossier();
+        else setPaused(false);
+        return;
+      }
       if (e.key === 'p' || e.key === 'P') {
         e.preventDefault();
         setPaused(!paused);
         return;
       }
-      if (paused) return;
+      if (activeOverlay === DomOverlayKind.Title) {
+        if (e.key === 'Enter' || e.key === ' ' || e.code === 'Space') {
+          e.preventDefault();
+          startLevel(0);
+        }
+        return;
+      }
+      if (activeOverlay === DomOverlayKind.Story || paused) return;
       if (e.key === 'r' || e.key === 'R') {
         const curMode = readSt(DoomStateOffset.Mode) as DoomGameMode;
         if (curMode !== DoomGameMode.Playing || e.shiftKey) {
@@ -872,15 +919,15 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
         }
         return;
       }
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' || e.key === ' ' || e.code === 'Space') {
         const m = readSt(DoomStateOffset.Mode) as DoomGameMode;
         if (m !== DoomGameMode.Playing) {
           e.preventDefault();
-          ovAction?.click();
+          triggerOverlayPrimaryAction();
           return;
         }
       }
-      const bit = eventToBit(e);
+      const bit = doomKeyEventToInputBit(e);
       if (bit !== 0) {
         e.preventDefault();
         heldMask |= bit;
@@ -891,7 +938,7 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     };
 
     const onKeyUp = (e: KeyboardEvent): void => {
-      const bit = eventToBit(e);
+      const bit = doomKeyEventToInputBit(e);
       if (bit !== 0) heldMask &= ~bit;
     };
 
@@ -922,11 +969,16 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
       return getSnapshot();
     };
 
-    const timerId = window.setInterval(() => {
-      const now = Date.now();
+    const driveFrame = (now: number): void => {
       const dt = Math.max(0, Math.min(DOOM_MAX_ACCUM_MS, now - lastTickWallMs));
       lastTickWallMs = now;
-      if (!isWindowActive() || paused) {
+      if (
+        !isWindowActive() ||
+        paused ||
+        activeOverlay === DomOverlayKind.Title ||
+        activeOverlay === DomOverlayKind.Story ||
+        (typeof document !== 'undefined' && document.hidden)
+      ) {
         accumMs = 0;
         return;
       }
@@ -955,12 +1007,30 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
           if (fpsEl) fpsEl.textContent = `${lastLiveFps} FPS`;
         }
       }
-    }, DOOM_TICK_INTERVAL_MS);
+    };
+
+    let stopped = false;
+    let rafId: number | null = null;
+    let timerId: ReturnType<typeof setInterval> | null = null;
+    if (typeof window.requestAnimationFrame === 'function') {
+      const onRaf = (): void => {
+        if (stopped) return;
+        driveFrame(Date.now());
+        rafId = window.requestAnimationFrame(onRaf);
+      };
+      rafId = window.requestAnimationFrame(onRaf);
+    } else {
+      timerId = window.setInterval(() => driveFrame(Date.now()), DOOM_TICK_INTERVAL_MS);
+    }
 
     (window as unknown as Record<string, unknown>).__hros_doom_debug = {
       getSnapshot,
       stepOneFrame: (mask: number = 0, turn: number = 0) => stepOneFrame(mask, turn, false),
       startLevel,
+      triggerNextLevel,
+      openTitleScreen,
+      toggleStoryDossier,
+      setDifficulty,
       getWasmBytes: () => engine.byteLength,
       isUsingRealHrWasm: () => true,
       getTile: (tx: number, ty: number) =>
@@ -1005,7 +1075,11 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     const winEl = body.closest('.window-frame') as HTMLElement | null;
     if (winEl) {
       WINDOW_CLOSE_HOOKS.set(winEl, () => {
-        window.clearInterval(timerId);
+        stopped = true;
+        if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
+          window.cancelAnimationFrame(rafId);
+        }
+        if (timerId !== null) window.clearInterval(timerId);
         if (isPointerLocked() && document.exitPointerLock) document.exitPointerLock();
         window.removeEventListener('mousemove', onWinMouseMove);
         window.removeEventListener('mouseup', onWinMouseUp);
@@ -1041,7 +1115,7 @@ export const DoomApp: AppDefinition = {
   startMenuLabel: 'DOM',
   desktopShortcut: true,
   desktopShortcutLabel: 'DOM',
-  desktopIconBadgeHtml: `<div class="app-icon-wrapper" style="background: #7f1d1d; border: 2px solid #fca5a5; border-top: 4px solid #facc15;"><span style="color:#fef08a;font-family:DejaVu Sans Mono,monospace;font-size:9.5px;font-weight:bold;letter-spacing:0.5px;">DOM</span><span style="display:none;">${SVG_ICONS.doom}</span></div>`,
+  desktopIconBadgeHtml: renderDomDesktopBadgeHtml(SVG_ICONS.doom),
   cliAliases: ['dom', 'doom', 'hr-dom', 'hr-doom', 'hr_doom', 'hr_doom.elf', 'raycaster'],
   renderStaticHtml: () => renderDoomHtml(),
   bindControls: (_winEl: HTMLElement, bodyEl: HTMLElement, wm: WindowManagerInterface) =>

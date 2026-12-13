@@ -46,7 +46,7 @@ import { dispatchBuiltinDiagnosticCommand } from './terminal_commands';
 
 const KNOWN_SHELL_COMMANDS: readonly string[] = [
   'help', 'ls', 'dir', 'tree', 'cat', 'type', 'touch', 'mkdir', 'rmdir', 'rm', 'del',
-  'mv', 'ren', 'drivers',
+  'mv', 'ren', 'drivers', 'kernel', 'kshell', 'dom', 'doom',
   'write', 'edit', 'cd', 'pwd', 'hr', 'bench', 'top', 'ps', 'kill', 'netstat',
   'ifconfig', 'ping', 'apps', 'launch', 'sysinfo', 'neofetch', 'exfat', 'uname',
   'whoami', 'date', 'echo', 'clear', 'exit', 'weather', 'calc', 'calculator',

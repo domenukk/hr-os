@@ -609,7 +609,10 @@ pub(crate) fn is_mutating_kernel_api_route(path_and_query: &[u8]) -> bool {
     let Some(route) = canon_path.strip_prefix(b"api/kernel/") else {
         return true;
     };
-    if matches!(route, b"status" | b"processes") {
+    if matches!(
+        route,
+        b"status" | b"processes" | b"app/flm-chat/status" | b"app/flm-chat/models"
+    ) {
         return false;
     }
     if route == b"pipe/read" {

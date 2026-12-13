@@ -8,18 +8,19 @@
 import { AppDefinition, AppId, BOUND_DOM_ELEMENTS, EDITOR_OPEN_FILE_HOOKS, StartMenuSlot, WINDOW_CLOSE_HOOKS, WindowManagerInterface } from '../core/types';
 import { applySolidSurface, isStandardRgbBrowser } from '../core/surface';
 import { SVG_ICONS } from '../ui/icons';
-import { hydrateServoToolIcons, refreshServoToolIconBg } from '../ui/vs6_icons';
-import { HrAppPackage, HrCompiler, HrAppInstaller } from '../core/hr_sdk';
+import { hydrateServoToolIcons } from '../ui/vs6_icons';
+import { HrAppPackage } from '../core/hr_sdk';
 import { CodeSelectionRange, HR_CODE_SNIPPETS, escapeHtmlFast, extractHrOutline, formatHrSource, renderNumberedCodeHtml, renderRawSyntaxBackdropHtml, renderSingleNumberedCodeRowInnerHtml } from '../core/hr_syntax';
 import { EXFAT_SERVICE } from '../core/exfat_service';
 import { VFS_INSTANCE } from '../core/vfs';
 import { HR_WASM_BACKEND } from '../core/hr_wasm_backend';
-import { HR_DEBUG_ENGINE, VS6_SVG_ICONS, VS6_THEME_CONSTANTS, VsDebugState, VsFormModel, VsViewMode, createDefaultVsFormModel, renderVs6LocalsHtml, syncFormControlsIntoHrSource, syncFormModelFromHrSource } from '../core/hr_debugger';
-import { createNewHrProjectScaffold, isUiFormFilePath, loadCompanionFormModel, parseFrmToFormModel, serializeFormModelToFrm, shouldDefaultToFormDesigner } from '../core/hr_form_file';
+import { HR_DEBUG_ENGINE, VS6_SVG_ICONS, VS6_THEME_CONSTANTS, VsDebugState, VsFormModel, VsViewMode, createDefaultVsFormModel, renderVs6LocalsHtml, syncFormModelFromHrSource } from '../core/hr_debugger';
+import { createBlankVsFormModel, isUiFormFilePath, loadCompanionFormModel, parseFrmToFormModel, resolveActiveFormPath, serializeFormModelToFrm, shouldDefaultToFormDesigner } from '../core/hr_form_file';
 import { createEditorDesignerController } from './editor_designer';
 import { createEditorAutocompleteController } from './editor_autocomplete';
-import { EditorCursor2DController, SAMPLE_HR_APPS, bindEditorFindAndOperatorControls, bindEditorScrollbar, bindUnfocusedEditorKeydown, renderEditorHtml, syncEditorWindowIdentity, updateEditorWindowTitle } from './editor_chrome';
-import { bindEditorConsoleAndRepl, bindEditorDebugToolbar, bindEditorMenuBarDropdown, bindEditorPaneSplitters, exportEditorPackageToUsbAndHub, formatCompilerBuildLogsHtml, openEditorDiskDialog, persistEditorPackageToExfat, readEditorDiskFileAsync, refreshEditorDiskSelect, saveEditorBufferToDisk } from './editor_menus';
+import { applyEditorViewModeChrome, bindEditorSyntaxViewClick, openNewProjectDialog, runEditorCompilationPipeline, setEditorConsoleTabActive, syncEditorWindowIdentity, syncLinkedControlSubbar, updateEditorDebugBadge, updateEditorProjectTreeLabels, updateEditorWindowTitle, writeNewProjectScaffoldToVfs } from './editor_new_project';
+import { EditorCursor2DController, SAMPLE_HR_APPS, bindEditorFindAndOperatorControls, bindEditorScrollbar, bindUnfocusedEditorKeydown, renderEditorHtml } from './editor_chrome';
+import { bindEditorConsoleAndRepl, bindEditorDebugToolbar, bindEditorMenuBarDropdown, bindEditorPaneSplitters, exportEditorPackageToUsbAndHub, formatCompilerBuildLogsHtml, openEditorDiskDialog, persistEditorPackageToExfat, persistFormModelToPath, readEditorDiskFileAsync, refreshEditorDiskSelect, saveEditorBufferToDisk } from './editor_menus';
 
 export { SAMPLE_HR_APPS, renderEditorHtml };
 
@@ -46,7 +47,8 @@ export function openFileInEditor(wm: WindowManagerInterface, path: string, conte
       if (textarea) {
         textarea.value = content;
         if (typeof textarea.oninput === 'function') {
-          textarea.oninput.call(textarea, new Event('input'));
+          const ev = (typeof InputEvent === 'function' ? new InputEvent('input') : new Event('input')) as InputEvent;
+          textarea.oninput.call(textarea, ev);
         }
       }
       if (bodyEl) {
@@ -102,20 +104,19 @@ export function bindEditorControls(
   let syntaxMode = true;
   let lastCompiledPkg: HrAppPackage | undefined;
   const companionFrmInit =
-    (typeof VFS_INSTANCE !== 'undefined' &&
-      (VFS_INSTANCE.readFile('/mnt/exfat/Form1.frm') || VFS_INSTANCE.readFile('/tmp/Form1.frm'))) ||
-    null;
+    typeof VFS_INSTANCE !== 'undefined'
+      ? loadCompanionFormModel(currentFilePath, textarea.value, p => VFS_INSTANCE.readFile(p) ?? EXFAT_SERVICE.readFile(p))
+      : null;
+  const isPlainInitScript = !isUiFormFilePath(currentFilePath) && !companionFrmInit && Boolean(textarea.value) && !/\bapp\s+[A-Za-z0-9_-]+\s*\{/.test(textarea.value);
   const formModel: VsFormModel =
     (isUiFormFilePath(currentFilePath) && parseFrmToFormModel(textarea.value)) ||
-    (typeof companionFrmInit === 'string' && parseFrmToFormModel(companionFrmInit)) ||
-    createDefaultVsFormModel();
-  if (
-    !isUiFormFilePath(currentFilePath) &&
-    textarea.value &&
-    textarea.value !== SAMPLE_HR_APPS.counter
-  ) {
+    companionFrmInit ||
+    (isPlainInitScript ? createBlankVsFormModel('script', 'HR Script') : createDefaultVsFormModel());
+  if (!isUiFormFilePath(currentFilePath) && !companionFrmInit && !isPlainInitScript && textarea.value && textarea.value !== SAMPLE_HR_APPS.counter) {
     syncFormModelFromHrSource(formModel, textarea.value);
   }
+  const persistActiveFormModel = (): string | null => persistFormModelToPath(formModel, resolveActiveFormPath(currentFilePath, textarea.value));
+  const refreshProjectTreeLabels = (): void => updateEditorProjectTreeLabels({ body, currentFilePath, sourceCode: textarea.value, formModel, viewFormBtn, viewCodeBtn, templateSelect, outlineBadge, statusCharCount: status, diagnosticsCount: diagnosticsMap.size });
 
   const status = body.querySelector('#ed-char-count') as HTMLElement | null;
   const statusLeft = body.querySelector('#ed-status-left') as HTMLElement | null;
@@ -129,6 +130,7 @@ export function bindEditorControls(
   const propsContainer = body.querySelector('#vs6-props-container') as HTMLElement | null;
   const objSelect = body.querySelector('#vs6-obj-select') as HTMLSelectElement | null;
   const procSelect = body.querySelector('#vs6-proc-select') as HTMLSelectElement | null;
+  const jumpToFormBtn = body.querySelector('#ed-jump-to-form-btn') as HTMLElement | null;
   const viewFormBtn = body.querySelector('#ed-view-form-btn') as HTMLElement | null;
   const viewCodeBtn = body.querySelector('#ed-view-code-btn') as HTMLElement | null;
   const usbExportBtn = body.querySelector('#ed-usb-export-btn') as HTMLElement | null;
@@ -158,22 +160,9 @@ export function bindEditorControls(
   const newBtn = body.querySelector('#ed-new') as HTMLElement | null;
   const menuDropdown = body.querySelector('#ed-menubar-dropdown') as HTMLElement | null;
 
-  const setConsoleTabActive = (activeEl: HTMLElement | null): void => {
-    if (logLines) logLines.scrollTop = 0;
-    [tabLocals, tabStack, tabLogs, tabAst, tabPkg, tabImmediate, tabWasi].forEach(el => {
-      if (!el) return;
-      const isAct = el === activeEl;
-      const bg = isAct
-        ? VS6_THEME_CONSTANTS.BG_CONSOLE_TAB_ACTIVE
-        : VS6_THEME_CONSTANTS.BG_CONSOLE_TAB_IDLE;
-      applySolidSurface(el, bg);
-      el.style.color = isAct ? '#ffffff' : VS6_THEME_CONSTANTS.INK_PRIMARY;
-      el.style.borderColor = isAct
-        ? VS6_THEME_CONSTANTS.BORDER_TAB_ACTIVE
-        : VS6_THEME_CONSTANTS.BORDER_TAB_IDLE;
-      el.style.fontWeight = isAct ? 'bold' : 'normal';
-    });
-  };
+  const consoleTabs = [tabLocals, tabStack, tabLogs, tabAst, tabPkg, tabImmediate, tabWasi];
+  const setConsoleTabActive = (activeEl: HTMLElement | null): void =>
+    setEditorConsoleTabActive(logLines, consoleTabs, activeEl);
 
   const renderDebuggerLocalsInConsole = (): void => {
     if (!logLines) return;
@@ -186,23 +175,7 @@ export function bindEditorControls(
     );
   };
 
-  const updateDebugBadge = (): void => {
-    const st = HR_DEBUG_ENGINE.getState();
-    if (debugBadge) {
-      debugBadge.textContent = `[${st}]`;
-      debugBadge.style.color =
-        st === VsDebugState.PausedAtBreakpoint
-          ? '#b91c1c'
-          : st === VsDebugState.Running
-            ? '#15803d'
-            : '#475569';
-      debugBadge.style.backgroundColor = 'transparent';
-    }
-    if (statusLeft && st === VsDebugState.PausedAtBreakpoint) {
-      const ln = HR_DEBUG_ENGINE.getCurrentLine();
-      statusLeft.textContent = ln !== null ? `Paused @ Line ${ln} [break]` : 'Breakpoint Paused [break]';
-    }
-  };
+  const updateDebugBadge = (): void => updateEditorDebugBadge(debugBadge, statusLeft);
 
   const placePane = (el: HTMLElement, show: boolean): void => {
     el.style.display = 'block';
@@ -212,36 +185,46 @@ export function bindEditorControls(
   };
 
   let lastRenderedSyntaxKey = '';
-  const isFirstEditorBind = !(body.dataset && body.dataset.editorOpenedOnce === '1');
   if (body.dataset) body.dataset.editorOpenedOnce = '1';
-  if (
-    isFirstEditorBind &&
-    syntaxView &&
-    typeof syntaxView.querySelector === 'function' &&
-    syntaxView.querySelector('.ed-code-row') &&
-    (textarea.value || SAMPLE_HR_APPS.counter) === SAMPLE_HR_APPS.counter
-  ) {
-    lastRenderedSyntaxKey = `${SAMPLE_HR_APPS.counter}::1:1::none::::`;
-  }
+
+  let cachedRawCode = '';
+  let cachedNormCode = '';
+  let cachedLines: string[] = [''];
+  let cachedCodeVersion = 0;
+  const getNormalizedSource = (): { code: string; lines: string[]; version: number } => {
+    const raw = textarea.value || '';
+    if (raw !== cachedRawCode || cachedCodeVersion === 0) {
+      cachedRawCode = raw;
+      cachedNormCode = raw.includes('\r') ? raw.replace(/\r\n/g, '\n') : raw;
+      cachedLines = cachedNormCode.split('\n');
+      cachedCodeVersion++;
+    }
+    return { code: cachedNormCode, lines: cachedLines, version: cachedCodeVersion };
+  };
 
   const { rail: vscrollRail, updateThumb: updateEditorScrollThumb } = bindEditorScrollbar(
     body,
     syntaxView,
-    () => (textarea.value || '').split('\n').length
+    () => getNormalizedSource().lines.length
   );
 
   let lastSyncedAppId = extractHrOutline(textarea.value || SAMPLE_HR_APPS.counter).appId;
   let prevRenderedLines: string[] = [];
+  let prevRenderedCodeVersion = -1;
+  let lastOutlineVersion = -1;
+  let lastStatusCodeVersion = -1;
+  let lastStatusDiagSize = -1;
   let prevActiveLine = -1;
   let prevPausedLine: number | null = null;
   let prevBkptKey = '';
   let prevDiagKey = '';
   let prevFindQuery = '';
+  let prevLinkedKey = '';
   let prevSel: CodeSelectionRange | null = null;
 
   const syncSyntaxView = (): void => {
-    const code = (textarea.value || '').replace(/\r\n/g, '\n');
-    if (typeof window !== 'undefined') {
+    const { code, lines, version: codeVersion } = getNormalizedSource();
+    if (typeof window !== 'undefined' && codeVersion !== lastOutlineVersion) {
       window.__vs6_active_source = code;
     }
     if (rawBackdrop && !syntaxMode && viewMode === VsViewMode.CodeBehind) {
@@ -249,8 +232,26 @@ export function bindEditorControls(
       rawBackdrop.scrollTop = textarea.scrollTop || 0;
       rawBackdrop.scrollLeft = textarea.scrollLeft || 0;
     }
-    const lines = code.split('\n');
-    cursor.clampToSource(code);
+    cursor.line = Math.max(1, Math.min(lines.length, cursor.line));
+    cursor.col = Math.max(1, Math.min((lines[cursor.line - 1] || '').length + 1, cursor.col));
+    const linkedIds = new Set<string>(formModel.controls.map(c => c.id));
+    const linkedKey = Array.from(linkedIds).join(',');
+    syncLinkedControlSubbar(
+      code,
+      cursor.line,
+      formModel,
+      viewMode,
+      jumpToFormBtn,
+      objSelect,
+      ctrlId => {
+        const ae = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
+        if (ae && propsContainer && propsContainer.contains(ae)) return;
+        formModel.selectedControlId = ctrlId;
+        formModel.selectedControlIds = [ctrlId];
+        designerCtrl.bindPropertiesSheetControls(true);
+      },
+      lines
+    );
     const bkptSet = new Set<number>(HR_DEBUG_ENGINE.getBreakpoints());
     const bkptKey = Array.from(bkptSet).join(',');
     const pausedLine = HR_DEBUG_ENGINE.getCurrentLine();
@@ -259,13 +260,20 @@ export function bindEditorControls(
     updateDebugBadge();
     if (posInfo) posInfo.textContent = `Ln ${cursor.line}, Col ${cursor.col}`;
     if (vscrollRail) {
-      vscrollRail.style.display = viewMode === VsViewMode.CodeBehind && syntaxMode ? 'flex' : 'none';
+      const wantRail = viewMode === VsViewMode.CodeBehind && syntaxMode ? 'flex' : 'none';
+      if (vscrollRail.style.display !== wantRail) vscrollRail.style.display = wantRail;
     }
     if (syntaxView) {
-      const diagKey = Array.from(diagnosticsMap.entries())
-        .map(([k, v]) => `${k}:${v}`)
-        .join('|');
-      const syntaxKey = `${code}::${cursor.line}:${cursor.col}::${pausedLine ?? 'none'}::${bkptKey}::${diagKey}::${activeFindQuery}::${selKey}`;
+      // Read scroll geometry BEFORE mutating row DOM to eliminate forced synchronous reflow on large files
+      const visH = syntaxView.clientHeight || 272;
+      const curScrollTop = syntaxView.scrollTop;
+      const diagKey =
+        diagnosticsMap.size === 0
+          ? ''
+          : Array.from(diagnosticsMap.entries())
+              .map(([k, v]) => `${k}:${v}`)
+              .join('|');
+      const syntaxKey = `${codeVersion}::${cursor.line}:${cursor.col}::${pausedLine ?? 'none'}::${bkptKey}::${diagKey}::${activeFindQuery}::${selKey}::${linkedKey}`;
       if (syntaxKey !== lastRenderedSyntaxKey) {
         lastRenderedSyntaxKey = syntaxKey;
         const canPatchRows =
@@ -273,6 +281,7 @@ export function bindEditorControls(
           activeFindQuery === prevFindQuery &&
           bkptKey === prevBkptKey &&
           diagKey === prevDiagKey &&
+          linkedKey === prevLinkedKey &&
           Boolean(syntaxView.children && syntaxView.children.length === lines.length);
         if (canPatchRows && syntaxView.children) {
           const dirty = new Set<number>();
@@ -286,8 +295,10 @@ export function bindEditorControls(
           if (curSel) {
             for (let ln = curSel.startLine; ln <= curSel.endLine; ln++) dirty.add(ln);
           }
-          for (let i = 0; i < lines.length; i++) {
-            if (lines[i] !== prevRenderedLines[i]) dirty.add(i + 1);
+          if (codeVersion !== prevRenderedCodeVersion) {
+            for (let i = 0; i < lines.length; i++) {
+              if (lines[i] !== prevRenderedLines[i]) dirty.add(i + 1);
+            }
           }
           dirty.forEach(lineNum => {
             const rowEl = syntaxView.children[lineNum - 1] as HTMLElement | undefined;
@@ -302,6 +313,7 @@ export function bindEditorControls(
               activeCol: cursor.col,
               searchQuery: activeFindQuery,
               selection: curSel,
+              linkedControlIds: linkedIds,
             });
             rowEl.className = part.hasDiag ? 'ed-code-row ed-code-row-error' : 'ed-code-row';
             rowEl.style.backgroundColor = part.rowBg;
@@ -316,43 +328,55 @@ export function bindEditorControls(
             diagnosticsMap,
             cursor.col,
             activeFindQuery,
-            curSel
+            curSel,
+            linkedIds
           );
         }
         prevRenderedLines = lines;
+        prevRenderedCodeVersion = codeVersion;
         prevActiveLine = cursor.line;
         prevPausedLine = pausedLine;
         prevBkptKey = bkptKey;
         prevDiagKey = diagKey;
         prevFindQuery = activeFindQuery;
+        prevLinkedKey = linkedKey;
         prevSel = curSel;
       }
       const targetLn = pausedLine || cursor.line;
-      const visH = syntaxView.clientHeight || 272;
       const targetTop = (targetLn - 1) * 17;
-      if (targetTop < syntaxView.scrollTop || targetTop + 17 > syntaxView.scrollTop + visH) {
-        syntaxView.scrollTop = Math.max(0, targetTop - Math.floor(visH / 3));
+      let nextScrollTop = curScrollTop;
+      if (targetTop < curScrollTop || targetTop + 17 > curScrollTop + visH) {
+        nextScrollTop = Math.max(0, targetTop - Math.floor(visH / 3));
+        syntaxView.scrollTop = nextScrollTop;
       }
-      updateEditorScrollThumb(lines.length);
+      updateEditorScrollThumb(lines.length, visH, nextScrollTop);
     }
-    const outline = extractHrOutline(code);
-    if (outlineBadge) outlineBadge.textContent = `app ${outline.appId} (${outline.lineCount}L)`;
-    if (
-      outline.appId &&
-      outline.appId !== 'unknown' &&
-      outline.appId !== 'hr_script' &&
-      outline.appId !== lastSyncedAppId
-    ) {
-      lastSyncedAppId = outline.appId;
-      const activePath = (body.dataset && body.dataset.filePath) || currentFilePath;
-      const dirPrefix = activePath.includes('/')
-        ? activePath.slice(0, activePath.lastIndexOf('/')) || '/mnt/exfat'
-        : '/mnt/exfat';
-      setCurrentFilePath(
-        syncEditorWindowIdentity(body, wm, outline, activeFileEl, templateSelect, dirPrefix)
-      );
+    if (codeVersion !== lastOutlineVersion) {
+      lastOutlineVersion = codeVersion;
+      const outline = extractHrOutline(code);
+      if (outlineBadge) {
+        const label = outline.appId === 'hr_script' || outline.appId === 'unknown' ? 'script' : `app ${outline.appId}`;
+        outlineBadge.textContent = `${label} (${outline.lineCount}L)`;
+      }
+      if (
+        outline.appId &&
+        outline.appId !== 'unknown' &&
+        outline.appId !== 'hr_script' &&
+        outline.appId !== lastSyncedAppId
+      ) {
+        lastSyncedAppId = outline.appId;
+        const activePath = (body.dataset && body.dataset.filePath) || currentFilePath;
+        const dirPrefix = activePath.includes('/')
+          ? activePath.slice(0, activePath.lastIndexOf('/')) || '/mnt/exfat'
+          : '/mnt/exfat';
+        setCurrentFilePath(
+          syncEditorWindowIdentity(body, wm, outline, activeFileEl, templateSelect, dirPrefix)
+        );
+      }
     }
-    if (status) {
+    if (status && (codeVersion !== lastStatusCodeVersion || diagnosticsMap.size !== lastStatusDiagSize)) {
+      lastStatusCodeVersion = codeVersion;
+      lastStatusDiagSize = diagnosticsMap.size;
       const errTag = diagnosticsMap.size > 0 ? ` • ${diagnosticsMap.size} err` : '';
       status.textContent = `HR-Lang • UTF-8 • ${code.length} chars${errTag}`;
     }
@@ -363,6 +387,9 @@ export function bindEditorControls(
     bindPropertiesSheetControls: (_forceRebuild?: boolean): void => {},
     syncObjectSelectOptions: (): void => {},
     deleteSelectedControl: (): void => {},
+    duplicateSelectedControls: (): void => {},
+    selectControlAndFocusForm: (_ctrlId: string): void => {},
+    handleDesignerKey: (_e: KeyboardEvent): boolean => false,
   };
 
   const autocompleteCtrl = createEditorAutocompleteController({
@@ -371,6 +398,7 @@ export function bindEditorControls(
     cursor,
     isSyntaxMode: () => syntaxMode,
     isCodeBehind: () => viewMode === VsViewMode.CodeBehind,
+    getFormModel: () => formModel,
     syncSyntaxView,
     onStatusHint: (msg: string) => {
       if (statusLeft) statusLeft.textContent = msg;
@@ -379,65 +407,30 @@ export function bindEditorControls(
 
   const switchViewMode = (targetMode: VsViewMode): void => {
     viewMode = targetMode;
-    if (viewMode !== VsViewMode.CodeBehind || !syntaxMode) {
+    if (viewMode !== VsViewMode.CodeBehind) {
       autocompleteCtrl.close();
     }
     if (formDesignerEl && syntaxView && textarea) {
       const isForm = viewMode === VsViewMode.FormDesigner;
-      const subbarEl = body.querySelector('.editor-subbar') as HTMLElement | null;
-      if (subbarEl) subbarEl.style.display = isForm ? 'none' : 'flex';
-      placePane(formDesignerEl, isForm);
-      placePane(syntaxView, !isForm && syntaxMode);
-      if (rawBackdrop) {
-        placePane(rawBackdrop, !isForm && !syntaxMode);
-        if (!isForm && !syntaxMode) {
-          rawBackdrop.style.zIndex = '2';
-          rawBackdrop.innerHTML = renderRawSyntaxBackdropHtml(textarea.value || '');
-        }
-      }
-      if (!isForm && !syntaxMode) {
-        textarea.style.display = 'block';
-        textarea.style.left = '0px';
-        textarea.style.top = '0px';
-        textarea.style.width = 'calc(100% - 15px)';
-        textarea.style.height = '100%';
-        textarea.style.padding = '6px 8px';
-        textarea.style.fontSize = '11.5px';
-        textarea.style.lineHeight = '17px';
-        textarea.style.background = 'transparent';
-        textarea.style.backgroundColor = 'transparent';
-        textarea.style.backgroundImage = 'none';
-        textarea.style.color = 'transparent';
-        textarea.style.caretColor = '#0f172a';
-        textarea.style.zIndex = '3';
-        if (rawBackdrop) {
-          rawBackdrop.scrollTop = textarea.scrollTop || 0;
-          rawBackdrop.scrollLeft = textarea.scrollLeft || 0;
-        }
-      } else {
-        placePane(textarea, false);
-      }
-      if (viewFormBtn) {
-        const formBg = isForm ? '#ffffff' : '#d4d0c8';
-        viewFormBtn.style.fontWeight = isForm ? 'bold' : 'normal';
-        applySolidSurface(viewFormBtn, formBg);
-        refreshServoToolIconBg(viewFormBtn, formBg);
-      }
-      if (viewCodeBtn) {
-        const codeBg = isForm ? '#d4d0c8' : '#ffffff';
-        viewCodeBtn.style.fontWeight = isForm ? 'normal' : 'bold';
-        applySolidSurface(viewCodeBtn, codeBg);
-        refreshServoToolIconBg(viewCodeBtn, codeBg);
-      }
+      applyEditorViewModeChrome({
+        body, formDesignerEl, syntaxView, textarea, rawBackdrop,
+        viewFormBtn, viewCodeBtn, statusLeft, currentFilePath,
+        isForm, syntaxMode, placePane,
+      });
       if (isForm) {
-        designerCtrl.renderFormSurface(false);
+        designerCtrl.renderFormSurface(true);
       } else {
+        designerCtrl.bindPropertiesSheetControls(true);
         if (modeBtn) {
           modeBtn.title = syntaxMode ? 'Switch to Raw Textarea' : 'Switch to Syntax View';
           modeBtn.setAttribute('aria-pressed', syntaxMode ? 'false' : 'true');
           applySolidSurface(modeBtn, syntaxMode ? '#d4d0c8' : '#ffffff');
         }
         syncSyntaxView();
+        if (typeof isStandardRgbBrowser === 'function' && isStandardRgbBrowser()) {
+          if (syntaxMode && typeof syntaxView.focus === 'function') syntaxView.focus({ preventScroll: true });
+          else if (!syntaxMode && typeof textarea.focus === 'function') textarea.focus();
+        }
       }
     }
   };
@@ -460,10 +453,17 @@ export function bindEditorControls(
       cursor.line = ln;
       cursor.col = col;
     },
+    persistForm: () => {
+      persistActiveFormModel();
+      refreshProjectTreeLabels();
+    },
   });
 
+  designerCtrl.renderFormSurface(false);
   designerCtrl.bindPropertiesSheetControls(false);
   designerCtrl.syncObjectSelectOptions();
+  refreshProjectTreeLabels();
+  if (!shouldDefaultToFormDesigner(currentFilePath, textarea.value)) switchViewMode(VsViewMode.CodeBehind);
 
   let openWasiInConsole: (target?: string, autoRun?: boolean) => void = () => {};
   const refreshFormUi = (filePath: string, note: string, showForm: boolean): void => {
@@ -501,11 +501,23 @@ export function bindEditorControls(
     cursor.line = 1;
     cursor.col = 1;
     lastSyncedAppId = extractHrOutline(content).appId;
-    const compFrm = typeof VFS_INSTANCE !== 'undefined' ? loadCompanionFormModel(filePath, content, p => VFS_INSTANCE.readFile(p)) : null;
-    if (compFrm && compFrm.appId === lastSyncedAppId) Object.assign(formModel, compFrm);
-    else syncFormModelFromHrSource(formModel, content);
+    const compFrm =
+      typeof VFS_INSTANCE !== 'undefined'
+        ? loadCompanionFormModel(filePath, content, p => VFS_INSTANCE.readFile(p) ?? EXFAT_SERVICE.readFile(p))
+        : null;
+    if (compFrm) {
+      Object.assign(formModel, compFrm);
+    } else if (/\bform\s*:\s*"[^"]+"/.test(content)) {
+      const appTitleMatch = /\bname\s*:\s*"([^"]+)"/.exec(content);
+      Object.assign(formModel, createBlankVsFormModel(lastSyncedAppId || 'my_app', appTitleMatch ? appTitleMatch[1] : 'My App'));
+    } else if (!/\bapp\s+[A-Za-z0-9_-]+\s*\{/.test(content)) {
+      Object.assign(formModel, createBlankVsFormModel(lastSyncedAppId || 'script', 'HR Script'));
+    } else {
+      syncFormModelFromHrSource(formModel, content);
+    }
     const showForm = shouldDefaultToFormDesigner(filePath, content);
     refreshFormUi(filePath, `Loaded ${escapeHtmlFast(filePath)} (${content.length} bytes)${showForm ? ' — Form Designer active (click Code for logic)' : ''}`, showForm);
+    refreshProjectTreeLabels();
   };
 
   const hostWinEl =
@@ -516,52 +528,21 @@ export function bindEditorControls(
   }
 
   if (syntaxView) {
-    syntaxView.onclick = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      const bkptGutter = target.closest('.ed-bkpt-gutter') as HTMLElement | null;
-      if (bkptGutter) {
-        e.stopPropagation();
-        const ln = parseInt(bkptGutter.getAttribute('data-bkpt-line') || '1', 10);
-        if (!isNaN(ln)) {
-          cursor.line = ln;
-          cursor.col = 1;
-          const added = HR_DEBUG_ENGINE.toggleBreakpoint(ln);
-          syncSyntaxView();
-          renderDebuggerLocalsInConsole();
-          wm?.notify(
-            added ? `Breakpoint set at Form1.hr:${ln}` : `Cleared breakpoint at Form1.hr:${ln}`,
-            'info',
-            IDE_BRAND
-          );
-        }
-        return;
-      }
-      const row = target.closest('.ed-code-row') as HTMLElement | null;
-      if (row) {
-        const sel =
-          typeof window !== 'undefined' && typeof window.getSelection === 'function'
-            ? window.getSelection()
-            : null;
-        if (sel && sel.toString().length > 0) return;
-        const ln = parseInt(row.getAttribute('data-line') || '1', 10);
-        if (!isNaN(ln)) {
-          cursor.line = ln;
-          const lineEl = row.querySelector('.ed-line-content') as HTMLElement | null;
-          const lines = (textarea.value || '').split('\n');
-          const rawLen = (lines[ln - 1] || '').length;
-          if (lineEl && typeof lineEl.getBoundingClientRect === 'function' && e.clientX > 0) {
-            const rect = lineEl.getBoundingClientRect();
-            const relX = Math.max(0, e.clientX - rect.left - 6);
-            cursor.col = Math.max(1, Math.min(rawLen + 1, Math.round(relX / 6.6) + 1));
-          } else {
-            cursor.col = Math.min(cursor.col, rawLen + 1);
-          }
-          if (posInfo) posInfo.textContent = `Ln ${cursor.line}, Col ${cursor.col}`;
-          syncSyntaxView();
-        }
-      }
-    };
+    bindEditorSyntaxViewClick({
+      syntaxView,
+      textarea,
+      cursor,
+      posInfo,
+      wm,
+      ideBrand: IDE_BRAND,
+      getFileName: () => currentFilePath.split('/').pop() || 'untitled.hr',
+      syncSyntaxView,
+      renderDebuggerLocalsInConsole,
+      onJumpToUiControl: (ctrlId: string) => designerCtrl.selectControlAndFocusForm(ctrlId),
+    });
+  }
+  if (jumpToFormBtn) {
+    jumpToFormBtn.onclick = () => designerCtrl.selectControlAndFocusForm(jumpToFormBtn.getAttribute('data-ctrl-id') || '');
   }
 
   let lastObservedPausedLine: number | null = null;
@@ -585,20 +566,21 @@ export function bindEditorControls(
   });
 
   if (status) {
-    if (!textarea.value || !textarea.value.includes('\n')) {
+    if (!textarea.value && currentFilePath === '/mnt/exfat/hr_counter.hr') {
       textarea.value = SAMPLE_HR_APPS.counter;
     }
     textarea.oninput = () => {
       cursor.syncFromTextareaSelection(textarea);
       if (posInfo) posInfo.textContent = `Ln ${cursor.line}, Col ${cursor.col}`;
       syncSyntaxView();
+      autocompleteCtrl.autoTriggerAfterType();
     };
     const syncRawPos = (): void => {
       cursor.syncFromTextareaSelection(textarea);
       if (posInfo) posInfo.textContent = `Ln ${cursor.line}, Col ${cursor.col}`;
     };
     textarea.onkeyup = syncRawPos;
-    textarea.onclick = syncRawPos;
+    textarea.onclick = () => { syncRawPos(); autocompleteCtrl.close(); };
     textarea.onscroll = () => {
       if (rawBackdrop) {
         rawBackdrop.scrollTop = textarea.scrollTop || 0;
@@ -610,6 +592,7 @@ export function bindEditorControls(
       }
     };
     textarea.onkeydown = (e: KeyboardEvent) => {
+      if (autocompleteCtrl.handleKey(e)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Backspace') return;
       const selStart = textarea.selectionStart ?? 0;
@@ -627,6 +610,7 @@ export function bindEditorControls(
         }
         diagnosticsMap.delete(cursor.line);
         syncSyntaxView();
+        autocompleteCtrl.autoTriggerAfterType(e.key);
       }
     };
     const isHiddenAtBoot =
@@ -643,77 +627,54 @@ export function bindEditorControls(
   const bindEdAction = (el: HTMLElement | null, fn: () => void): void => {
     if (!el) return;
     let handledDown = false;
-    el.onmousedown = (e?: Event) => { e?.stopPropagation?.(); handledDown = true; fn(); };
+    el.onmousedown = (e?: Event) => { e?.preventDefault?.(); e?.stopPropagation?.(); handledDown = true; fn(); };
     el.onclick = (e?: Event) => { e?.stopPropagation?.(); if (handledDown) { handledDown = false; return; } fn(); };
   };
   bindEdAction(viewFormBtn, () => switchViewMode(VsViewMode.FormDesigner));
   bindEdAction(viewCodeBtn, () => switchViewMode(VsViewMode.CodeBehind));
   bindEdAction(body.querySelector('#vs6-tree-form') as HTMLElement | null, () => {
-    const frmText = serializeFormModelToFrm(formModel, 'Form1');
-    refreshFormUi('/mnt/exfat/Form1.frm', `Opened UI form C:\\Form1.frm (${frmText.length} bytes, ${formModel.controls.length} controls).`, true);
+    const activeFrm = resolveActiveFormPath(currentFilePath, textarea.value);
+    if (!activeFrm) {
+      switchViewMode(VsViewMode.FormDesigner);
+      return;
+    }
+    const frmText = persistActiveFormModel() || serializeFormModelToFrm(formModel, 'Form1');
+    refreshFormUi(activeFrm, `Opened UI form ${escapeHtmlFast(activeFrm)} (${frmText.length} bytes, ${formModel.controls.length} controls).`, true);
+    refreshProjectTreeLabels();
   });
   bindEdAction(body.querySelector('#vs6-tree-code') as HTMLElement | null, () => {
     if (isUiFormFilePath(currentFilePath)) {
+      const dir = currentFilePath.includes('/') ? currentFilePath.slice(0, currentFilePath.lastIndexOf('/')) || '/mnt/exfat' : '/mnt/exfat';
       const codeFile = `${formModel.appId || 'hr_counter'}.hr`;
-      setCurrentFilePath(`/mnt/exfat/${codeFile}`);
+      setCurrentFilePath(`${dir}/${codeFile}`);
       updateEditorWindowTitle(body, wm, `${codeFile} - ${IDE_BRAND}`);
+      refreshProjectTreeLabels();
     }
     switchViewMode(VsViewMode.CodeBehind);
   });
 
   const executeCompilation = (andDeploy: boolean, andRun: boolean): void => {
     if (!logLines) return;
-    textarea.value = syncFormControlsIntoHrSource(formModel, textarea.value);
-    if (typeof window !== 'undefined') window.__vs6_active_source = textarea.value;
-    setConsoleTabActive(tabLogs);
-    const res = HrCompiler.compile(textarea.value);
-    diagnosticsMap.clear();
-    if (!res.success && Array.isArray(res.diagnostics)) {
-      for (const diag of res.diagnostics) {
-        if (diag.line >= 1 && !diagnosticsMap.has(diag.line)) {
-          diagnosticsMap.set(diag.line, `[${diag.stage}] ${diag.message}`);
-        }
-      }
-      if (res.diagnostics.length > 0) {
-        cursor.line = Math.max(1, res.diagnostics[0].line);
-        cursor.col = Math.max(1, res.diagnostics[0].col);
-        switchViewMode(VsViewMode.CodeBehind);
-      }
-    } else {
-      syncSyntaxView();
-    }
-
-    let logHtml = formatCompilerBuildLogsHtml(res.logs);
-    if (res.success && res.package) {
-      lastCompiledPkg = res.package;
-      const saved = persistEditorPackageToExfat(res.package, textarea.value);
-      logHtml += `<div style="color:${VS6_THEME_CONSTANTS.INK_INFO};">&#10003; Synced bundle to ExFAT: ${escapeHtmlFast(saved.exfatAppPath)} &amp; ${escapeHtmlFast(saved.appsPath)} (${saved.byteLen} B)</div>`;
-    }
-    logLines.innerHTML = logHtml;
-
-    if (res.success && res.package && wm) {
-      if (andDeploy) {
-        logLines.innerHTML += `<div style="color:${VS6_THEME_CONSTANTS.INK_WARN};font-weight:bold;margin-top:3px;">&#9654; Mounting ${escapeHtmlFast(res.package.manifest.name)} onto Desktop &amp; Start Menu...</div>`;
-        const installed = HrAppInstaller.installAndLaunch(res.package, wm, true);
-        logLines.innerHTML += `<div style="color:${VS6_THEME_CONSTANTS.INK_SUCCESS};font-weight:bold;">&#10003; Installed and launched ${escapeHtmlFast(installed.name)}.</div>`;
-        wm.notify(`Deployed ${installed.name} to ExFAT, Desktop & Dock!`, 'success', IDE_BRAND);
-      } else if (andRun) {
-        logLines.innerHTML += `<div style="color:${VS6_THEME_CONSTANTS.INK_INFO};font-weight:bold;margin-top:3px;">&#9654; Launching ${escapeHtmlFast(res.package.manifest.name)}...</div>`;
-        const launched = HrAppInstaller.installAndLaunch(res.package, wm, true);
-        wm.notify(`Running ${launched.name}`, 'info', IDE_BRAND);
-      } else {
-        wm.notify('Compilation successful! Exported .hrapp to ExFAT.', 'success', IDE_BRAND);
-      }
-    } else if (!res.success && wm) {
-      wm.notify('Compilation failed with errors', 'error', IDE_BRAND);
-    }
-
-    if (res.success) {
-      logLines.scrollTop = logLines.scrollHeight;
-    } else {
-      const firstErrEl = logLines.querySelector('.ed-log-error-line') as HTMLElement | null;
-      logLines.scrollTop = firstErrEl ? firstErrEl.offsetTop || 0 : 0;
-    }
+    runEditorCompilationPipeline(
+      {
+        textarea,
+        cursor,
+        diagnosticsMap,
+        logLines,
+        tabLogs,
+        wm,
+        ideBrand: IDE_BRAND,
+        persistForm: () => { persistActiveFormModel(); },
+        setConsoleTabActive,
+        switchViewMode,
+        syncSyntaxView,
+        formatLogsHtml: formatCompilerBuildLogsHtml,
+        persistPackage: persistEditorPackageToExfat,
+        setLastCompiledPkg: pkg => { lastCompiledPkg = pkg; },
+      },
+      andDeploy,
+      andRun
+    );
   };
 
   const runCompilation = (andDeploy: boolean, andRun: boolean = false): void => {
@@ -735,6 +696,9 @@ export function bindEditorControls(
     exportEditorPackageToUsbAndHub({
       textarea,
       formModel,
+      persistForm: () => {
+        persistActiveFormModel();
+      },
       logLines,
       tabPkg,
       statusLeft,
@@ -769,10 +733,7 @@ export function bindEditorControls(
 
   const completeBtn = body.querySelector('#ed-complete-btn') as HTMLElement | null;
   bindEdAction(completeBtn, () => {
-    if (viewMode !== VsViewMode.CodeBehind || !syntaxMode) {
-      syntaxMode = true;
-      switchViewMode(VsViewMode.CodeBehind);
-    }
+    if (viewMode !== VsViewMode.CodeBehind) switchViewMode(VsViewMode.CodeBehind);
     autocompleteCtrl.toggle();
   });
 
@@ -886,6 +847,10 @@ export function bindEditorControls(
 
   const { renderImmediateTab, renderWasiTab, unbindConsoleAndRepl } = bindEditorConsoleAndRepl({
     textarea,
+    persistForm: () => {
+      persistActiveFormModel();
+      refreshProjectTreeLabels();
+    },
     logLines,
     tabLocals,
     tabStack,
@@ -898,8 +863,11 @@ export function bindEditorControls(
     renderDebuggerLocalsInConsole,
     runCompilation,
     getLastCompiledPkg: () => lastCompiledPkg,
-    setLastCompiledPkg: (pkg: HrAppPackage) => {
-      lastCompiledPkg = pkg;
+    setLastCompiledPkg: (pkg: HrAppPackage) => { lastCompiledPkg = pkg; },
+    onJumpToLine: (ln: number, col: number) => {
+      cursor.line = ln;
+      cursor.col = col;
+      switchViewMode(VsViewMode.CodeBehind);
     },
   });
   openWasiInConsole = renderWasiTab;
@@ -928,8 +896,8 @@ export function bindEditorControls(
     updateEditorWindowTitle(body, wm, `${fileName} - ${IDE_BRAND}`);
     const frmText = serializeFormModelToFrm(formModel, 'Form1');
     const payload = isUiFormFilePath(destPath) ? frmText : textarea.value;
-    if (!isUiFormFilePath(destPath) && typeof VFS_INSTANCE !== 'undefined') {
-      VFS_INSTANCE.writeFile('/mnt/exfat/Form1.frm', frmText);
+    if (!isUiFormFilePath(destPath)) {
+      persistActiveFormModel();
     }
     saveEditorBufferToDisk({
       targetSavePath: destPath,
@@ -941,6 +909,7 @@ export function bindEditorControls(
       ideBrand: IDE_BRAND,
     });
     refreshEditorDiskSelect(exfatSelectEl, destPath);
+    refreshProjectTreeLabels();
     if (statusLeft) statusLeft.textContent = `Saved ${fileName}`;
   };
 
@@ -1000,32 +969,36 @@ export function bindEditorControls(
     clearDiagnosticAtLine: (ln: number) => diagnosticsMap.delete(ln),
     isFormDesignerActive: () => viewMode === VsViewMode.FormDesigner,
     deleteSelectedFormControl: () => designerCtrl.deleteSelectedControl(),
+    handleFormDesignerKey: (e: KeyboardEvent) => designerCtrl.handleDesignerKey(e),
     toggleAutocomplete: () => {
-      if (viewMode !== VsViewMode.CodeBehind || !syntaxMode) {
-        syntaxMode = true;
-        switchViewMode(VsViewMode.CodeBehind);
-      }
+      if (viewMode !== VsViewMode.CodeBehind) switchViewMode(VsViewMode.CodeBehind);
       autocompleteCtrl.toggle();
     },
     openAutocomplete: () => autocompleteCtrl.open(),
     handleAutocompleteKey: (e: KeyboardEvent) => autocompleteCtrl.handleKey(e),
     refreshAutocomplete: () => autocompleteCtrl.refreshIfOpen(),
+    autoTriggerAutocomplete: (typedKey?: string) => autocompleteCtrl.autoTriggerAfterType(typedKey),
+    closeAutocomplete: () => autocompleteCtrl.close(),
     onStatusHint: (msg: string) => {
       if (statusLeft) statusLeft.textContent = msg;
     },
   });
 
   const createNewProject = (): void => {
-    const proj = createNewHrProjectScaffold(IDE_BRAND);
-    if (typeof VFS_INSTANCE !== 'undefined') {
-      VFS_INSTANCE.writeFile(proj.frmPath, proj.frmContent);
-    }
-    applyOpenedFile(proj.hrPath, proj.hrContent);
-    if (logLines) {
-      setConsoleTabActive(tabLogs);
-      logLines.innerHTML = `<div style="color:${VS6_THEME_CONSTANTS.INK_INFO};font-weight:bold;">Created project ${escapeHtmlFast(proj.hrPath)} + ${escapeHtmlFast(proj.frmPath)} in Visual Form Designer.</div>`;
-    }
-    wm?.notify(`Created new project ${proj.hrPath} + ${proj.frmPath}`, 'info', IDE_BRAND);
+    openNewProjectDialog({
+      body,
+      ideBrand: IDE_BRAND,
+      onCreate: proj => {
+        writeNewProjectScaffoldToVfs(proj);
+        applyOpenedFile(proj.hrPath, proj.hrContent);
+        if (logLines) {
+          setConsoleTabActive(tabLogs);
+          const extra = proj.frmPath ? ` + ${escapeHtmlFast(proj.frmPath)}` : '';
+          logLines.innerHTML = `<div style="color:${VS6_THEME_CONSTANTS.INK_INFO};font-weight:bold;">Created project ${escapeHtmlFast(proj.hrPath)}${extra}.</div>`;
+        }
+        wm?.notify(`Created ${proj.title}`, 'info', IDE_BRAND);
+      },
+    });
   };
   if (newBtn) newBtn.onclick = createNewProject;
 
@@ -1145,15 +1118,12 @@ export const EditorApp: AppDefinition = {
     }
     const pendingFile = editorInitialFile;
     const existingEdWin = wm.getWindow(AppId.Editor);
-    const parkedWinEl =
-      existingEdWin?.element ||
-      (typeof document !== 'undefined' ? document.getElementById(`win-${AppId.Editor}`) : null);
+    const parkedWinEl = existingEdWin?.element || (typeof document !== 'undefined' ? document.getElementById(`win-${AppId.Editor}`) : null);
     const existingBody = parkedWinEl?.querySelector('.window-body') as HTMLElement | null;
     const activeStoredPath = existingBody?.dataset?.filePath;
-    const initCode = pendingFile ? pendingFile.content : SAMPLE_HR_APPS.counter;
-    const currentFilePath = pendingFile
-      ? pendingFile.path
-      : activeStoredPath || '/mnt/exfat/hr_counter.hr';
+    const storedCode = !pendingFile && activeStoredPath ? (EXFAT_SERVICE.readFile(activeStoredPath) || VFS_INSTANCE.readFile(activeStoredPath)) : null;
+    const initCode = pendingFile ? pendingFile.content : (typeof storedCode === 'string' ? storedCode : SAMPLE_HR_APPS.counter);
+    const currentFilePath = pendingFile ? pendingFile.path : activeStoredPath || '/mnt/exfat/hr_counter.hr';
     const initTitle = `${(currentFilePath.split('/').pop() || 'hr_counter.hr')} - ${IDE_BRAND}`;
     editorInitialFile = null;
 
@@ -1183,7 +1153,7 @@ export const EditorApp: AppDefinition = {
         if (body.dataset) body.dataset.filePath = currentFilePath;
 
         if (!body.querySelector('#ed-code')) {
-          body.innerHTML = renderEditorHtml(initCode);
+          body.innerHTML = renderEditorHtml(pendingFile ? '' : initCode);
         }
         bindEditorControls(body, wm, currentFilePath);
         if (pendingFile) {

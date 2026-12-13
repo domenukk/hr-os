@@ -119,11 +119,20 @@
                 <a class="btn-secondary" href="desktop_shell.html" target="_blank" rel="noopener">Fullscreen &raquo;</a>
               </div>
             </div>
-            <p class="os-live-tips">
-              Try in <strong>Command Prompt</strong>:
-              <code>kernel sysinfo</code> &middot; <code>kernel ps</code> &middot; <code>kernel ipc_demo</code> &middot;
-              <code>wasi run /mnt/exfat/hello.wasm</code> &middot; <code>dom</code>.
-            </p>
+            <div class="os-live-tips">
+              <div class="os-quick-launch" role="group" aria-label="Quick launch apps inside live desktop">
+                <span class="os-quick-label">Quick launch:</span>
+                <button class="os-quick-btn" type="button" data-launch-app="app-doom" id="os-launch-doom">Play DOM</button>
+                <button class="os-quick-btn" type="button" data-launch-app="app-terminal" id="os-launch-terminal">Command Prompt</button>
+                <button class="os-quick-btn" type="button" data-launch-app="app-editor" id="os-launch-editor">HR-Code 6.0</button>
+                <button class="os-quick-btn" type="button" data-launch-app="app-wasm" id="os-launch-wasm">WASM Studio</button>
+              </div>
+              <p class="os-live-cmd-hint">
+                In <strong>Command Prompt</strong>:
+                <code>kernel sysinfo</code> &middot; <code>kernel ps</code> &middot; <code>kernel ipc_demo</code> &middot;
+                <code>wasi run /mnt/exfat/hello.wasm</code> &middot; <code>dom</code>.
+              </p>
+            </div>
             <div class="os-live-frame-wrap" id="os-live-frame-wrap">
               <iframe id="os-live-iframe" src="desktop_shell.html" title="HR-OS Cobalt Desktop Live Web Shell"></iframe>
             </div>

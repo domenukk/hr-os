@@ -27,7 +27,11 @@ import {
   VsFormModel,
   createDefaultVsFormModel,
   ensureCodeBehindHandler,
+  findHrHandlerLine,
+  getSelectedControlIds,
+  renameControlReferencesInHrSource,
   syncFormControlsIntoHrSource,
+  syncFormMetadataIntoHrSource,
   syncFormModelFromHrSource,
 } from './hr_debugger_theme';
 export {
@@ -38,7 +42,11 @@ export {
   VsFormModel,
   createDefaultVsFormModel,
   ensureCodeBehindHandler,
+  findHrHandlerLine,
+  getSelectedControlIds,
+  renameControlReferencesInHrSource,
   syncFormControlsIntoHrSource,
+  syncFormMetadataIntoHrSource,
   syncFormModelFromHrSource,
 };
 

@@ -9,7 +9,7 @@
  */
 
 import { AppDefinition, AppIdentifier, HrAppBackendSpec, HrCompilerDiagnostic, StartMenuSlot, WindowManagerInterface, HR_RPC_TYPES, exportCommonJsSymbols, formatUnknownError } from './types';
-import { applySolidSurface, isStandardRgbBrowser, solidifyCssText, solidifyDomSurfaces } from './surface';
+import { applySolidSurface, hasLiveKernelGateway, isStandardRgbBrowser, solidifyCssText, solidifyDomSurfaces } from './surface';
 import { renderDesktopToast } from './window_gestures';
 import { WindowManager } from './window_manager';
 import { SVG_ICONS } from '../ui/icons';
@@ -66,22 +66,6 @@ function sanitizeLauncherIconMarkup(rawIconHtml: string | undefined): string {
     return wrapVerifiedHrAppIconSvg(sanitizeManifestIconSvg(inner));
   }
   return sanitizeManifestIconSvg(val);
-}
-
-function updateMountedAppWindowTitle(activeWm: WindowManagerInterface, appId: string, rawTitle: unknown): void {
-  if (typeof applyWindowAndTaskbarTitle === 'function') {
-    applyWindowAndTaskbarTitle(activeWm, appId, rawTitle);
-    return;
-  }
-  const safeTitle = String(rawTitle ?? '');
-  const winState = typeof activeWm.getWindow === 'function' ? activeWm.getWindow(appId) : undefined;
-  if (winState) winState.title = safeTitle;
-  const winEl = winState?.element || (typeof document !== 'undefined' ? document.getElementById(`win-${appId}`) : null);
-  const titleSpan = winEl?.querySelector?.('.window-title > span:last-child');
-  if (titleSpan) titleSpan.textContent = safeTitle;
-  const tbBtn = winState?.taskbarButton || (typeof document !== 'undefined' ? document.getElementById(`tb-${appId}`) : null);
-  const tbTitle = tbBtn?.querySelector?.('.tb-tab-title') || tbBtn?.querySelector?.('span:last-child');
-  if (tbTitle) tbTitle.textContent = safeTitle;
 }
 
 function escapeSdkHtml(raw: unknown): string {
@@ -149,7 +133,6 @@ export const HR_SDK_DEFAULTS = {
 } as const;
 
 export class HrCompiler {
-  private static readonly blockRegexCache = new Map<string, { bt: RegExp; q: RegExp }>();
   private static readonly stringRegexCache = new Map<string, RegExp>();
   private static readonly numberRegexCache = new Map<string, RegExp>();
 
@@ -419,7 +402,9 @@ export class HrCompiler {
   /** Generates a standard executable container wrapper when no explicit app block is defined. */
   private static createDefaultFallbackPackage(source: string, logs: string[]): HrAppPackage {
     logs.push("ℹ️  No explicit 'app <id> { ... }' block found. Generating standard executable wrapper...");
-    const defaultId = `app-hr-${Date.now().toString().slice(-4)}`;
+    const fnMatch = /\bcook\s+([a-zA-Z_][a-zA-Z0-9_]*)/.exec(source);
+    const slug = fnMatch && fnMatch[1] !== 'main' ? fnMatch[1].slice(0, 32) : 'script';
+    const defaultId = `app-hr-${slug}`;
     const pkg: HrAppPackage = {
       manifest: {
         id: defaultId,
@@ -432,16 +417,7 @@ export class HrCompiler {
         height: HR_SDK_DEFAULTS.FALLBACK_HEIGHT,
         version: HR_SDK_DEFAULTS.LANG_VERSION,
       },
-      htmlTemplate: `
-        <div style="padding:14px;color:#0f172a;font-family:sans-serif;height:100%;box-sizing:border-box;background-color:#ece9d8;">
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
-            <span style="background-color:${HR_SDK_DEFAULTS.FALLBACK_ICON_BG};color:#ffffff;padding:3px 8px;font-size:11px;font-weight:bold;">HR-LANG 1.0</span>
-            <span style="color:#475569;font-size:11px;">Native Ring 3 Userspace</span>
-          </div>
-          <pre style="background-color:#ffffff;padding:10px;border:1px solid #7f9db9;color:#0f172a;font-size:11px;overflow-x:auto;">${this.escapeHtml(source.trim())}</pre>
-          <div style="margin-top:10px;font-size:11px;color:#15803d;font-weight:bold;">✓ Output: Program executed cleanly with code 0.</div>
-        </div>
-      `,
+      htmlTemplate: `<div style="padding:14px;color:#0f172a;font-family:sans-serif;height:100%;box-sizing:border-box;background-color:#ece9d8;"><pre style="background-color:#ffffff;padding:10px;border:1px solid #7f9db9;color:#0f172a;font-size:11px;overflow-x:auto;">${this.escapeHtml(source.trim())}</pre><div style="margin-top:10px;font-size:11px;color:#15803d;font-weight:bold;">✓ Output: Program executed cleanly with code 0.</div></div>`,
       hrSourceCode: source,
     };
     const structCount = (source.match(/\bdrip\s+[A-Za-z_][A-Za-z0-9_]*/g) || []).length;
@@ -472,7 +448,12 @@ export class HrCompiler {
     let uiHtml = this.extractBlock(appBody, ['ui', 'html', 'template']);
     let formDerivedScript = '';
     if (!uiHtml && typeof VFS_INSTANCE !== 'undefined') {
-      const bound = compileCompanionFormUi(this.extractString(appBody, 'form', ''), cleanAppId, p => VFS_INSTANCE.readFile(p));
+      const formRef = this.extractString(appBody, 'form', '');
+      const bound = compileCompanionFormUi(
+        formRef,
+        cleanAppId,
+        p => VFS_INSTANCE.readFile(p) ?? EXFAT_SERVICE.readFile(p)
+      );
       if (bound) {
         uiHtml = bound.uiHtml;
         formDerivedScript = bound.clientScript;
@@ -480,16 +461,7 @@ export class HrCompiler {
       }
     }
     if (!uiHtml) {
-      uiHtml = `
-        <div style="padding:16px;color:#f8fafc;font-family:sans-serif;height:100%;box-sizing:border-box;">
-          <h3 style="margin-top:0;color:#38bdf8;">${this.escapeHtml(name)}</h3>
-          <p style="color:#94a3b8;font-size:12px;">${this.escapeHtml(subtitle)}</p>
-          <div style="margin-top:14px;padding:12px;background:#1e293b;border-radius: 0;border:1px solid #334155;">
-            <div style="color:#4ade80;font-size:11px;font-weight:bold;">HR-Lang Web UI Layer Initialized</div>
-            <div style="font-size:11px;color:#cbd5e1;margin-top:4px;">Application is running inside isolated desktop window.</div>
-          </div>
-        </div>
-      `;
+      uiHtml = `<div style="padding:16px;color:#0f172a;font-family:sans-serif;height:100%;box-sizing:border-box;"><h3 style="margin-top:0;color:#003c74;">${this.escapeHtml(name)}</h3><p style="color:#475569;font-size:12px;">${this.escapeHtml(subtitle)}</p><div id="hr-app-output" style="margin-top:10px;font-size:11px;font-family:monospace;color:#334155;"></div></div>`;
     }
 
     // Extract scoped CSS styles & reactive client script strictly from this app block
@@ -638,7 +610,6 @@ export class HrAppInstaller {
     };
     pkg.manifest = safeManifest;
     const safeManifestName = escapeSdkHtml(safeManifest.name);
-    const safeManifestVer = escapeSdkHtml(safeManifest.version || '1.0');
     const cleanId = safeManifest.id.replace(/^app-/, '');
     const binPath = `/apps/${cleanId}.hrapp`;
     const exfatAppPath = `/mnt/exfat/${cleanId}.hrapp`;
@@ -769,9 +740,12 @@ export class HrAppInstaller {
                   cancelCurrent();
                   cancelCurrent = null;
                 }
-                if (outPre) outPre.textContent = 'Running...';
+                if (outPre) {
+                  outPre.style.color = '#475569';
+                  outPre.textContent = 'Running...';
+                }
                 if (statusDiv) {
-                  statusDiv.style.color = '#94a3b8';
+                  statusDiv.style.color = '#475569';
                   statusDiv.textContent = 'Executing WebAssembly module...';
                 }
                 if (rerunBtn) rerunBtn.disabled = true;
@@ -796,19 +770,19 @@ export class HrAppInstaller {
                   const combinedOut = (execRes.stdout + execRes.stderr).replace(/\n$/, '');
                   if (!execRes.ok) {
                     if (outPre) {
-                      outPre.style.color = '#f87171';
+                      outPre.style.color = '#b91c1c';
                       outPre.textContent = combinedOut
                         ? `${combinedOut}\n[${execRes.error || 'Execution failed'}]`
                         : execRes.error || 'Execution failed';
                     }
                     if (statusDiv) {
-                      statusDiv.style.color = '#f87171';
+                      statusDiv.style.color = '#b91c1c';
                       statusDiv.textContent = `${execRes.error || 'Runtime error'} (${execRes.durationMs.toFixed(2)} ms)`;
                     }
                     return;
                   }
                   if (outPre) {
-                    outPre.style.color = '#4ade80';
+                    outPre.style.color = '#0f172a';
                     outPre.textContent =
                       combinedOut.length > 0
                         ? combinedOut
@@ -819,7 +793,7 @@ export class HrAppInstaller {
                   if (statusDiv) {
                     const exitVal = execRes.returnValue !== null ? execRes.returnValue : execRes.exitCode;
                     const fnLabel = execRes.entryCalled ? `${execRes.entryCalled}()` : 'module';
-                    statusDiv.style.color = '#38bdf8';
+                    statusDiv.style.color = '#003c74';
                     statusDiv.textContent = `${fnLabel} returned ${exitVal} in ${execRes.durationMs.toFixed(2)} ms (${execRes.memoryPages} page${execRes.memoryPages === 1 ? '' : 's'})`;
                   }
                 });
@@ -860,24 +834,39 @@ export class HrAppInstaller {
             iframe.srcdoc = srcdocHtml;
 
             // Instantiate pre-compiled .wasm when shipped without source, else compile .hr source
+            const wasmPrintBuf: string[] = [];
             const onWasmUiSetText = (domId: string, val: number) => {
               if (iframe.contentWindow) {
                 iframe.contentWindow.postMessage({ type: HR_RPC_TYPES.WASM_UI_SET_TEXT, domId, val }, '*');
               }
               const cleanDomId = String(domId || '').replace(/[^a-zA-Z0-9_-]/g, '');
               if (cleanDomId) {
-                const targetEl =
-                  body.querySelector(`#bview-${cleanDomId}`) ||
-                  body.querySelector(`#${cleanDomId}`);
+                const targetEl = body.querySelector(`#bview-${cleanDomId}`) || body.querySelector(`#${cleanDomId}`);
                 if (targetEl) targetEl.textContent = String(val);
               }
             };
             const onWasmUiNotify = (msg: string) => activeWm.notify(msg, 'info', safeManifest.name);
+            const wasmExtraHooks = {
+              onPrint: (text: string) => {
+                if (wasmPrintBuf.length < 64) wasmPrintBuf.push(text);
+                if (iframe.contentWindow) {
+                  iframe.contentWindow.postMessage({ type: HR_RPC_TYPES.WASM_UI_SET_TEXT, domId: 'hr-app-output', val: text }, '*');
+                }
+              },
+              onVfsSync: (rawPath: string, val: number) => {
+                const leaf = rawPath.split('/').pop() || 'state.txt';
+                const jailed = VFS_INSTANCE.getAppFullPath(safeManifest.id, leaf);
+                if (jailed) {
+                  VFS_INSTANCE.ensureAppJail(safeManifest.id);
+                  EXFAT_SERVICE.writeFile(jailed, String(val));
+                }
+              },
+            };
             const compiledWasmMod =
               (pkg.wasmBase64
-                ? HR_WASM_BACKEND.instantiatePrebuiltWasm(pkg.wasmBase64, onWasmUiSetText, onWasmUiNotify)
+                ? HR_WASM_BACKEND.instantiatePrebuiltWasm(pkg.wasmBase64, onWasmUiSetText, onWasmUiNotify, wasmExtraHooks)
                 : null) ||
-              HR_WASM_BACKEND.compileAndInstantiate(pkg.hrSourceCode || '', onWasmUiSetText, onWasmUiNotify);
+              HR_WASM_BACKEND.compileAndInstantiate(pkg.hrSourceCode || '', onWasmUiSetText, onWasmUiNotify, wasmExtraHooks);
 
             // SEC-01: Guest JS NEVER executes in the host `about:desktop` realm.
             // On bare-metal Servo SWGL, render sanitized static HTML/CSS + isolated opaque-origin iframe (`sandbox="allow-scripts"`)
@@ -936,11 +925,13 @@ export class HrAppInstaller {
               iframe,
               activeWm,
               compiledWasmMod,
+              drainWasmPrintBuffer: () => wasmPrintBuf.splice(0, wasmPrintBuf.length),
               rpcToken,
               mirrorSurface,
               onShowToast: (appName, msg, lvl) => HrAppInstaller.showDesktopToast(appName, msg, lvl),
               onPlayTone: (freqHz, durationMs, volume) => { AUDIO_ENGINE.playTone(freqHz, durationMs, volume); },
               onSystemApiGet: (path) => HR_HOST_SDK.api.get(path),
+              onNativeApiRequest: hasLiveKernelGateway() ? (method, path, payload) => HR_HOST_SDK.api.request(method, path, payload) : undefined,
               getLiveSysStats: () => {
                 const liveSysStats = HR_HOST_SDK.sys.getStats();
                 const liveSysInfo = HR_HOST_SDK.sys.getSystemInfo();
@@ -1087,6 +1078,9 @@ export class HrAppInstaller {
     if (!SAFE_MANIFEST_ID_RE.test(manifest.id)) return;
     const existingCard = appGridEl.querySelector(`[data-app-id="${manifest.id}"]`) as HTMLElement | null;
     if (existingCard) {
+      existingCard.title = `${manifest.name} — ${manifest.subtitle}`;
+      const titleEl = existingCard.querySelector('.app-title');
+      if (titleEl) titleEl.textContent = manifest.name;
       bindCardLaunchAndDrag(existingCard, false);
       return;
     }
@@ -1125,6 +1119,10 @@ export class HrAppInstaller {
     const existingItem = (startListEl.querySelector(`[data-start-app-id="${manifest.id}"]`) ||
       startListEl.querySelector(`[data-app-id="${manifest.id}"]`)) as HTMLElement | null;
     if (existingItem) {
+      const titleEl = existingItem.querySelector('.start-item-title');
+      const subEl = existingItem.querySelector('.start-item-sub');
+      if (titleEl) titleEl.textContent = manifest.name;
+      if (subEl) subEl.textContent = manifest.subtitle;
       existingItem.onclick = handleStartClick;
       return;
     }

@@ -144,6 +144,37 @@ function initLiveDesktop(): void {
       frame.src = `${LIVE_DESKTOP_URL}?reboot=${Date.now()}`;
     });
   }
+
+  const launchAppInDesktop = (appId: string): void => {
+    const slug = appId.replace(/^app-/, "");
+    if (!booted) {
+      frame.src = `${LIVE_DESKTOP_URL}?app=${encodeURIComponent(slug)}`;
+      wrap.hidden = false;
+      booted = true;
+      syncLabels();
+      return;
+    }
+    const win = frame.contentWindow;
+    if (win) {
+      try {
+        win.dispatchEvent(new CustomEvent("hr:launch-app", { detail: { appId } }));
+        frame.focus();
+        return;
+      } catch (err: unknown) {
+        console.warn("Direct iframe launch fell back to URL reload:", err);
+      }
+    }
+    frame.src = `${LIVE_DESKTOP_URL}?app=${encodeURIComponent(slug)}`;
+  };
+
+  document.querySelectorAll<HTMLButtonElement>("[data-launch-app]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const appId = btn.dataset.launchApp;
+      if (appId) {
+        launchAppInDesktop(appId);
+      }
+    });
+  });
 }
 
 function init(): void {

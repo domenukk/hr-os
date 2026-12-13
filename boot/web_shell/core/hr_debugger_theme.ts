@@ -138,8 +138,58 @@ export interface VsFormModel {
   canvasHeight: number;
   bgColor: string;
   selectedControlId: string;
+  selectedControlIds?: string[];
   controls: VsFormControl[];
   removedControlIds?: string[];
+}
+
+export function getSelectedControlIds(form: VsFormModel): string[] {
+  const validIds = new Set(form.controls.map(c => c.id));
+  const raw =
+    Array.isArray(form.selectedControlIds) && form.selectedControlIds.length > 0
+      ? form.selectedControlIds.filter(id => validIds.has(id))
+      : [];
+  if (raw.length > 0) return Array.from(new Set(raw));
+  if (form.selectedControlId && form.selectedControlId !== 'Form1' && validIds.has(form.selectedControlId)) {
+    return [form.selectedControlId];
+  }
+  return [];
+}
+
+export function findHrHandlerLine(sourceCode: string, fnName: string): number | null {
+  if (!fnName || !sourceCode) return null;
+  const escaped = fnName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`^\\s*(?:pub\\s+)?cook\\s+${escaped}\\b`);
+  const lines = sourceCode.replace(/\r\n/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (re.test(lines[i])) return i + 1;
+  }
+  return null;
+}
+
+export function renameControlReferencesInHrSource(
+  sourceCode: string,
+  oldId: string,
+  newId: string,
+  oldHandler?: string,
+  newHandler?: string
+): string {
+  let out = sourceCode || '';
+  if (oldId && newId && oldId !== newId) {
+    const escOldId = oldId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(`\\{\\{${escOldId}\\}\\}`, 'g'), `{{${newId}}}`);
+    out = out.replace(new RegExp(`getElementById\\((['"])${escOldId}\\1\\)`, 'g'), `getElementById($1${newId}$1)`);
+  }
+  if (oldHandler && newHandler && oldHandler !== newHandler) {
+    if (findHrHandlerLine(out, oldHandler) !== null && findHrHandlerLine(out, newHandler) === null) {
+      const escOldFn = oldHandler.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      out = out.replace(new RegExp(`(\\bcook\\s+)${escOldFn}\\b`), `$1${newHandler}`);
+      out = out.replace(new RegExp(`invokeHr(?:Call)?\\((['"])${escOldFn}\\1`, 'g'), m =>
+        m.replace(oldHandler, newHandler)
+      );
+    }
+  }
+  return out;
 }
 
 export function createDefaultVsFormModel(): VsFormModel {
@@ -269,10 +319,11 @@ export function ensureCodeBehindHandler(
   }
 
   const hrBrace = (raw: string): string => `{{${String(raw || '').replace(/\{\{|\}\}/g, '')}}}`;
+  const hasStateCount = /\bstate_count\b/.test(currentSource || '');
   let bodyLines: string[];
-  if (control.deltaValue === 1) {
+  if (hasStateCount && control.deltaValue === 1) {
     bodyLines = [
-      `~//~ [VS6 AUTO-FORWARD] Event Handler for ${control.name} (${control.id})`,
+      `~//~ Event Handler for ${control.name} (${control.id})`,
       `cook ${fnName} |$_$ sender| ~> d-_-b {uwu}`,
       `  jk next_val ~> state_count +_+ 1 >_<`,
       `  state_count ~> next_val >_<`,
@@ -280,9 +331,9 @@ export function ensureCodeBehindHandler(
       `  cooked state_count >_<`,
       `{owo}`,
     ];
-  } else if (control.deltaValue === -1) {
+  } else if (hasStateCount && control.deltaValue === -1) {
     bodyLines = [
-      `~//~ [VS6 AUTO-FORWARD] Event Handler for ${control.name} (${control.id})`,
+      `~//~ Event Handler for ${control.name} (${control.id})`,
       `cook ${fnName} |$_$ sender| ~> d-_-b {uwu}`,
       `  jk next_val ~> state_count -_- 1 >_<`,
       `  state_count ~> next_val >_<`,
@@ -290,9 +341,9 @@ export function ensureCodeBehindHandler(
       `  cooked state_count >_<`,
       `{owo}`,
     ];
-  } else if (control.deltaValue === 0) {
+  } else if (hasStateCount && control.deltaValue === 0) {
     bodyLines = [
-      `~//~ [VS6 AUTO-FORWARD] Event Handler for ${control.name} (${control.id})`,
+      `~//~ Event Handler for ${control.name} (${control.id})`,
       `cook ${fnName} |$_$ sender| ~> d-_-b {uwu}`,
       `  state_count ~> 0 >_<`,
       `  ui_set_text ${hrBrace('count-val')} / 0 // >_<`,
@@ -300,34 +351,65 @@ export function ensureCodeBehindHandler(
       `{owo}`,
     ];
   } else if (control.kind === VsControlKind.Timer) {
-    bodyLines = [
-      `~//~ [VS6 AUTO-FORWARD] Timer Tick Handler for ${control.name} (${control.id})`,
-      `cook ${fnName} |$_$ timer_id| ~> d-_-b {uwu}`,
-      `  jk tick_count ~> state_count +_+ 1 >_<`,
-      `  state_count ~> tick_count >_<`,
-      `  ui_set_text ${hrBrace('count-val')} / state_count // >_<`,
-      `  cooked state_count >_<`,
-      `{owo}`,
-    ];
+    bodyLines = hasStateCount
+      ? [
+          `~//~ Timer Tick Handler for ${control.name} (${control.id})`,
+          `cook ${fnName} |d-_-b tick| ~> d-_-b {uwu}`,
+          `  state_count ~> state_count +_+ 1 >_<`,
+          `  ui_set_text ${hrBrace('count-val')} / state_count // >_<`,
+          `  cooked state_count >_<`,
+          `{owo}`,
+        ]
+      : [
+          `~//~ Timer Tick Handler for ${control.name} (${control.id})`,
+          `cook ${fnName} |d-_-b tick| ~> d-_-b {uwu}`,
+          `  ngl tick >_<`,
+          `  cooked tick >_<`,
+          `{owo}`,
+        ];
   } else if (control.kind === VsControlKind.CheckBox || control.kind === VsControlKind.OptionButton) {
     bodyLines = [
-      `~//~ [VS6 AUTO-FORWARD] Toggle Handler for ${control.name} (${control.id})`,
-      `cook ${fnName} |$_$ sender| ~> d-_-b {uwu}`,
-      `  jk active_flag ~> 1 >_<`,
-      `  ui_notify ${hrBrace(`${control.caption} state toggled`)} // >_<`,
-      `  cooked active_flag >_<`,
+      `~//~ Toggle Handler for ${control.name} (${control.id})`,
+      `cook ${fnName} |d-_-b checked| ~> d-_-b {uwu}`,
+      `  ui_notify ${hrBrace(`${control.caption} toggled`)} // >_<`,
+      `  cooked checked >_<`,
       `{owo}`,
     ];
-  } else {
+  } else if (
+    control.kind === VsControlKind.TextBox ||
+    control.kind === VsControlKind.ComboBox ||
+    control.kind === VsControlKind.ListBox
+  ) {
     bodyLines = [
-      `~//~ [VS6 AUTO-FORWARD] Event Handler for ${control.name} (${control.id})`,
-      `cook ${fnName} |$_$ sender| ~> d-_-b {uwu}`,
-      `  jk status_code ~> 200 >_<`,
-      `  vfs_sync ${hrBrace(`/mnt/usb/${form.appId}.hrapp`)} / state_count // >_<`,
-      `  ui_notify ${hrBrace(`${control.caption} dispatched via HR Server`)} // >_<`,
-      `  cooked status_code >_<`,
+      `~//~ Change Handler for ${control.name} (${control.id})`,
+      `cook ${fnName} |d-_-b value| ~> d-_-b {uwu}`,
+      `  ngl value >_<`,
+      `  cooked value >_<`,
       `{owo}`,
     ];
+    } else {
+    const displayTarget = form.controls.find(
+      c =>
+        c.id !== control.id &&
+        (c.kind === VsControlKind.CounterDisplay ||
+          c.kind === VsControlKind.Label ||
+          c.kind === VsControlKind.ProgressBar)
+    );
+    bodyLines = displayTarget
+      ? [
+          `~//~ Event Handler for ${control.name} (${control.id})`,
+          `cook ${fnName} |d-_-b arg| ~> d-_-b {uwu}`,
+          `  ui_set_text ${hrBrace(displayTarget.id)} / arg // >_<`,
+          `  cooked arg >_<`,
+          `{owo}`,
+        ]
+      : [
+          `~//~ Event Handler for ${control.name} (${control.id})`,
+          `cook ${fnName} |d-_-b arg| ~> d-_-b {uwu}`,
+          `  ui_notify ${hrBrace(`${control.caption} dispatched via HR Server`)} // >_<`,
+          `  cooked arg >_<`,
+          `{owo}`,
+        ];
   }
 
   const trimmed = (currentSource || '').trimEnd();
@@ -344,7 +426,21 @@ export function ensureCodeBehindHandler(
 
 export function syncFormModelFromHrSource(form: VsFormModel, sourceCode: string): void {
   const appMatch = sourceCode.match(/\bapp\s+([a-zA-Z0-9_-]+)/);
-  if (!appMatch) return;
+  if (!appMatch) {
+    form.appId = 'hr_script';
+    form.title = 'HR Script';
+    form.subtitle = 'Standalone HR-Lang Program';
+    form.category = 'Development';
+    form.width = 420;
+    form.height = 300;
+    form.canvasWidth = 340;
+    form.canvasHeight = 204;
+    form.bgColor = VS6_THEME_CONSTANTS.BG_FORM_DEFAULT;
+    form.controls = [];
+    form.removedControlIds = [];
+    form.selectedControlId = 'Form1';
+    return;
+  }
   const appId = appMatch[1];
   if (appId === 'hr_counter') {
     const def = createDefaultVsFormModel();
@@ -407,14 +503,24 @@ export function syncFormModelFromHrSource(form: VsFormModel, sourceCode: string)
   form.selectedControlId = ctrls[0]?.id || 'Form1';
 }
 
-export function syncFormControlsIntoHrSource(form: VsFormModel, sourceCode: string): string {
+export function syncFormMetadataIntoHrSource(form: VsFormModel, sourceCode: string): string {
   if (!sourceCode.includes(`app ${form.appId}`)) return sourceCode;
   let updated = sourceCode;
-  updated = updated.replace(/(width\s*:\s*)\d+/, `$1${form.width}`);
-  updated = updated.replace(/(height\s*:\s*)\d+/, `$1${form.height}`);
+  updated = updated.replace(/(\bwidth\s*:\s*)\d+/, `$1${Math.round(form.width)}`);
+  updated = updated.replace(/(\bheight\s*:\s*)\d+/, `$1${Math.round(form.height)}`);
   if (form.title && form.title.trim()) {
     const safeTitle = form.title.replace(/["\\\r\n]/g, '').trim();
     updated = updated.replace(/(\bname\s*:\s*")([^"]*)(")/, `$1${safeTitle}$3`);
+  }
+  return updated;
+}
+
+export function syncFormControlsIntoHrSource(form: VsFormModel, sourceCode: string): string {
+  if (!sourceCode.includes(`app ${form.appId}`)) return sourceCode;
+  let updated = syncFormMetadataIntoHrSource(form, sourceCode);
+  const hasInlineUi = /\b(?:ui|html|template)\s*:\s*`/.test(updated);
+  if (!hasInlineUi) {
+    return updated;
   }
   if (form.removedControlIds && form.removedControlIds.length > 0) {
     for (const remId of form.removedControlIds) {

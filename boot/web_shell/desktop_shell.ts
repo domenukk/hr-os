@@ -936,7 +936,8 @@ export class DesktopShell {
 
     window.APPS = APPS;
 
-    // 7. Apply optional theme URL parameter if present
+    // 7. Apply optional theme and initial app URL parameters if present
+    let requestedAppId: string | null = null;
     if (typeof window !== 'undefined' && window.location) {
       try {
         const params = new URLSearchParams(window.location.search);
@@ -945,8 +946,12 @@ export class DesktopShell {
         if (normalizedParam) {
           THEME_MANAGER.setTheme(normalizedParam);
         }
+        const rawApp = (params.get('app') || '').trim().toLowerCase();
+        if (rawApp) {
+          requestedAppId = rawApp.startsWith('app-') ? rawApp : `app-${rawApp}`;
+        }
       } catch (err) {
-        console.warn('Theme URL parameter parse skipped:', err);
+        console.warn('Shell URL parameter parse skipped:', err);
       }
     }
 
@@ -958,6 +963,12 @@ export class DesktopShell {
       !document.getElementById(`win-${AppId.Browser}`)
     ) {
       APPS[0].launch(this.wm);
+    }
+    if (requestedAppId && requestedAppId !== AppId.Browser) {
+      const requestedApp = APPS.find(a => a.id === requestedAppId);
+      if (requestedApp) {
+        requestedApp.launch(this.wm);
+      }
     }
 
     // 9. Install responsive phone/tablet/desktop layout, auto-IME focus bridge, and wheel scroll

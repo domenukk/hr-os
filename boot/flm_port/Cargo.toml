@@ -1,0 +1,37 @@
+[workspace]
+
+[package]
+name = "hros-flm"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Optional bare-metal VirtIO-GPU Venus and CPU-SIMD ferrisLM inference port for HR-OS"
+
+[lib]
+name = "hros_flm"
+crate-type = ["staticlib", "rlib"]
+
+[features]
+default = []
+flm-get = ["dep:flm-get", "dep:tokio"]
+
+[dependencies]
+flm-engine = { path = "../../../edge0-rs/crates/flm-engine", default-features = false, features = ["spirv"] }
+flm-get = { path = "../../../edge0-rs/crates/flm-get", optional = true }
+flm-ops = { path = "../../../edge0-rs/crates/flm-ops", default-features = false, features = ["spirv"] }
+flm-tokenizer = { path = "../../../edge0-rs/crates/flm-tokenizer", default-features = false }
+gpu-compute = { path = "../../../edge0-rs/crates/gpu-compute", default-features = false, features = ["half", "wgsl", "spirv-compile"] }
+libhr_common = { path = "../../../hr-lang/crates/libhr_common" }
+rustix = { version = "1.1.6", default-features = false, features = ["use-libc"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", optional = true, default-features = false, features = ["rt", "net", "time"] }
+wgsl-tmpl = { path = "../../../edge0-rs/crates/wgsl-tmpl" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+debug = false

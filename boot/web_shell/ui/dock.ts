@@ -16,7 +16,7 @@ import { SvgCacheScope, scopeSvgMarkup } from './icons';
 import { TASKBAR_HEIGHT_PX, isWindowMaximizable } from '../core/window_gestures';
 import { ClipboardManager } from '../core/clipboard';
 import { AUDIO_ENGINE } from '../core/audio';
-import { isBuiltInSystemApp, uninstallInstalledApp } from '../core/hr_app_lifecycle';
+import { confirmAndUninstallApp, isBuiltInSystemApp } from '../core/hr_app_lifecycle';
 
 const ICON_DRAG_BOUND = new WeakSet<HTMLElement>();
 const MARQUEE_BOUND = new WeakSet<HTMLElement>();
@@ -725,7 +725,10 @@ export class DockComponent {
           if (!ta) return;
           const cutText = ClipboardManager.cutFromEditor(ta);
           if (cutText) {
-            if (typeof ta.oninput === 'function') ta.oninput.call(ta, new Event('input'));
+            if (typeof ta.oninput === 'function') {
+              const ev = (typeof InputEvent === 'function' ? new InputEvent('input') : new Event('input')) as InputEvent;
+              ta.oninput.call(ta, ev);
+            }
             wm.notify(`Cut ${cutText.length} chars to clipboard`, 'info', 'HR-Code 6.0');
           }
         };
@@ -743,7 +746,10 @@ export class DockComponent {
           if (!ta) return;
           const pasted = ClipboardManager.pasteIntoEditor(ta);
           if (pasted) {
-            if (typeof ta.oninput === 'function') ta.oninput.call(ta, new Event('input'));
+            if (typeof ta.oninput === 'function') {
+              const ev = (typeof InputEvent === 'function' ? new InputEvent('input') : new Event('input')) as InputEvent;
+              ta.oninput.call(ta, ev);
+            }
             wm.notify(`Pasted ${pasted.length} chars from clipboard`, 'info', 'HR-Code 6.0');
           } else {
             wm.notify('Clipboard is empty', 'info', 'HR-Code 6.0');
@@ -888,7 +894,7 @@ export class DockComponent {
         if (unEl) {
           unEl.onclick = () => {
             this.closeContextMenu();
-            uninstallInstalledApp(appId, wm, { purgeData: true });
+            confirmAndUninstallApp(appId, title, wm, { purgeData: true });
           };
         }
         (menu.querySelector('#ctx-icon-programs') as HTMLElement).onclick = () => {

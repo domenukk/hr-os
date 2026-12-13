@@ -671,7 +671,7 @@ unsafe fn ensure_guard_pt_locked(pml4: *mut u64, va: u64) -> Option<*mut u64> {
 }
 
 #[cfg(all(target_os = "none", target_arch = "aarch64", not(test)))]
-pub(super) unsafe fn sync_aarch64_icache_range(start: u64, len: usize) {
+pub(crate) unsafe fn sync_aarch64_icache_range(start: u64, len: usize) {
     const CACHE_LINE: u64 = 32;
     let mut addr = start & !(CACHE_LINE - 1);
     let end = start.saturating_add(len as u64);
@@ -1032,6 +1032,8 @@ pub unsafe extern "C" fn hr_ring3_run_blob(
         }
         if _pid > 0 {
             crate::virtio_gpu::cleanup_pid(_pid as u64);
+            crate::virtio_blk_pci::release_el0_owner_pid(_pid as u64);
+            super::mmio_dma::cleanup_user_dma_pid(_pid as u64);
         }
         staged.destroy();
 

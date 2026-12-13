@@ -244,6 +244,7 @@ const DNS_SERVER_IP: [u8; 4] = [10, 0, 2, 3];
 /// - `+6144..+8192`: ARP reply TX buffer (`NET_PKT_ARP_REPLY`, `NET_SCRATCH_RX_LOCK`)
 /// - `+8192..+10240`: UDP/TCP outbound TX buffer (`NET_PKT_UDP_TX`, `E1000_TX_LOCK`)
 const NET_PKT_SCRATCH: usize = 11_534_336;
+#[cfg(not(all(not(test), target_arch = "aarch64", feature = "servo_user")))]
 const NET_PKT_OUTBOUND: usize = NET_PKT_SCRATCH + 2048;
 const NET_PKT_ARP_REPLY: usize = NET_PKT_SCRATCH + 6144;
 const NET_PKT_UDP_TX: usize = NET_PKT_SCRATCH + 8192;

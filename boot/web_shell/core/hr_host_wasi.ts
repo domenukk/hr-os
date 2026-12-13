@@ -92,8 +92,19 @@ export function fillCsprngBytes(target: Uint8Array): void {
   if (target.byteLength === 0) return;
   const maxChunk = 65536;
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    for (let off = 0; off < target.byteLength; off += maxChunk) {
-      crypto.getRandomValues(target.subarray(off, Math.min(target.byteLength, off + maxChunk)));
+    if (target.buffer instanceof ArrayBuffer) {
+      const directView = new Uint8Array(target.buffer, target.byteOffset, target.byteLength);
+      for (let off = 0; off < directView.byteLength; off += maxChunk) {
+        crypto.getRandomValues(directView.subarray(off, Math.min(directView.byteLength, off + maxChunk)));
+      }
+    } else {
+      const scratch = new Uint8Array(Math.min(target.byteLength, maxChunk));
+      for (let off = 0; off < target.byteLength; off += maxChunk) {
+        const len = Math.min(target.byteLength - off, maxChunk);
+        const chunk = scratch.subarray(0, len);
+        crypto.getRandomValues(chunk);
+        target.set(chunk, off);
+      }
     }
     return;
   }

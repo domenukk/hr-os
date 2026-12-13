@@ -150,6 +150,17 @@ function isPlainTypeScriptScratchpad(source: string): boolean {
   return false;
 }
 
+let cachedRegionSource: string | null = null;
+let cachedRegionLines: readonly string[] = [];
+
+function getSplitRegionLines(source: string): readonly string[] {
+  const safe = source || '';
+  if (cachedRegionSource === safe) return cachedRegionLines;
+  cachedRegionSource = safe;
+  cachedRegionLines = safe.split('\n');
+  return cachedRegionLines;
+}
+
 /**
  * Classifies whether `(line, col)` (1-based) sits inside active HR-Lang code,
  * inside an `app <id> { ... }` manifest block, or inside non-HR text (template
@@ -164,7 +175,7 @@ export function classifyHrEditRegion(
   if (!isHrLanguageFile(filePath) || isPlainTypeScriptScratchpad(source)) {
     return HrEditRegionKind.NonHr;
   }
-  const lines = (source || '').split('\n');
+  const lines = getSplitRegionLines(source);
   const targetLineIdx = Math.max(0, Math.min(lines.length - 1, line - 1));
   let inBacktick = false;
   let inDouble = false;

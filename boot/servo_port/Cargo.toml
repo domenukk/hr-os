@@ -16,6 +16,10 @@ crate-type = ["staticlib", "rlib"]
 name = "hros-servo"
 path = "src/main.rs"
 
+[features]
+default = []
+flm = []
+
 [dependencies]
 servo = { workspace = true, default-features = false, features = ["baked-in-resources", "harfrust", "js_jit", "subtlecrypto"] }
 servo-default-resources = { workspace = true }

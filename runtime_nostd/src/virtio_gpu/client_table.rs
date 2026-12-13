@@ -16,7 +16,7 @@ const FIRST_CLIENT_CTX_ID: u32 = 16;
 const FIRST_CLIENT_RES_ID: u32 = 16;
 
 pub(crate) const MAX_GPU_CONTEXTS_PER_PID: usize = 8;
-pub(crate) const MAX_GPU_RESOURCES_PER_PID: usize = 64;
+pub(crate) const MAX_GPU_RESOURCES_PER_PID: usize = 256;
 pub(crate) const MAX_TOTAL_GPU_CONTEXTS: usize = 64;
 pub(crate) const MAX_TOTAL_GPU_RESOURCES: usize = 512;
 pub(crate) const MAX_GPU_PINNED_BYTES_PER_PID: usize = 64 * 1024 * 1024;
@@ -99,7 +99,9 @@ impl GpuClientTable {
         for r in &self.resources {
             if r.owner_pid == pid {
                 pid_count += 1;
-                pid_bytes = pid_bytes.saturating_add(r.byte_len);
+                if !r.pinned_frames.is_empty() {
+                    pid_bytes = pid_bytes.saturating_add(r.byte_len);
+                }
             }
         }
         if pid_count >= MAX_GPU_RESOURCES_PER_PID {

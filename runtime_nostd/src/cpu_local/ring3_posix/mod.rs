@@ -21,10 +21,11 @@ use libhr_common::{
         HROS_SYS_DEV_MAP, HROS_SYS_DMA_ALLOC, HROS_SYS_DRV_INFO, HROS_SYS_EXFAT_OP,
         HROS_SYS_FB_INFO, HROS_SYS_FB_PRESENT, HROS_SYS_FB_PRESENT_RECT, HROS_SYS_GPU_CAPSET,
         HROS_SYS_GPU_CREATE_CTX, HROS_SYS_GPU_DESTROY, HROS_SYS_GPU_IMPORT_VMO, HROS_SYS_GPU_INFO,
-        HROS_SYS_GPU_SUBMIT, HROS_SYS_GPU_TRANSFER, HROS_SYS_GPU_WAIT_FENCE, HROS_SYS_HID_POLL,
-        HROS_SYS_NET_RECV, HROS_SYS_NET_SEND, HROS_SYS_TICKS, MAX_RING3_AVF_URL_BYTES,
-        MAX_RING3_NET_FRAME_BYTES, RING3_IO_CAP_ALL_VALID, RING3_IO_CAP_BLK, RING3_IO_CAP_DEV_DMA,
-        RING3_IO_CAP_DISPLAY, RING3_IO_CAP_FS, RING3_IO_CAP_HID, RING3_IO_CAP_NET, SYS_ARCH_PRCTL,
+        HROS_SYS_GPU_MAP_BLOB, HROS_SYS_GPU_SUBMIT, HROS_SYS_GPU_TRANSFER, HROS_SYS_GPU_UNMAP_BLOB,
+        HROS_SYS_GPU_WAIT_FENCE, HROS_SYS_HID_POLL, HROS_SYS_NET_RECV, HROS_SYS_NET_SEND,
+        HROS_SYS_TICKS, MAX_RING3_AVF_URL_BYTES, MAX_RING3_NET_FRAME_BYTES, RING3_IO_CAP_ALL_VALID,
+        RING3_IO_CAP_BLK, RING3_IO_CAP_DEV_DMA, RING3_IO_CAP_DISPLAY, RING3_IO_CAP_FS,
+        RING3_IO_CAP_HID, RING3_IO_CAP_NET, SYS_ARCH_PRCTL,
     },
 };
 
@@ -955,6 +956,14 @@ pub(crate) unsafe fn dispatch_ring3_posix_syscall(
         HROS_SYS_GPU_CAPSET => {
             Some(crate::virtio_gpu::syscall_handlers::handle_ring3_gpu_capset(a1))
         }
+        HROS_SYS_GPU_MAP_BLOB => Some(match require_ring3_io_cap(RING3_IO_CAP_DISPLAY) {
+            Ok(()) => crate::virtio_gpu::blob_map::handle_ring3_gpu_map_blob(pml4, a1),
+            Err(e) => e,
+        }),
+        HROS_SYS_GPU_UNMAP_BLOB => Some(match require_ring3_io_cap(RING3_IO_CAP_DISPLAY) {
+            Ok(()) => crate::virtio_gpu::blob_map::handle_ring3_gpu_unmap_blob(a1),
+            Err(e) => e,
+        }),
         _ => None,
     }
 }

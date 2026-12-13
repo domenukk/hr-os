@@ -75,6 +75,7 @@ static SOCKET_ALLOC_LOCK: AtomicBool = AtomicBool::new(false);
 static DNS_MAILBOX_LOCK: AtomicBool = AtomicBool::new(false);
 static VNET_SOCKETS_LOCK: AtomicBool = AtomicBool::new(false);
 static RESPONSE_META_LOCK: AtomicBool = AtomicBool::new(false);
+#[cfg(not(all(not(test), target_arch = "aarch64", feature = "servo_user")))]
 static DNS_WIRE_LOCK: AtomicBool = AtomicBool::new(false);
 static NET_SCRATCH_RX_LOCK: AtomicBool = AtomicBool::new(false);
 static E1000_TX_LOCK: AtomicBool = AtomicBool::new(false);
@@ -85,6 +86,7 @@ pub(crate) fn lock_dhcp_lease() -> SpinLockGuard {
     SpinLockGuard::acquire(&DHCP_LEASE_LOCK)
 }
 
+#[cfg(not(all(not(test), target_arch = "aarch64", feature = "servo_user")))]
 #[inline]
 pub(crate) fn lock_dns_wire() -> SpinLockGuard {
     while DNS_WIRE_LOCK.load(Ordering::Relaxed) || DNS_WIRE_LOCK.swap(true, Ordering::Acquire) {

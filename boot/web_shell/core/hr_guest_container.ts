@@ -15,17 +15,14 @@ export interface GuestRpcHostDeps {
   iframe: HTMLIFrameElement;
   activeWm: WindowManagerInterface;
   compiledWasmMod: WasmCompiledHrModule;
+  drainWasmPrintBuffer?: () => string[];
   rpcToken?: string;
   mirrorSurface?: HTMLElement | null;
   onShowToast: (appName: string, message: string, level?: string) => void;
   onPlayTone?: (freqHz: number, durationMs: number, volume?: number) => void;
   onSystemApiGet?: (path: string) => Promise<HrApiResponse<unknown>>;
-  getLiveSysStats: () => {
-    memoryUsedMb: number;
-    memoryTotalMb: number;
-    osLabel: string;
-    arch: string;
-  };
+  onNativeApiRequest?: (method: 'GET' | 'POST', path: string, payload: unknown) => Promise<HrApiResponse<unknown>>;
+  getLiveSysStats: () => { memoryUsedMb: number; memoryTotalMb: number; osLabel: string; arch: string };
 }
 
 export type GuestCapability = ExtendedGuestCapability;
@@ -510,10 +507,7 @@ export function buildSandboxedGuestSrcdoc(
   pkg: HrAppPackage,
   rpcToken: string = ''
 ): string {
-  const csp =
-    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';">`;
-  const safeName = escapeGuestHtml(manifest.name);
-  const safeVersion = escapeGuestHtml(manifest.version || '1.0');
+  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';">`;
   const safeAppIdJson = serializeInlineScriptJson(manifest.id);
   const safeTokenJson = serializeInlineScriptJson(rpcToken);
   const safeManifestJson = serializeInlineScriptJson(manifest);
@@ -527,16 +521,7 @@ export function buildSandboxedGuestSrcdoc(
   ${csp}
   <style>
     * { box-sizing: border-box; }
-    body, html {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: #ece9d8;
-      color: #0f172a;
-      font-family: DejaVu Sans, system-ui, sans-serif;
-    }
+    body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #ece9d8; color: #0f172a; font-family: DejaVu Sans, system-ui, sans-serif; }
     ${safeInlineCss}
   </style>
 </head>
@@ -610,12 +595,7 @@ export function buildSandboxedGuestSrcdoc(
         },
         audio: {
           playTone(freqHz, durationMs = 180, volume = 128) {
-            postRpc({
-              type: RPC_TYPES.AUDIO_PLAY_TONE,
-              freqHz: Number(freqHz) || 440,
-              durationMs: Number(durationMs) || 180,
-              volume: Number(volume),
-            });
+            postRpc({ type: RPC_TYPES.AUDIO_PLAY_TONE, freqHz: Number(freqHz) || 440, durationMs: Number(durationMs) || 180, volume: Number(volume) });
           }
         },
         ipc: {
@@ -628,8 +608,14 @@ export function buildSandboxedGuestSrcdoc(
             }
           },
           invokeHr(fnName, ...args) {
-            const numericArgs = args.slice(0, 8).map(v => Number(v) || 0);
+            const flat = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+            const numericArgs = flat.slice(0, 8).map(v => Number(v) || 0);
             return enqueueRpc({ type: RPC_TYPES.INVOKE_HR, fnName: String(fnName ?? ''), args: numericArgs });
+          },
+          invokeHrCall(fnName, ...args) {
+            const flat = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+            const numericArgs = flat.slice(0, 8).map(v => Number(v) || 0);
+            return enqueueRpc({ type: RPC_TYPES.INVOKE_HR, fnName: String(fnName ?? ''), args: numericArgs, detailed: true });
           }
         },
         ui: {
@@ -651,23 +637,13 @@ export function buildSandboxedGuestSrcdoc(
         },
         api: {
           request(method, path, payload) {
-            return enqueueRpc({
-              type: RPC_TYPES.API_REQUEST,
-              method: String(method || 'GET').toUpperCase(),
-              path: String(path || '/'),
-              payload: payload === undefined ? null : payload,
-            });
+            return enqueueRpc({ type: RPC_TYPES.API_REQUEST, method: String(method || 'GET').toUpperCase(), path: String(path || '/'), payload: payload === undefined ? null : payload });
           },
           get(path) {
             return enqueueRpc({ type: RPC_TYPES.API_REQUEST, method: 'GET', path: String(path || '/'), payload: null });
           },
           post(path, payload) {
-            return enqueueRpc({
-              type: RPC_TYPES.API_REQUEST,
-              method: 'POST',
-              path: String(path || '/'),
-              payload: payload === undefined ? null : payload,
-            });
+            return enqueueRpc({ type: RPC_TYPES.API_REQUEST, method: 'POST', path: String(path || '/'), payload: payload === undefined ? null : payload });
           }
         }
       };
@@ -679,12 +655,7 @@ export function buildSandboxedGuestSrcdoc(
       Object.freeze(window.hrOs.api);
       ${buildGuestBusSdkScript()}
       Object.freeze(window.hrOs);
-      Object.defineProperty(window, 'hrOs', {
-        value: window.hrOs,
-        writable: false,
-        configurable: false,
-        enumerable: true,
-      });
+      Object.defineProperty(window, 'hrOs', { value: window.hrOs, writable: false, configurable: false, enumerable: true });
 
       function findGuestElById(rawId) {
         const clean = String(rawId || '');
@@ -719,13 +690,9 @@ export function buildSandboxedGuestSrcdoc(
             if (tag === 'SCRIPT' || tag === 'STYLE') continue;
             const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
             items.push({
-              domId: id,
-              isControl: tag === 'BUTTON' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT',
+              domId: id, isControl: tag === 'BUTTON' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT',
               text: (el.textContent || '').slice(0, ${MAX_GUEST_MIRROR_TEXT_LEN}),
-              left: r.left,
-              top: r.top,
-              width: r.width,
-              height: r.height,
+              left: r.left, top: r.top, width: r.width, height: r.height,
             });
           }
           postRpc({ type: RPC_TYPES.UI_MIRROR_TEXT, seq: ++mirrorSeq, items });
@@ -759,7 +726,21 @@ export function buildSandboxedGuestSrcdoc(
 
         if (e.data.type === RPC_TYPES.WASM_UI_SET_TEXT && typeof e.data.domId === 'string') {
           const targetEl = findGuestElById(e.data.domId);
-          if (targetEl) targetEl.textContent = String(e.data.val ?? '');
+          if (targetEl) {
+            const valStr = String(e.data.val ?? '');
+            const tag = (targetEl.tagName || '').toUpperCase();
+            if (tag === 'INPUT' || tag === 'TEXTAREA') {
+              targetEl.value = valStr;
+            } else if (targetEl.getAttribute && targetEl.getAttribute('data-hr-kind') === 'progress') {
+              const pct = Math.max(0, Math.min(100, Number(e.data.val) || 0));
+              const fill = targetEl.querySelector('.vs6-progress-fill');
+              const lbl = targetEl.querySelector('.vs6-progress-label');
+              if (fill) fill.style.width = pct + '%';
+              if (lbl) lbl.textContent = pct + '%';
+            } else {
+              targetEl.textContent = valStr;
+            }
+          }
         }
 
         if (e.data.type === RPC_TYPES.RPC_RESPONSE) {
@@ -820,7 +801,7 @@ export function buildSandboxedGuestSrcdoc(
 }
 
 export function createGuestRpcMessageHandler(deps: GuestRpcHostDeps): (e: MessageEvent) => void {
-  const { manifest, iframe, activeWm, compiledWasmMod, rpcToken, mirrorSurface, onShowToast, onPlayTone, onSystemApiGet, getLiveSysStats } = deps;
+  const { manifest, iframe, activeWm, compiledWasmMod, drainWasmPrintBuffer, rpcToken, mirrorSurface, onShowToast, onPlayTone, onSystemApiGet, onNativeApiRequest, getLiveSysStats } = deps;
   if (
     iframe &&
     typeof iframe.getAttribute === 'function' &&
@@ -1092,6 +1073,7 @@ export function createGuestRpcMessageHandler(deps: GuestRpcHostDeps): (e: Messag
           compiledWasmMod,
           hasCapability: cap => hasGuestCapability(manifest, cap),
           onSystemApiGet,
+          onNativeApiRequest,
           getLiveSysStats,
           reply: result => postReply({ reqId: validReqId, result }),
         });
@@ -1112,18 +1094,23 @@ export function createGuestRpcMessageHandler(deps: GuestRpcHostDeps): (e: Messag
         const numericArgs = rawArgs.length > 0
           ? rawArgs.map(v => (Number.isFinite(Number(v)) ? (Number(v) | 0) : 0))
           : [0, 0];
-        let wasmRet: number;
+        const found = typeof compiledWasmMod.hasExport === 'function' ? compiledWasmMod.hasExport(rawFn) : true;
+        drainWasmPrintBuffer?.();
+        let wasmRet = 0;
         try {
-          wasmRet = compiledWasmMod.invokeHandler(rawFn, ...numericArgs);
+          if (found) wasmRet = compiledWasmMod.invokeHandler(rawFn, ...numericArgs);
         } catch (err) {
           postReply({ reqId: validReqId, error: `WasmHandlerError: ${String(err)}` });
           break;
         }
-        postReply({
-          reqId: validReqId,
-          result: `Native HR WASM function ${rawFn} returned ${wasmRet} (exit code 0)`,
-          returnValue: wasmRet,
-        });
+        const stdoutLines = drainWasmPrintBuffer ? drainWasmPrintBuffer() : [];
+        const stdout = stdoutLines.join(' | ');
+        const summary = `Native HR WASM function ${rawFn} returned ${wasmRet} (exit code 0)`;
+        if (msg.detailed === true) {
+          postReply({ reqId: validReqId, result: { found, returnValue: wasmRet, stdout, summary } });
+        } else {
+          postReply({ reqId: validReqId, result: summary, returnValue: wasmRet });
+        }
         break;
       }
       case HR_RPC_TYPES.UI_MIRROR_TEXT: {

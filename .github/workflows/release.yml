@@ -70,6 +70,7 @@ jobs:
               "runtime_nostd/Cargo.toml",
               "libc_stubs/Cargo.toml",
               "libhr_user/Cargo.toml",
+              "boot/flm_port/Cargo.toml",
               "boot/servo_port/Cargo.toml",
           ]
           for path in cargo_manifests:
@@ -84,7 +85,7 @@ jobs:
                   f"Version mismatch in boot/web_shell/package.json: {pkg['version']} != {expected}\n"
               )
               sys.exit(1)
-          print(f"Verified version {expected} across all 5 HR-OS crates and Cobalt Web Shell.")
+          print(f"Verified version {expected} across all 6 HR-OS crates and Cobalt Web Shell.")
           PY
           fi
 
@@ -94,7 +95,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       TAG: ${{ needs.resolve-tag.outputs.tag }}
-      LLVM_SYS_180_PREFIX: /usr/lib/llvm-18
+      LLVM_SYS_211_PREFIX: /usr/lib/llvm-21
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -115,11 +116,15 @@ jobs:
           workspaces: |
             hr-os -> target
             hr-lang -> target
-      - name: Install LLVM 18, AArch64 binutils, QEMU, OVMF, GRUB EFI, mtools, exfatprogs, and zstd
+      - name: Install LLVM 21, AArch64 binutils, QEMU, OVMF, GRUB EFI, mtools, exfatprogs, and zstd
         run: |
           sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates curl gnupg
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list >/dev/null
+          sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            llvm-18 llvm-18-dev libpolly-18-dev lld-18 libzstd-dev zlib1g-dev zstd \
+            llvm-21 llvm-21-dev libpolly-21-dev lld-21 libzstd-dev zlib1g-dev zstd \
             binutils-aarch64-linux-gnu qemu-system-x86 qemu-system-arm \
             ovmf grub-efi-amd64-bin mtools exfatprogs fonts-dejavu-core
       - name: Build sibling hr-lang, HR-OS x86_64/AArch64 kernels, Cobalt WebShell, and OVMF GPT/UEFI disk

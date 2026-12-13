@@ -576,17 +576,24 @@ const USER_DEV_MMIO_VA_BASE: u64 = 0x0000_007E_0000_0000;
 const USER_DMA_VA_BASE: u64 = 0x0000_004C_0000_0000;
 #[cfg(not(target_arch = "aarch64"))]
 const USER_DMA_VA_BASE: u64 = 0x0000_007E_4000_0000;
+#[cfg(target_arch = "aarch64")]
+const USER_GPU_SHM_VA_BASE: u64 = 0x0000_0050_0000_0000;
+#[cfg(not(target_arch = "aarch64"))]
+const USER_GPU_SHM_VA_BASE: u64 = 0x0000_007E_8000_0000;
 const USER_DEV_VA_LIMIT_SPAN: u64 = 0x4000_0000; // 1 GiB window each
 const MAX_USER_DMA_ALLOC_BYTES: usize = (PAGE_SIZE as usize) << BUDDY_MAX_ORDER;
 
 #[inline]
 pub(crate) fn is_user_dev_mmio_va(va: u64) -> bool {
-    va >= USER_DEV_MMIO_VA_BASE && va < USER_DEV_MMIO_VA_BASE + USER_DEV_VA_LIMIT_SPAN
+    (va >= USER_DEV_MMIO_VA_BASE && va < USER_DEV_MMIO_VA_BASE + USER_DEV_VA_LIMIT_SPAN)
+        || (va >= USER_GPU_SHM_VA_BASE && va < USER_GPU_SHM_VA_BASE + USER_DEV_VA_LIMIT_SPAN)
 }
 
 #[inline]
 pub(crate) fn overlaps_user_dev_mmio_va(start_va: u64, end_va: u64) -> bool {
-    start_va < USER_DEV_MMIO_VA_BASE + USER_DEV_VA_LIMIT_SPAN && end_va > USER_DEV_MMIO_VA_BASE
+    (start_va < USER_DEV_MMIO_VA_BASE + USER_DEV_VA_LIMIT_SPAN && end_va > USER_DEV_MMIO_VA_BASE)
+        || (start_va < USER_GPU_SHM_VA_BASE + USER_DEV_VA_LIMIT_SPAN
+            && end_va > USER_GPU_SHM_VA_BASE)
 }
 
 /// Unmaps a previously mapped user Device MMIO range on partial-failure rollback.
@@ -727,16 +734,20 @@ struct UserMmioMapEntry {
 struct UserDmaState {
     mmio_pool: UserVaPool,
     dma_pool: UserVaPool,
+    shm_pool: UserVaPool,
     dma_allocs: Vec<UserDmaAllocEntry>,
     mmio_maps: Vec<UserMmioMapEntry>,
+    shm_maps: Vec<UserMmioMapEntry>,
 }
 
 static USER_DMA_LOCK: AtomicBool = AtomicBool::new(false);
 static mut USER_DMA_STATE: UserDmaState = UserDmaState {
     mmio_pool: UserVaPool::new(USER_DEV_MMIO_VA_BASE, USER_DEV_VA_LIMIT_SPAN),
     dma_pool: UserVaPool::new(USER_DMA_VA_BASE, USER_DEV_VA_LIMIT_SPAN),
+    shm_pool: UserVaPool::new(USER_GPU_SHM_VA_BASE, USER_DEV_VA_LIMIT_SPAN),
     dma_allocs: Vec::new(),
     mmio_maps: Vec::new(),
+    shm_maps: Vec::new(),
 };
 
 fn with_user_dma_state<R>(f: impl FnOnce(&mut UserDmaState) -> R) -> R {
@@ -821,6 +832,94 @@ pub(crate) unsafe fn rollback_user_mmio_map(pid: u64, pml4: i64, user_va: u64, b
         {
             let ent = st.mmio_maps.swap_remove(pos);
             st.mmio_pool.free(ent.va, ent.len);
+        }
+    });
+}
+
+/// Maps `[phys_base, phys_base + byte_len)` from the VirtIO-GPU PCI SHM aperture into `pml4`
+/// with non-executable user RW permissions (`PTE_USER | PTE_WRITABLE | PTE_NX`, adding
+/// `PTE_PCD | PTE_PWT` only when `!cacheable`), returning the mapped user VA.
+///
+/// # Safety
+/// `pml4` must be a valid root page table for `pid` (or `0` only inside host `#[cfg(test)]`).
+pub(crate) unsafe fn map_user_gpu_shm_blob(
+    pid: u64,
+    pml4: i64,
+    phys_base: u64,
+    byte_len: u64,
+    cacheable: bool,
+) -> Result<u64, i64> {
+    if pid == 0 || phys_base == 0 || byte_len == 0 || (phys_base & (PAGE_SIZE - 1)) != 0 {
+        return Err(-EINVAL);
+    }
+    let span = byte_len
+        .checked_add(PAGE_SIZE - 1)
+        .map(|v| v & !(PAGE_SIZE - 1))
+        .ok_or(-EINVAL)?;
+    #[cfg(test)]
+    if pml4 == 0 {
+        return Ok(phys_base);
+    }
+    if pml4 == 0 {
+        return Err(-EINVAL);
+    }
+    let Some(va_base) = with_user_dma_state(|st| st.shm_pool.alloc(span)) else {
+        return Err(-ENOMEM);
+    };
+    let mut pte_bits = PTE_USER | PTE_WRITABLE | PTE_NX;
+    if !cacheable {
+        pte_bits |= PTE_PCD | PTE_PWT;
+    }
+    let flags = pte_bits as i64;
+    let mut off = 0u64;
+    while off < span {
+        let map_rc = hr_page_map(
+            pml4,
+            (va_base + off) as i64,
+            (phys_base + off) as i64,
+            flags,
+            0,
+        );
+        if map_rc != 0 {
+            if off > 0 {
+                unmap_user_mmio_range(pml4, va_base, off);
+            }
+            with_user_dma_state(|st| st.shm_pool.free(va_base, span));
+            return Err(if map_rc == super::Status::InvalidParam as i64 {
+                -EINVAL
+            } else {
+                -ENOMEM
+            });
+        }
+        off += PAGE_SIZE;
+    }
+    with_user_dma_state(|st| {
+        st.shm_maps.push(UserMmioMapEntry {
+            pid,
+            va: va_base,
+            len: span,
+        });
+    });
+    Ok(va_base)
+}
+
+/// Unmaps a previously mapped VirtIO-GPU SHM blob user VA range and reclaims its VA span.
+///
+/// # Safety
+/// `pml4` must be the root page table for `pid` into which `user_va` was mapped (or `0` in `#[cfg(test)]`).
+pub(crate) unsafe fn unmap_user_gpu_shm_blob(pid: u64, pml4: i64, user_va: u64, byte_len: u64) {
+    if pml4 != 0 {
+        unmap_user_mmio_range(pml4, user_va, byte_len);
+    }
+    let start_pg = user_va & !(PAGE_SIZE - 1);
+    with_user_dma_state(|st| {
+        if let Some(pos) = st
+            .shm_maps
+            .iter()
+            .rposition(|ent| ent.pid == pid && ent.va == start_pg)
+        {
+            let ent = st.shm_maps.swap_remove(pos);
+            st.shm_pool.free(ent.va, ent.len);
         }
     });
 }
@@ -978,6 +1077,15 @@ pub(crate) fn cleanup_user_dma_pid(pid: u64) {
                 st.mmio_pool.free(ent.va, ent.len);
             } else {
                 j += 1;
+            }
+        }
+        let mut k = 0usize;
+        while k < st.shm_maps.len() {
+            if st.shm_maps[k].pid == pid {
+                let ent = st.shm_maps.swap_remove(k);
+                st.shm_pool.free(ent.va, ent.len);
+            } else {
+                k += 1;
             }
         }
     });

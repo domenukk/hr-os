@@ -297,9 +297,24 @@ html[data-hros-layout="phone"] .browser-omnibox {
   padding: 0;
   margin: 0;
 }
-html[data-hros-layout="phone"] #ed-right-pane,
-html[data-hros-layout="phone"] .ed-inspector-pane {
+html[data-hros-layout="phone"] #vs6-right-dock,
+html[data-hros-layout="phone"] #ed-dock-splitter,
+html[data-hros-layout="phone"] #ed-outline-badge,
+html[data-hros-layout="phone"] #ed-debug-mode-badge {
   display: none;
+}
+html[data-hros-layout="phone"] .editor-toolbar {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+html[data-hros-layout="phone"] #vs6-toolbox {
+  width: 34px;
+  flex: 0 0 34px;
+}
+html[data-hros-layout="phone"] #vs6-form-window {
+  max-width: 100%;
+  box-sizing: border-box;
 }
 #${TRAY_IME_BUTTON_ID} {
   display: inline-flex;

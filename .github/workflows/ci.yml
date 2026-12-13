@@ -106,6 +106,10 @@ jobs:
             --target x86_64-unknown-linux-gnu -- --test-threads=2
           cargo +stable clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
           cargo +stable test --manifest-path fuzz/Cargo.toml --lib -- --test-threads=2
+          if [ -d ../edge0-rs ]; then
+            cargo +stable clippy --manifest-path boot/flm_port/Cargo.toml --all-targets -- -D warnings
+            cargo +stable test --manifest-path boot/flm_port/Cargo.toml -- --test-threads=2
+          fi
       - name: Verify bare-metal x86_64 and aarch64 build-std compilation across all OS profiles
         run: |
           RUSTFLAGS="-D warnings" cargo +nightly check --manifest-path runtime_nostd/Cargo.toml \
@@ -159,7 +163,7 @@ jobs:
     name: HR-OS Bare-Metal Kernels & Live QEMU (x86_64, OVMF UEFI, AArch64)
     runs-on: ubuntu-24.04
     env:
-      LLVM_SYS_180_PREFIX: /usr/lib/llvm-18
+      LLVM_SYS_211_PREFIX: /usr/lib/llvm-21
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -175,11 +179,15 @@ jobs:
           workspaces: |
             hr-os -> target
             hr-lang -> target
-      - name: Install LLVM 18, AArch64 binutils, QEMU, OVMF, GRUB EFI, mtools, and exfatprogs
+      - name: Install LLVM 21, AArch64 binutils, QEMU, OVMF, GRUB EFI, mtools, and exfatprogs
         run: |
           sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates curl gnupg
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list >/dev/null
+          sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            llvm-18 llvm-18-dev libpolly-18-dev lld-18 libzstd-dev zlib1g-dev \
+            llvm-21 llvm-21-dev libpolly-21-dev lld-21 libzstd-dev zlib1g-dev \
             binutils-aarch64-linux-gnu qemu-system-x86 qemu-system-arm \
             ovmf grub-efi-amd64-bin mtools exfatprogs fonts-dejavu-core
       - name: Build sibling hr-lang compiler, type-check boot/kernel_full.hr, and build x86_64, AArch64, and AVF kernels

@@ -59,6 +59,28 @@ const VMA_ASLR_SLOT_MASK: usize = (1 << 17) - 1;
 #[cfg(target_arch = "aarch64")]
 const VMA_ASLR_SLOT_MASK: usize = (1 << 15) - 1;
 
+// Dedicated Ring-0 kernel JIT/Wasm code buffers (SSoT: `boot/src/kernel/constants.hr`).
+#[cfg(not(target_arch = "aarch64"))]
+const KERNEL_LOW_RAM_BASE: usize = 0;
+#[cfg(target_arch = "aarch64")]
+const KERNEL_LOW_RAM_BASE: usize = 0x4000_0000;
+const KERNEL_JIT_CODE_BASE: usize = KERNEL_LOW_RAM_BASE + 0x0168_A000;
+const KERNEL_JIT_CODE_END: usize = KERNEL_JIT_CODE_BASE + 0x0001_0000;
+const KERNEL_WASM_CODE_BASE: usize = KERNEL_LOW_RAM_BASE + 0x00E5_0000;
+const KERNEL_WASM_CODE_END: usize = KERNEL_WASM_CODE_BASE + 0x0040_0000;
+
+#[inline]
+const fn is_in_ring0_kernel_jit_window(addr_u: usize, len: usize) -> bool {
+    if cfg!(feature = "servo_user") {
+        return false;
+    }
+    let Some(end_u) = addr_u.checked_add(len) else {
+        return false;
+    };
+    (addr_u >= KERNEL_JIT_CODE_BASE && end_u <= KERNEL_JIT_CODE_END)
+        || (addr_u >= KERNEL_WASM_CODE_BASE && end_u <= KERNEL_WASM_CODE_END)
+}
+
 #[inline]
 const fn is_valid_wx_prot(prot: i32) -> bool {
     (prot & !ALL_VALID_PROT) == 0 && (prot & (PROT_WRITE | PROT_EXEC)) != (PROT_WRITE | PROT_EXEC)
@@ -861,9 +883,11 @@ pub unsafe extern "C" fn mprotect(addr: *mut u8, len: usize, prot: i32) -> i32 {
         return if rc == 0 { 0 } else { fail_errno(ENOMEM) };
     }
 
-    let ring3_user_span = crate::process::is_ring3_context_active()
-        && crate::process::access_ok_read(addr_u as u64, aligned_len as u64);
-    if !ring3_user_span && !is_in_caller_low_arena(addr_u, aligned_len) {
+    let in_ring3 = crate::process::is_ring3_context_active();
+    let ring3_user_span =
+        in_ring3 && crate::process::access_ok_read(addr_u as u64, aligned_len as u64);
+    let ring0_jit_span = !in_ring3 && is_in_ring0_kernel_jit_window(addr_u, aligned_len);
+    if !ring3_user_span && !ring0_jit_span && !is_in_caller_low_arena(addr_u, aligned_len) {
         return fail_errno(ENOMEM);
     }
     if pml4 != 0 && vma_backend_protect_pages(pml4, addr_u as u64, aligned_len, prot) != 0 {
@@ -1098,5 +1122,37 @@ mod tests {
             reset_vma_for_test();
             super::super::freelist_free(p1);
         }
+    }
+
+    #[test]
+    fn ring0_kernel_jit_windows_enforce_strict_bounds_and_overflow_checks() {
+        assert!(is_in_ring0_kernel_jit_window(
+            KERNEL_JIT_CODE_BASE,
+            PAGE_SIZE
+        ));
+        assert!(is_in_ring0_kernel_jit_window(
+            KERNEL_JIT_CODE_BASE,
+            KERNEL_JIT_CODE_END - KERNEL_JIT_CODE_BASE
+        ));
+        assert!(!is_in_ring0_kernel_jit_window(
+            KERNEL_JIT_CODE_BASE - PAGE_SIZE,
+            PAGE_SIZE
+        ));
+        assert!(!is_in_ring0_kernel_jit_window(
+            KERNEL_JIT_CODE_BASE,
+            KERNEL_JIT_CODE_END - KERNEL_JIT_CODE_BASE + PAGE_SIZE
+        ));
+        assert!(is_in_ring0_kernel_jit_window(
+            KERNEL_WASM_CODE_BASE,
+            KERNEL_WASM_CODE_END - KERNEL_WASM_CODE_BASE
+        ));
+        assert!(!is_in_ring0_kernel_jit_window(
+            KERNEL_WASM_CODE_END - PAGE_SIZE,
+            2 * PAGE_SIZE
+        ));
+        assert!(!is_in_ring0_kernel_jit_window(
+            KERNEL_JIT_CODE_BASE,
+            usize::MAX
+        ));
     }
 }

@@ -665,6 +665,7 @@ def build_servo_archives(
     jobs: int,
     offline: bool,
     arch: str = "x86_64",
+    with_flm: bool = False,
 ) -> None:
     if arch not in SUPPORTED_SERVO_ARCHES:
         raise ValueError(f"Unsupported architecture '{arch}'; expected one of {SUPPORTED_SERVO_ARCHES}")
@@ -688,7 +689,8 @@ def build_servo_archives(
     target_triple_stem = f"{arch}-hros-linux-gnu"
     target_spec = str(ports_hros / f"{target_triple_stem}.json")
     offline_args = ["--offline", "--locked"] if should_use_cargo_offline(offline) else []
-    for extra in (["-p", "mozjs_sys"], ["--lib"]):
+    lib_args = ["--lib", "--features", "flm"] if with_flm else ["--lib"]
+    for extra in (["-p", "mozjs_sys"], lib_args):
         run_checked(
             [
                 "cargo",
@@ -792,6 +794,11 @@ def main() -> int:
         action="store_true",
         help="Skip re-staging an already prepared build directory (preserves Cargo fingerprints).",
     )
+    parser.add_argument(
+        "--with-flm",
+        action="store_true",
+        help="Enable optional `flm` feature for /api/kernel/app/flm-chat/* routes.",
+    )
     parser.add_argument("-j", "--jobs", type=int, default=2, help="Parallel build jobs.")
     args = parser.parse_args()
 
@@ -821,7 +828,14 @@ def main() -> int:
         )
         print(f"Staged HR-OS Servo port into {build_dir}")
     if not args.stage_only:
-        build_servo_archives(build_dir, max(1, args.jobs), offline=args.offline, arch=args.arch)
+        with_flm = args.with_flm or os.environ.get("HROS_FLM", "").strip() == "1"
+        build_servo_archives(
+            build_dir,
+            max(1, args.jobs),
+            offline=args.offline,
+            arch=args.arch,
+            with_flm=with_flm,
+        )
         print(f"Built HR-OS Servo static archives for {args.arch}.")
     return 0
 

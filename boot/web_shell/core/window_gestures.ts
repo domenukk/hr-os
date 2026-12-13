@@ -1111,15 +1111,19 @@ export function renderDesktopModal(
   bodyContent: HTMLElement | string,
   options?: {
     width?: number;
+    modalId?: string;
     buttons?: Array<{
+      id?: string;
       label: string;
       primary?: boolean;
+      danger?: boolean;
       onClick: (close: () => void, modalEl: HTMLElement) => void;
     }>;
   }
 ): { close: () => void; modalElement: HTMLElement } {
   const backdrop = document.createElement('div');
   backdrop.className = 'desktop-modal-backdrop';
+  if (options?.modalId) backdrop.id = options.modalId;
   backdrop.style.cssText =
     'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(15,23,42,0.55);z-index:999999;display:flex;align-items:center;justify-content:center;';
   const modal = document.createElement('div');
@@ -1137,7 +1141,18 @@ export function renderDesktopModal(
   closeBtn.style.cssText =
     'background:none;border:none;color:#94a3b8;cursor:pointer;font-size:14px;padding:2px 6px;border-radius: 0;';
   closeBtn.textContent = '✕';
-  const closeModal = () => backdrop.remove();
+  const onEscKey = (ev: KeyboardEvent): void => {
+    if (ev.key === 'Escape') closeModal();
+  };
+  const closeModal = (): void => {
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('keydown', onEscKey);
+    }
+    backdrop.remove();
+  };
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('keydown', onEscKey);
+  }
   closeBtn.onclick = closeModal;
   header.appendChild(closeBtn);
   const body = document.createElement('div');
@@ -1150,9 +1165,12 @@ export function renderDesktopModal(
     'background:#090d16;padding:10px 14px;display:flex;justify-content:flex-end;gap:8px;border-top:1px solid #1e293b;';
   for (const b of options?.buttons || [{ label: 'OK', primary: true, onClick: close => close() }]) {
     const btn = document.createElement('button');
+    if (b.id) btn.id = b.id;
+    btn.type = 'button';
     btn.textContent = b.label;
-    btn.style.cssText =
-      b.primary !== false
+    btn.style.cssText = b.danger
+      ? 'background:#dc2626;color:#fff;font-weight:bold;border:none;padding:6px 14px;border-radius: 0;font-size:11.5px;cursor:pointer;'
+      : b.primary !== false
         ? 'background:#0284c7;color:#fff;font-weight:bold;border:none;padding:6px 14px;border-radius: 0;font-size:11.5px;cursor:pointer;'
         : 'background:#1e293b;color:#cbd5e1;border:1px solid #334155;padding:6px 14px;border-radius: 0;font-size:11.5px;cursor:pointer;';
     btn.onclick = () => b.onClick(closeModal, modal);

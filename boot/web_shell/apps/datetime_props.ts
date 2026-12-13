@@ -499,14 +499,14 @@ export const DateTimePropsApp: AppDefinition = {
             drawClock();
             clockInterval = setInterval(() => {
               const w = wm.getWindow(DATETIME_APP_ID);
-              if (!w) {
+              if (!w || !clockCanvas.isConnected) {
                 if (clockInterval) {
                   clearInterval(clockInterval);
                   clockInterval = null;
                 }
                 return;
               }
-              if (w.isMinimized) return;
+              if (w.isMinimized || (typeof document !== "undefined" && document.hidden)) return;
               drawClock();
             }, 1000);
           }

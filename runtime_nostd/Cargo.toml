@@ -11,6 +11,7 @@ publish = false
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
+cit = { path = "../../cit/crates/cit", default-features = false }
 libhr_common = { path = "../../hr-lang/crates/libhr_common", default-features = false }
 # Cranelift-based compiler for in-OS code compilation
 hr-codegen-cl = { path = "../../hr-lang/hr-codegen-cl" }

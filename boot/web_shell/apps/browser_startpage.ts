@@ -61,8 +61,8 @@ const START_QUICK_TILES: readonly StartTile[] = [
     iconSvg: mkTileSvg('<path d="M10.2 3.2A3.2 3.2 0 0 0 6.8 7.6L3 11.4L4.6 13L8.4 9.2A3.2 3.2 0 0 0 12.8 5.8L10.8 7.2L8.8 5.2Z" fill="none" stroke="#ffffff" stroke-width="1.3" stroke-linejoin="round"/>'),
   },
   {
-    label: 'Cluster Monitor',
-    sub: 'Live Telemetry',
+    label: 'Telemetry',
+    sub: 'Cluster Stats',
     url: BROWSER_URLS.TEST_DASHBOARD,
     accent: '#15803d',
     iconSvg: mkTileSvg('<polyline points="2,10.2 5.2,10.2 6.8,4.2 9.4,11.8 11,7.6 14,7.6" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'),

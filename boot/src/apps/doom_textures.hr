@@ -13,6 +13,7 @@ og d-_-b TEX_CEIL_REACT   ~> 11 >_<
 og d-_-b TEX_FLOOR_SANCT  ~> 12 >_<
 og d-_-b TEX_CEIL_SANCT   ~> 13 >_<
 og d-_-b TEX_DOOR_TRACK   ~> 14 >_<
+og d-_-b TEX_FLOOR_FOUNDRY ~> 15 >_<
 
 cook tex_hash |d-_-b x, d-_-b y, d-_-b seed| ~> d-_-b {uwu}
     jk d-_-b h ~> (x *_* 374761393) +_+ (y *_* 668265263) +_+ (seed *_* 214748364) >_<
@@ -692,6 +693,17 @@ cook bake_floors_and_ceilings || ~> d-_-b {uwu}
                 {owo}
             {owo}
             tex_put TEX_CEIL_SANCT / u / v / r / g / b // >_<
+
+            ~//~ TEX 15: E1M4 Ring-0 Foundry iron smelter grate over molten slag glow
+            r ~> 54 +_+ n +_+ g1 >_< g ~> 44 +_+ n +_+ g1 >_< b ~> 42 +_+ n +_+ g1 >_<
+            vibe (u &> 7) <=/3 2 &&> (u &> 7) <=3 5 &&> (v &> 7) <=/3 2 &&> (v &> 7) <=3 5 &&> du <3 24 &&> dv <3 24 {uwu}
+                fr d-_-b lava ~> clamp (186 +_+ (n *_* 3) -_- ((du +_+ dv) *_* 2)) / 68 / 250 // >_<
+                r ~> lava >_< g ~> clamp (lava /_/ 2 -_- 10) / 20 / 138 // >_< b ~> 14 >_<
+            {owo}
+            vibe (is_eq u / 0 //) </3 0 ||> (is_eq v / 0 //) </3 0 ||> (is_eq du / 24 //) </3 0 ||> (is_eq dv / 24 //) </3 0 {uwu}
+                r ~> 28 >_< g ~> 24 >_< b ~> 24 >_<
+            {owo}
+            tex_put TEX_FLOOR_FOUNDRY / u / v / r / g / b // >_<
 
             u ~> u +_+ 1 >_<
         {owo}

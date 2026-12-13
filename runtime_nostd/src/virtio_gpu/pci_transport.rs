@@ -25,8 +25,14 @@ use libhr_common::{
 
 /// Maximum split-virtqueue depth per queue (power of two, `<= device max`).
 pub(crate) const VIRTQ_RING_SIZE: usize = 64;
-/// Generous poll limit to accommodate cold host-GPU shader compilation on first Virgl3D draw.
-const VIRTQ_POLL_SPINS: u64 = 40_000_000;
+/// Fallback spin ceiling when timer ticks are not yet advancing (e.g. pre-STI early init).
+const VIRTQ_POLL_SPINS_FLOOR: u64 = 200_000_000;
+/// Wall-clock timeout in OS timer ticks (`10 s` at `1000 Hz`) once timer ticks are advancing.
+const VIRTQ_TIMEOUT_TICKS: u64 = 10_000;
+/// Spin cadence for sampling the OS tick counter outside the sub-millisecond fast path.
+const VIRTQ_TICK_CHECK_MASK: u64 = 0xFFF;
+/// Fast-path spin budget before yielding the vCPU on cold host-GPU shader compiles.
+const VIRTQ_YIELD_SPIN_THRESHOLD: u64 = 65_536;
 const PCI_MAX_BUS: u8 = 8;
 const PCI_MAX_DEV: u8 = 32;
 const PCI_MAX_FUNC: u8 = 8;
@@ -682,7 +688,10 @@ impl ActiveQueue {
         mmio_write_u16(self.notify_addr, queue_idx);
 
         let target_used = self.last_used_idx.wrapping_add(1);
-        for _ in 0..VIRTQ_POLL_SPINS {
+        let start_ticks = read_gpu_poll_ticks();
+        let mut ticks_observed = false;
+        let mut spin: u64 = 0;
+        loop {
             let cur_used = core::ptr::read_volatile(&raw const (*self.used_ptr).idx);
             if cur_used != self.last_used_idx {
                 fence(Ordering::Acquire);
@@ -691,10 +700,68 @@ impl ActiveQueue {
                 self.last_used_idx = target_used;
                 return Ok(elem.len);
             }
-            core::hint::spin_loop();
+            spin = spin.wrapping_add(1);
+            let slow_yield = ticks_observed && spin >= VIRTQ_YIELD_SPIN_THRESHOLD;
+            if slow_yield || (spin & VIRTQ_TICK_CHECK_MASK) == 0 {
+                let now_ticks = read_gpu_poll_ticks();
+                if now_ticks != start_ticks {
+                    ticks_observed = true;
+                    if now_ticks.wrapping_sub(start_ticks) >= VIRTQ_TIMEOUT_TICKS {
+                        return Err(-ETIMEDOUT);
+                    }
+                } else if !ticks_observed && spin >= VIRTQ_POLL_SPINS_FLOOR {
+                    return Err(-ETIMEDOUT);
+                }
+            }
+            if slow_yield {
+                yield_slow_poll_cpu();
+            } else {
+                core::hint::spin_loop();
+            }
         }
-        Err(-ETIMEDOUT)
     }
+}
+
+#[inline]
+fn read_gpu_poll_ticks() -> u64 {
+    #[cfg(all(target_os = "none", target_arch = "x86_64"))]
+    {
+        // SAFETY: Reading the atomic timer tick counter is safe in Ring-0 kernel context.
+        unsafe { crate::interrupts::hr_get_ticks().max(0) as u64 }
+    }
+    #[cfg(all(target_os = "none", target_arch = "aarch64"))]
+    {
+        // SAFETY: `CNTVCT_EL0`/`CNTFRQ_EL0` are readable at EL1.
+        unsafe { crate::interrupts_aarch64::read_monotonic_os_ticks().max(0) as u64 }
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        0
+    }
+}
+
+#[inline]
+fn yield_slow_poll_cpu() {
+    #[cfg(all(target_os = "none", target_arch = "x86_64"))]
+    {
+        const RFLAGS_IF_MASK: u64 = 1 << 9;
+        let rflags: u64;
+        // SAFETY: Supervisor-only RFLAGS check; `hlt` executes only when IF=1 and live timer ticks
+        // have already been observed advancing on this CPU.
+        unsafe {
+            core::arch::asm!(
+                "pushfq",
+                "pop {flags}",
+                flags = out(reg) rflags,
+                options(nomem, preserves_flags),
+            );
+            if (rflags & RFLAGS_IF_MASK) != 0 {
+                core::arch::asm!("hlt", options(nomem, nostack, preserves_flags));
+                return;
+            }
+        }
+    }
+    core::hint::spin_loop();
 }
 
 impl VirtioTransport for PciVirtioTransport {

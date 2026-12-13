@@ -42,6 +42,10 @@ SERVO_USER_LIBC_TARGET_DIR = "libc_stubs/target/servo_user"
 SERVO_USER_LIBC_ARCHIVE_REL = (
     f"{SERVO_USER_LIBC_TARGET_DIR}/x86_64-hros-none/release/liblibc_stubs.a"
 )
+SERVO_USER_FLM_LIBC_TARGET_DIR = "libc_stubs/target/servo_user_flm"
+SERVO_USER_FLM_LIBC_ARCHIVE_REL = (
+    f"{SERVO_USER_FLM_LIBC_TARGET_DIR}/x86_64-hros-none/release/liblibc_stubs.a"
+)
 SERVO_USER_ENTRY_OBJ_REL = "boot/servo_entry_user.o"
 _FAKE_JS_STUB_DEF_RE = re.compile(
     r"\bT\s+((?:JS_|_ZN2JS|_ZNK2JS|_ZN2js|_ZNK2js)[A-Za-z0-9_$]*)\b"
@@ -62,7 +66,9 @@ _RUST_V0_CORE_SYM_RE = re.compile(
     r"^(_RNv[A-Za-z0-9_]*?)Cs[A-Za-z0-9]+(_4core[A-Za-z0-9_]+)$"
 )
 _NM_DEFINED_SYM_RE = re.compile(r"^[0-9a-fA-F]+\s+[TtWw]\s+(\S+)$", re.MULTILINE)
+_NM_ANY_DEFINED_SYM_RE = re.compile(r"^[0-9a-fA-F]+\s+[TtWwDdRrBb]\s+(\S+)$", re.MULTILINE)
 _NM_UNDEF_SYM_RE = re.compile(r"^\s+U\s+(\S+)$", re.MULTILINE)
+_NM_WEAK_UNDEF_SYM_RE = re.compile(r"^\s+[wv]\s+(\S+)$", re.MULTILINE)
 
 _WEAKEN_SYMS: tuple[str, ...] = (
     "setenv",
@@ -85,18 +91,22 @@ _WEAKEN_SYMS: tuple[str, ...] = (
 
 
 _LLVM_TOOL_PREFIXES: tuple[str, ...] = ("ld.lld", "llvm-", "clang", "llc")
-_LLVM_FALLBACK_BIN_DIRS: tuple[str, ...] = ("/usr/lib/llvm-18/bin",)
+_LLVM_FALLBACK_BIN_DIRS: tuple[str, ...] = ("/usr/lib/llvm-21/bin", "/usr/lib/llvm-18/bin")
 
 
 def _resolve_bin(preferred: str, fallback: str) -> str:
     candidates: list[str] = [preferred]
-    if preferred.startswith(_LLVM_TOOL_PREFIXES) and not preferred.endswith("-18"):
+    if preferred.startswith(_LLVM_TOOL_PREFIXES) and not preferred.endswith(("-21", "-18")):
+        candidates.append(f"{preferred}-21")
         candidates.append(f"{preferred}-18")
     for name in candidates:
         found = shutil.which(name)
         if found:
             return found
-    llvm_prefix = os.environ.get("LLVM_SYS_180_PREFIX", "").strip()
+    llvm_prefix = (
+        os.environ.get("LLVM_SYS_211_PREFIX", "").strip()
+        or os.environ.get("LLVM_SYS_180_PREFIX", "").strip()
+    )
     search_dirs = ([f"{llvm_prefix}/bin"] if llvm_prefix else []) + list(_LLVM_FALLBACK_BIN_DIRS)
     for bin_dir in search_dirs:
         candidate = pathlib.Path(bin_dir) / preferred
@@ -128,6 +138,26 @@ def _collect_rustc_alloc_symbols(archive_paths: list[str], defined_only: bool = 
     if nm_res.returncode != 0:
         return []
     return sorted(set(_RUSTC_ALLOC_SYM_RE.findall(nm_res.stdout)))
+
+
+def _collect_defined_weak_gc_roots(scan_paths: list[str]) -> list[str]:
+    """Preserves weak undefined references (`save_pristine_tdata`, `getrandom`, etc.) that have real
+    definitions across the linked objects/archives as explicit `--undefined=` roots under `--gc-sections`."""
+    existing = [p for p in scan_paths if pathlib.Path(p).is_file()]
+    if not existing:
+        return []
+    nm_res = subprocess.run(
+        ["nm", *existing],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    if nm_res.returncode != 0:
+        return []
+    weak_undef = set(_NM_WEAK_UNDEF_SYM_RE.findall(nm_res.stdout))
+    defined = set(_NM_ANY_DEFINED_SYM_RE.findall(nm_res.stdout))
+    return [f"--undefined={sym}" for sym in sorted(weak_undef & defined)]
 
 
 def _collect_core_hash_bridge_defsyms(
@@ -708,13 +738,20 @@ def _collect_fake_js_stub_symbols(archive_path: pathlib.Path) -> list[str]:
 
 
 def _prepare_libc_and_nostd_archives(
-    skip_libc_stubs: bool, explicit_offline: bool = False
+    skip_libc_stubs: bool, explicit_offline: bool = False, with_flm: bool = False
 ) -> tuple[pathlib.Path, pathlib.Path] | None:
     offline_flags = cargo_offline_args(explicit_offline)
-    libc_a = PROJECT_ROOT / SERVO_USER_LIBC_ARCHIVE_REL
+    libc_target_dir = (
+        SERVO_USER_FLM_LIBC_TARGET_DIR if with_flm else SERVO_USER_LIBC_TARGET_DIR
+    )
+    libc_archive_rel = (
+        SERVO_USER_FLM_LIBC_ARCHIVE_REL if with_flm else SERVO_USER_LIBC_ARCHIVE_REL
+    )
+    libc_a = PROJECT_ROOT / libc_archive_rel
     if not skip_libc_stubs:
         env = os.environ.copy()
         env["RUSTFLAGS"] = "--cfg=rustix_use_libc"
+        libc_features = "servo_user,flm_user" if with_flm else "servo_user"
         _run_in_root(
             [
                 "cargo",
@@ -726,11 +763,11 @@ def _prepare_libc_and_nostd_archives(
                 "--manifest-path",
                 "libc_stubs/Cargo.toml",
                 "--target-dir",
-                SERVO_USER_LIBC_TARGET_DIR,
+                libc_target_dir,
                 "--target",
                 "libc_stubs/x86_64-hros-none.json",
                 "--features",
-                "servo_user",
+                libc_features,
                 "-Z",
                 "build-std=core,alloc",
                 "-Z",
@@ -892,11 +929,17 @@ def _assemble_servo_user_link_cmd(
     libc_a: pathlib.Path,
     nostd_dst: pathlib.Path,
     emit_map: bool,
+    flm_lib: pathlib.Path | None = None,
+    extra_objs: list[str] | None = None,
+    out_elf_rel: str = "boot/servo_user.elf",
 ) -> list[str]:
+    alloc_scan_libs = [str(artifacts.servo_lib), str(libc_a)]
+    if flm_lib is not None:
+        alloc_scan_libs.append(str(flm_lib))
     dynamic_alloc_syms = sorted(
         set(
-            _collect_rustc_alloc_symbols([str(artifacts.servo_lib), str(libc_a)], defined_only=False)
-            + _collect_rustc_alloc_symbols([str(artifacts.servo_lib), str(libc_a)], defined_only=True)
+            _collect_rustc_alloc_symbols(alloc_scan_libs, defined_only=False)
+            + _collect_rustc_alloc_symbols(alloc_scan_libs, defined_only=True)
         )
     )
     dynamic_alloc_defsyms: list[str] = []
@@ -916,6 +959,12 @@ def _assemble_servo_user_link_cmd(
         [SERVO_USER_ENTRY_OBJ_REL],
         [str(libc_a), str(artifacts.servo_lib)],
     )
+    gc_flags: list[str] = []
+    if flm_lib is not None:
+        gc_flags.append("--gc-sections")
+        gc_flags.extend(
+            _collect_defined_weak_gc_roots([SERVO_USER_ENTRY_OBJ_REL, *alloc_scan_libs])
+        )
 
     link_cmd = [
         _resolve_bin("ld.lld", "ld"),
@@ -923,6 +972,7 @@ def _assemble_servo_user_link_cmd(
         "relro",
         "-z",
         "now",
+        *gc_flags,
         "--error-limit=0",
         "--defsym=syscall_dispatch=0",
         *dynamic_alloc_defsyms,
@@ -955,8 +1005,9 @@ def _assemble_servo_user_link_cmd(
         "--wrap=__cxa_throw",
         "--wrap=__cxa_rethrow",
         "-o",
-        "boot/servo_user.elf",
+        out_elf_rel,
         SERVO_USER_ENTRY_OBJ_REL,
+        *(extra_objs or []),
     ]
     if emit_map:
         link_cmd.extend(["-Map", "boot/servo_user.map"])
@@ -998,13 +1049,26 @@ def _assemble_servo_user_link_cmd(
     user_stdcpp = resolve_static_archive("libstdc++.a")
     if user_stdcpp is None:
         raise FileNotFoundError("Required static archive not found: libstdc++.a")
+    libgcc_libs: list[str] = []
+    if flm_lib is not None:
+        libgcc_res = subprocess.run(
+            ["cc", "-print-libgcc-file-name"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        libgcc_cand = libgcc_res.stdout.strip()
+        if libgcc_res.returncode == 0 and libgcc_cand and pathlib.Path(libgcc_cand).is_file():
+            libgcc_libs.append(libgcc_cand)
     link_cmd.extend(
         [
             "--start-group",
             str(user_stdcpp),
             *([str(js_cpp_lib)] if js_cpp_lib is not None else []),
             str(artifacts.servo_lib),
+            *([str(flm_lib)] if flm_lib is not None else []),
             str(libc_a),
+            *libgcc_libs,
             "--end-group",
         ]
     )
@@ -1012,13 +1076,38 @@ def _assemble_servo_user_link_cmd(
     return link_cmd
 
 
+def resolve_optional_flm_archive(with_flm: bool) -> pathlib.Path | None:
+    """Return `boot/vendor_libs/libhros_flm.a` when `with_flm` is requested, failing if absent."""
+    if not with_flm:
+        return None
+    flm_a = PROJECT_ROOT / "boot" / "vendor_libs" / "libhros_flm.a"
+    if not flm_a.is_file():
+        raise FileNotFoundError(
+            f"Missing optional {flm_a}; run `python3 -B boot/flm_port/build_flm_port.py` first."
+        )
+    return flm_a
+
+
 def build_servo_user(args: list[str]) -> int:
-    parsed_args = _parse_servo_user_args(args)
+    with_flm = "--with-flm" in args or os.environ.get("HROS_FLM", "").strip() == "1"
+    out_elf_arg = "boot/servo_user.elf"
+    filtered_args: list[str] = []
+    for tok in args:
+        if tok == "--with-flm":
+            continue
+        if tok.startswith("--out-elf="):
+            out_elf_arg = tok.split("=", 1)[1]
+            continue
+        filtered_args.append(tok)
+    parsed_args = _parse_servo_user_args(filtered_args)
     if parsed_args is None:
         return 1
     skip_libc_stubs, emit_map, explicit_offline = parsed_args
 
-    prepared = _prepare_libc_and_nostd_archives(skip_libc_stubs, explicit_offline=explicit_offline)
+    flm_lib = resolve_optional_flm_archive(with_flm)
+    prepared = _prepare_libc_and_nostd_archives(
+        skip_libc_stubs, explicit_offline=explicit_offline, with_flm=with_flm
+    )
     if prepared is None:
         return 1
     libc_a, nostd_dst = prepared
@@ -1026,15 +1115,24 @@ def build_servo_user(args: list[str]) -> int:
     _compile_servo_entry_object()
     artifacts = _discover_servo_user_artifacts()
     check_servo_archive_freshness(artifacts.servo_lib)
-    link_cmd = _assemble_servo_user_link_cmd(artifacts, libc_a, nostd_dst, emit_map)
+    link_cmd = _assemble_servo_user_link_cmd(
+        artifacts,
+        libc_a,
+        nostd_dst,
+        emit_map,
+        flm_lib=flm_lib,
+        out_elf_rel=out_elf_arg,
+    )
     _run_in_root(link_cmd)
 
-    user_elf = PROJECT_ROOT / "boot/servo_user.elf"
+    user_elf = pathlib.Path(out_elf_arg)
+    if not user_elf.is_absolute():
+        user_elf = PROJECT_ROOT / user_elf
     patch_elf_osabi_none(user_elf)
     _run_in_root([_resolve_bin("llvm-strip", "strip"), "--strip-debug", str(user_elf)])
     highest_end = verify_servo_user_elf_bounds(user_elf)
     print(
-        f"[SERVO-USER] Verified boot/servo_user.elf PT_LOAD ceiling: "
+        f"[SERVO-USER] Verified {user_elf} PT_LOAD ceiling: "
         f"0x{highest_end:x} < 0x{DEFAULT_SERVO_USER_MAX_END_VA:x} (0 RWE segments)"
     )
     return 0

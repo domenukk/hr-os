@@ -275,11 +275,12 @@ def _is_crate_archive_fresh(
 
 def _discover_llvm_bin_dirs() -> list[str]:
     dirs: list[str] = []
-    llvm_prefix = os.environ.get("LLVM_SYS_180_PREFIX", "").strip()
-    if llvm_prefix:
-        dirs.append(f"{llvm_prefix}/bin")
-    # Prefer LLVM 18 first for inkwell/hr-lang compatibility, then newest installed LLVM (22..19).
-    for ver in (18, 22, 21, 20, 19):
+    for env_key in ("LLVM_SYS_211_PREFIX", "LLVM_SYS_180_PREFIX"):
+        llvm_prefix = os.environ.get(env_key, "").strip()
+        if llvm_prefix:
+            dirs.append(f"{llvm_prefix}/bin")
+    # Prefer LLVM 21 first for inkwell 0.11 / hr-lang compatibility, then other installed LLVM versions.
+    for ver in (21, 22, 20, 19, 18):
         bin_dir = pathlib.Path(f"/usr/lib/llvm-{ver}/bin")
         if bin_dir.is_dir():
             dirs.append(str(bin_dir))
@@ -287,10 +288,10 @@ def _discover_llvm_bin_dirs() -> list[str]:
 
 
 def _resolve_bin(preferred: str, fallback: str) -> str:
-    base = preferred[:-3] if preferred.endswith("-18") else preferred
+    base = preferred[:-3] if preferred.endswith(("-18", "-21")) else preferred
     candidates: list[str] = [preferred]
     if base.startswith(("ld.lld", "llvm-", "clang", "llc")):
-        for ver in (18, 22, 21, 20, 19):
+        for ver in (21, 22, 20, 19, 18):
             vname = f"{base}-{ver}"
             if vname not in candidates:
                 candidates.append(vname)
@@ -337,17 +338,17 @@ def _lift_llvm18_ptrtoint_icmp_constexprs(ll_path: pathlib.Path) -> None:
 
 def _hr_lang_cargo_env() -> dict[str, str]:
     env = dict(os.environ)
-    if not env.get("LLVM_SYS_180_PREFIX"):
-        llvm_cfg = shutil.which("llvm-config-18")
+    if not env.get("LLVM_SYS_211_PREFIX"):
+        llvm_cfg = shutil.which("llvm-config-21")
         if llvm_cfg:
             res = subprocess.run(
                 [llvm_cfg, "--prefix"], capture_output=True, text=True, check=False
             )
             prefix = res.stdout.strip()
             if res.returncode == 0 and prefix and pathlib.Path(prefix).is_dir():
-                env["LLVM_SYS_180_PREFIX"] = prefix
-        elif pathlib.Path("/usr/lib/llvm-18").is_dir():
-            env["LLVM_SYS_180_PREFIX"] = "/usr/lib/llvm-18"
+                env["LLVM_SYS_211_PREFIX"] = prefix
+        elif pathlib.Path("/usr/lib/llvm-21").is_dir():
+            env["LLVM_SYS_211_PREFIX"] = "/usr/lib/llvm-21"
     return env
 
 
@@ -397,8 +398,9 @@ def _ensure_x86_64_nostd_archives(
     )
     hr_lang_root = resolve_hr_lang_root(PROJECT_ROOT)
     common_dep = hr_lang_root / "crates/libhr_common"
+    cit_dep = PROJECT_ROOT.parent / "cit/crates/cit"
     libc_deps = (common_dep,)
-    nostd_deps = (common_dep, hr_lang_root / "hr_wasm", hr_lang_root / "hr-codegen-cl")
+    nostd_deps = (common_dep, hr_lang_root / "hr_wasm", hr_lang_root / "hr-codegen-cl", cit_dep)
     if force_rebuild or not _is_crate_archive_fresh(libc_a, PROJECT_ROOT / "libc_stubs", libc_deps):
         label = "libc_stubs (slim_arena)" if slim_arena else "libc_stubs"
         print(f"=== Build {label} ===")
@@ -524,7 +526,7 @@ def _compile_hr_manifest_to_obj(
     run([str(hr_lang_bin), "build", "--emit-llvm", "-o", ll_rel, manifest_rel])
     _apply_llvm_noredzone_attr(PROJECT_ROOT / ll_rel)
     _lift_llvm18_ptrtoint_icmp_constexprs(PROJECT_ROOT / ll_rel)
-    llc_bin = _resolve_bin("llc-18", "llc")
+    llc_bin = _resolve_bin("llc-21", "llc")
     run(
         [
             llc_bin,
@@ -651,7 +653,7 @@ def _assemble_aarch64(run: Callable[[list[str]], None], src_rel: str, obj_rel: s
     if aa64_as:
         run([aa64_as, src_rel, "-o", obj_rel])
         return
-    clang_bin = _resolve_bin("clang-18", "clang")
+    clang_bin = _resolve_bin("clang-21", "clang")
     run([clang_bin, "-target", "aarch64-none-elf", "-c", src_rel, "-o", obj_rel])
 
 
@@ -752,7 +754,7 @@ def _build_aarch64_impl(args: list[str] | bool, *, avf: bool) -> int:
 
     if need_llc_aarch64:
         _lift_llvm18_ptrtoint_icmp_constexprs(aarch64_ll)
-        llc_bin = _resolve_bin("llc-18", "llc")
+        llc_bin = _resolve_bin("llc-21", "llc")
         run(
             [
                 llc_bin,

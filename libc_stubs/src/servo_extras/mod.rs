@@ -3,6 +3,9 @@
 //! These cover locale, wide-char, glibc-internal, and fortified functions
 //! that are referenced by libstdc++, FreeType, Fontconfig, and zlib.
 
+mod statvfs;
+pub use statvfs::*;
+
 // ==========================================================================
 // Locale stubs — bare-metal uses "C" locale only
 // ==========================================================================
@@ -766,6 +769,13 @@ pub unsafe extern "C" fn localeconv() -> *mut Lconv {
 /// Caller must uphold bare-metal C-ABI and runtime state invariants.
 #[cfg_attr(not(test), no_mangle)]
 pub unsafe extern "C" fn posix_fadvise(_fd: i32, _offset: i64, _len: i64, _advice: i32) -> i32 {
+    0 // No-op — advisory only
+}
+
+/// # Safety
+/// Caller must uphold bare-metal C-ABI and runtime state invariants.
+#[cfg_attr(not(test), no_mangle)]
+pub unsafe extern "C" fn posix_fadvise64(_fd: i32, _offset: i64, _len: i64, _advice: i32) -> i32 {
     0 // No-op — advisory only
 }
 

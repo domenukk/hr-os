@@ -818,11 +818,16 @@ class TestServoPortPackaging(unittest.TestCase):
     def test_linker_servo_ld_emits_pure_readonly_rodata_pt_load(self) -> None:
         linker_bin = (
             build_servo_port.shutil.which("ld.lld")
+            or build_servo_port.shutil.which("ld.lld-21")
             or build_servo_port.shutil.which("ld.lld-18")
             or (
-                "/usr/lib/llvm-18/bin/ld.lld"
-                if pathlib.Path("/usr/lib/llvm-18/bin/ld.lld").is_file()
-                else "ld"
+                "/usr/lib/llvm-21/bin/ld.lld"
+                if pathlib.Path("/usr/lib/llvm-21/bin/ld.lld").is_file()
+                else (
+                    "/usr/lib/llvm-18/bin/ld.lld"
+                    if pathlib.Path("/usr/lib/llvm-18/bin/ld.lld").is_file()
+                    else "ld"
+                )
             )
         )
         with tempfile.TemporaryDirectory() as tmp_root:
@@ -904,11 +909,16 @@ class TestServoPortPackaging(unittest.TestCase):
     def test_linker_servo_user_no_phdrs_ld_page_disjoint_rodata_and_data(self) -> None:
         linker_bin = (
             build_servo_port.shutil.which("ld.lld")
+            or build_servo_port.shutil.which("ld.lld-21")
             or build_servo_port.shutil.which("ld.lld-18")
             or (
-                "/usr/lib/llvm-18/bin/ld.lld"
-                if pathlib.Path("/usr/lib/llvm-18/bin/ld.lld").is_file()
-                else "ld"
+                "/usr/lib/llvm-21/bin/ld.lld"
+                if pathlib.Path("/usr/lib/llvm-21/bin/ld.lld").is_file()
+                else (
+                    "/usr/lib/llvm-18/bin/ld.lld"
+                    if pathlib.Path("/usr/lib/llvm-18/bin/ld.lld").is_file()
+                    else "ld"
+                )
             )
         )
         with tempfile.TemporaryDirectory() as tmp_root:

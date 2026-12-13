@@ -489,9 +489,14 @@ export interface HrApiResponse<T = unknown> {
   error?: string;
 }
 
+export type HrAppBackendKind = 'hr-wasm' | 'wasi-p1' | 'native-elf';
+
 export interface HrAppBackendSpec {
-  kind: 'hr-wasm' | 'wasi-p1';
+  kind: HrAppBackendKind;
   entry?: string;
+  nativeBinary?: string;
+  nativeApiPrefix?: string;
+  wasmFallback?: 'hr-wasm' | 'wasi-p1';
   routes?: Record<string, string>;
 }
 

@@ -15,13 +15,13 @@ use libhr_common::{
         GPU_DESTROY_KIND_CONTEXT, GPU_DESTROY_KIND_RESOURCE, GPU_RESOURCE_KIND_2D,
         GPU_RESOURCE_KIND_3D, GPU_RESOURCE_KIND_BLOB, GPU_SUBMIT_OP_2D_FLUSH, GPU_SUBMIT_OP_3D_CMD,
         GPU_SUBMIT_OP_CURSOR_MOVE, GPU_SUBMIT_OP_CURSOR_UPDATE, GPU_SUBMIT_OP_PAGE_FLIP,
-        GPU_TRANSFER_FROM_HOST, GPU_TRANSFER_TO_HOST, MAX_RING3_GPU_CAPSET_BYTES,
-        MAX_RING3_GPU_CMD_BYTES, MAX_RING3_GPU_DEBUG_NAME_BYTES, MAX_RING3_GPU_RESOURCE_BYTES,
-        VIRGL_CCMD_BIND_OBJECT, VIRGL_CCMD_BIND_SHADER, VIRGL_CCMD_BLIT, VIRGL_CCMD_CLEAR,
-        VIRGL_CCMD_CREATE_OBJECT, VIRGL_CCMD_DESTROY_OBJECT, VIRGL_CCMD_DRAW_VBO,
-        VIRGL_CCMD_RESOURCE_COPY_REGION, VIRGL_CCMD_SET_FRAMEBUFFER_STATE,
-        VIRGL_CCMD_SET_VIEWPORT_STATE, VIRTIO_GPU_CAPSET_VIRGL, VIRTIO_GPU_CAPSET_VIRGL2,
-        VIRTIO_GPU_F_CONTEXT_INIT, VIRTIO_GPU_F_RESOURCE_BLOB,
+        GPU_TRANSFER_FROM_HOST, GPU_TRANSFER_TO_HOST, MAX_RING3_GPU_BLOB_BYTES,
+        MAX_RING3_GPU_CAPSET_BYTES, MAX_RING3_GPU_CMD_BYTES, MAX_RING3_GPU_DEBUG_NAME_BYTES,
+        MAX_RING3_GPU_RESOURCE_BYTES, VIRGL_CCMD_BIND_OBJECT, VIRGL_CCMD_BIND_SHADER,
+        VIRGL_CCMD_BLIT, VIRGL_CCMD_CLEAR, VIRGL_CCMD_CREATE_OBJECT, VIRGL_CCMD_DESTROY_OBJECT,
+        VIRGL_CCMD_DRAW_VBO, VIRGL_CCMD_RESOURCE_COPY_REGION, VIRGL_CCMD_SET_FRAMEBUFFER_STATE,
+        VIRGL_CCMD_SET_VIEWPORT_STATE, VIRTIO_GPU_BLOB_MEM_HOST3D, VIRTIO_GPU_CAPSET_VIRGL,
+        VIRTIO_GPU_CAPSET_VIRGL2, VIRTIO_GPU_F_CONTEXT_INIT, VIRTIO_GPU_F_RESOURCE_BLOB,
     },
     syscall::{EFAULT, EINVAL, ENODEV, ENOENT, ENOSYS},
 };
@@ -506,6 +506,7 @@ pub(crate) fn exec_destroy<T: VirtioTransport>(
     match req.kind {
         GPU_DESTROY_KIND_RESOURCE => {
             let res = mgr.clients.remove_resource(pid, req.id)?;
+            super::blob_map::unmap_resource_if_mapped(mgr, res.res_id);
             mgr.restore_kernel_scanout0_if_bound(res.res_id);
             if let Some(ctx_id) = res.attached_ctx_id {
                 super::log_gpu_result(
@@ -617,7 +618,15 @@ pub(crate) unsafe fn handle_ring3_gpu_import_vmo(pml4: i64, req_uaddr: usize) ->
     let Ok(byte_len) = usize::try_from(req.byte_len) else {
         return -EINVAL;
     };
-    if byte_len > MAX_RING3_GPU_RESOURCE_BYTES {
+    let is_unpinned_host_blob = req.kind == GPU_RESOURCE_KIND_BLOB
+        && req.blob_mem == VIRTIO_GPU_BLOB_MEM_HOST3D
+        && req.user_ptr == 0;
+    let max_allowed = if is_unpinned_host_blob {
+        MAX_RING3_GPU_BLOB_BYTES
+    } else {
+        MAX_RING3_GPU_RESOURCE_BYTES
+    };
+    if byte_len > max_allowed {
         return -EINVAL;
     }
 
@@ -674,7 +683,8 @@ pub(crate) unsafe fn handle_ring3_gpu_import_vmo(pml4: i64, req_uaddr: usize) ->
         let Some(mgr) = slot.as_mut() else {
             return Err(-ENODEV);
         };
-        mgr.clients.check_resource_quota(pid, byte_len)?;
+        let pinned_byte_len = if need_pin { byte_len } else { 0 };
+        mgr.clients.check_resource_quota(pid, pinned_byte_len)?;
         match req.kind {
             GPU_RESOURCE_KIND_2D => {
                 let res_id = mgr.clients.alloc_resource_id()?;
@@ -795,6 +805,17 @@ pub(crate) unsafe fn handle_ring3_gpu_import_vmo(pml4: i64, req_uaddr: usize) ->
                     },
                     &sg_entries,
                 )?;
+                if req.ctx_id != 0 {
+                    if let Err(e) =
+                        protocol::ctx_attach_resource(&mut mgr.transport, req.ctx_id, res_id)
+                    {
+                        super::log_gpu_result(
+                            "import_blob.rollback_unref",
+                            protocol::resource_unref(&mut mgr.transport, res_id),
+                        );
+                        return Err(e);
+                    }
+                }
                 mgr.clients.insert_resource(GpuResourceEntry {
                     res_id,
                     owner_pid: pid,
@@ -937,7 +958,15 @@ pub(crate) unsafe fn handle_ring3_gpu_capset(req_uaddr: usize) -> i64 {
         let Some(mgr) = slot.as_mut() else {
             return Err(-ENODEV);
         };
-        let Some(rec) = mgr.capsets.get(req.capset_index as usize).copied() else {
+        let maybe_rec = if req.capset_id != 0 {
+            mgr.capsets
+                .iter()
+                .find(|c| c.capset_id == req.capset_id)
+                .copied()
+        } else {
+            mgr.capsets.get(req.capset_index as usize).copied()
+        };
+        let Some(rec) = maybe_rec else {
             return Err(-ENOENT);
         };
         let data = if req.out_ptr != 0 && req.out_cap > 0 && rec.max_size > 0 {
@@ -1129,69 +1158,4 @@ pub unsafe extern "C" fn hr_gpu_import_3d(
         });
         i64::from(res_id)
     })
-}
-
-/// Submits a validated Gallium/Virgl3D command stream (`fence_id >= 0` or negative errno).
-///
-/// # Safety
-/// `cmd_ptr` must be readable for `cmd_len` bytes.
-#[no_mangle]
-pub unsafe extern "C" fn hr_gpu_submit_3d(ctx_id: u32, cmd_ptr: *const u8, cmd_len: usize) -> i64 {
-    if cmd_ptr.is_null() || cmd_len == 0 || cmd_len > MAX_RING3_GPU_CMD_BYTES {
-        return -EINVAL;
-    }
-    let cmd_bytes = core::slice::from_raw_parts(cmd_ptr, cmd_len);
-    let mut req = Ring3GpuSubmitReq {
-        op: GPU_SUBMIT_OP_3D_CMD,
-        ctx_id,
-        cmd_len: cmd_len as u32,
-        ..Ring3GpuSubmitReq::default()
-    };
-    with_gpu_locked(|slot| match slot.as_mut() {
-        Some(mgr) => match exec_submit(mgr, KERNEL_EMBEDDER_OWNER_PID, &mut req, cmd_bytes) {
-            Ok(()) => req.out_fence_id as i64,
-            Err(e) => e,
-        },
-        None => -ENODEV,
-    })
-}
-
-/// Transfers a 2D slice of a 3D resource to/from the host GPU (`fence_id >= 0` or `-errno`).
-#[no_mangle]
-pub extern "C" fn hr_gpu_transfer_3d(
-    ctx_id: u32,
-    res_id: u32,
-    to_host: u32,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-    stride: u32,
-) -> i64 {
-    let mut req = Ring3GpuTransferReq {
-        direction: if to_host != 0 {
-            GPU_TRANSFER_TO_HOST
-        } else {
-            GPU_TRANSFER_FROM_HOST
-        },
-        ctx_id,
-        resource_id: res_id,
-        stride,
-        x,
-        y,
-        width,
-        height,
-        depth: 1,
-        ..Ring3GpuTransferReq::default()
-    };
-    // SAFETY: Serialized by `GPU_LOCK`.
-    unsafe {
-        with_gpu_locked(|slot| match slot.as_mut() {
-            Some(mgr) => match exec_transfer(mgr, KERNEL_EMBEDDER_OWNER_PID, &mut req) {
-                Ok(()) => req.out_fence_id as i64,
-                Err(e) => e,
-            },
-            None => -ENODEV,
-        })
-    }
 }

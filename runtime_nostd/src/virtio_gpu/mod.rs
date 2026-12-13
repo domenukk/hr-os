@@ -2,6 +2,7 @@
 //! scanout presentation, tight dirty-rectangle flushes, Gallium/Virgl3D hardware rendering,
 //! Venus/blob discovery, and per-PID microkernel client isolation.
 
+pub(crate) mod blob_map;
 pub(crate) mod client_table;
 pub(crate) mod pci_transport;
 pub mod protocol;
@@ -10,6 +11,8 @@ pub(crate) mod syscall_handlers;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use blob_map::build_kernel_dma_scatter_gather;
+pub use blob_map::{hr_gpu_submit_3d, hr_gpu_transfer_3d};
 pub use selftest_bench::{hr_gpu_bench_report, hr_gpu_selftest_virgl};
 
 use alloc::vec::Vec;
@@ -18,18 +21,18 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use libhr_common::{
     gpu::{
         GpuBackendKind, Ring3GpuInfo, VirtioGpuBox, VirtioGpuMemEntry, VirtioGpuRect,
-        VirtioGpuResourceCreate3d, MAX_RING3_GPU_CMD_BYTES, MAX_RING3_GPU_RESOURCE_BYTES,
-        MEM_VIRTIO_GPU_FB_BASE, MEM_VIRTIO_GPU_FB_BUFFER_STRIDE, PIPE_BUFFER, PIPE_MASK_RGBA,
-        PIPE_PRIM_TRIANGLES, PIPE_TEXTURE_2D, VIRGL_BIND_RENDER_TARGET, VIRGL_BIND_SAMPLER_VIEW,
-        VIRGL_BIND_SCANOUT, VIRGL_BIND_VERTEX_BUFFER, VIRGL_OBJECT_BLEND, VIRGL_OBJECT_DSA,
-        VIRGL_OBJECT_RASTERIZER, VIRGL_OBJECT_SHADER, VIRGL_OBJECT_SURFACE,
-        VIRGL_OBJECT_VERTEX_ELEMENTS, VIRGL_SHADER_FRAGMENT, VIRGL_SHADER_VERTEX,
-        VIRTIO_GPU_CAPSET_VENUS, VIRTIO_GPU_CAPSET_VIRGL, VIRTIO_GPU_CAPSET_VIRGL2,
-        VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM, VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM,
-        VIRTIO_GPU_FORMAT_R32G32B32A32_FLOAT, VIRTIO_GPU_FORMAT_R8_UNORM,
-        VIRTIO_GPU_F_CONTEXT_INIT, VIRTIO_GPU_F_RESOURCE_BLOB, VIRTIO_GPU_F_VIRGL,
+        VirtioGpuResourceCreate3d, MAX_RING3_GPU_CMD_BYTES, MEM_VIRTIO_GPU_FB_BASE,
+        MEM_VIRTIO_GPU_FB_BUFFER_STRIDE, PIPE_BUFFER, PIPE_MASK_RGBA, PIPE_PRIM_TRIANGLES,
+        PIPE_TEXTURE_2D, VIRGL_BIND_RENDER_TARGET, VIRGL_BIND_SAMPLER_VIEW, VIRGL_BIND_SCANOUT,
+        VIRGL_BIND_VERTEX_BUFFER, VIRGL_OBJECT_BLEND, VIRGL_OBJECT_DSA, VIRGL_OBJECT_RASTERIZER,
+        VIRGL_OBJECT_SHADER, VIRGL_OBJECT_SURFACE, VIRGL_OBJECT_VERTEX_ELEMENTS,
+        VIRGL_SHADER_FRAGMENT, VIRGL_SHADER_VERTEX, VIRTIO_GPU_CAPSET_VENUS,
+        VIRTIO_GPU_CAPSET_VIRGL, VIRTIO_GPU_CAPSET_VIRGL2, VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM,
+        VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM, VIRTIO_GPU_FORMAT_R32G32B32A32_FLOAT,
+        VIRTIO_GPU_FORMAT_R8_UNORM, VIRTIO_GPU_F_CONTEXT_INIT, VIRTIO_GPU_F_RESOURCE_BLOB,
+        VIRTIO_GPU_F_VIRGL,
     },
-    syscall::{EFAULT, EINVAL, ENODEV, ENOSYS},
+    syscall::{EINVAL, ENODEV, ENOSYS},
 };
 
 use client_table::{
@@ -103,6 +106,7 @@ pub(crate) struct VirtioGpuManager<T: VirtioTransport> {
     pub(crate) next_fence_id: u64,
     pub(crate) last_completed_fence: u64,
     pub(crate) clients: GpuClientTable,
+    pub(crate) shm_tracker: blob_map::ShmApertureTracker,
 }
 
 impl<T: VirtioTransport> VirtioGpuManager<T> {
@@ -181,6 +185,7 @@ impl<T: VirtioTransport> VirtioGpuManager<T> {
             next_fence_id: 1,
             last_completed_fence: 0,
             clients: GpuClientTable::new(),
+            shm_tracker: blob_map::ShmApertureTracker::new(),
         };
         mgr.create_double_buffered_scanouts(width, height)?;
         Ok(mgr)
@@ -640,6 +645,7 @@ impl<T: VirtioTransport> VirtioGpuManager<T> {
     }
 
     pub(crate) fn cleanup_pid(&mut self, pid: u64) {
+        blob_map::unmap_pid_blobs(self, pid);
         let (resources, contexts) = self.clients.take_pid_objects(pid);
         for res in resources {
             self.restore_kernel_scanout0_if_bound(res.res_id);
@@ -1074,125 +1080,4 @@ pub extern "C" fn hr_gpu_cleanup_pid(pid: i64) -> i64 {
     }
     cleanup_pid(pid as u64);
     0
-}
-
-unsafe fn translate_kernel_page_locked(pml4: i64, page_va: u64) -> Option<u64> {
-    #[cfg(target_arch = "aarch64")]
-    let canonical = page_va < (1u64 << 39);
-    #[cfg(not(target_arch = "aarch64"))]
-    let canonical = ((page_va as i64) << 16 >> 16) as u64 == page_va;
-    if pml4 == 0 || page_va < crate::paging::PAGE_SIZE || !canonical {
-        return None;
-    }
-    let mut tbl = pml4 as u64;
-    #[cfg(target_arch = "aarch64")]
-    {
-        use crate::paging::alias_wx::{
-            AA64_DESC_BLOCK, AA64_DESC_PAGE, AA64_DESC_TYPE_MASK, AA64_DESC_VALID, AA64_PHYS_MASK,
-            AA64_SW_GUARD, AA64_SW_PROT_NONE,
-        };
-        for &(shift, blk_mask, off_mask) in &[
-            (30u32, 0x0000_FFFF_C000_0000u64, 0x3FFF_F000u64),
-            (21, 0x0000_FFFF_FFE0_0000, 0x001F_F000),
-        ] {
-            let e = core::ptr::read_volatile(
-                (tbl as *const u64).add(((page_va >> shift) & 0x1FF) as usize),
-            );
-            if (e & AA64_DESC_VALID) == 0 {
-                return None;
-            }
-            if (e & AA64_DESC_TYPE_MASK) == AA64_DESC_BLOCK {
-                return Some((e & blk_mask) | (page_va & off_mask)).filter(|&p| p != 0);
-            }
-            tbl = e & AA64_PHYS_MASK;
-            if tbl == 0 {
-                return None;
-            }
-        }
-        let e3 =
-            core::ptr::read_volatile((tbl as *const u64).add(((page_va >> 12) & 0x1FF) as usize));
-        let ok = (e3 & (AA64_SW_GUARD | AA64_SW_PROT_NONE)) == 0
-            && (e3 & AA64_DESC_TYPE_MASK) == AA64_DESC_PAGE;
-        ok.then_some(e3 & AA64_PHYS_MASK).filter(|&p| p != 0)
-    }
-    #[cfg(not(target_arch = "aarch64"))]
-    {
-        use crate::paging::{
-            PDE_HUGE_PHYS_MASK, PHYS_ADDR_MASK, PTE_HUGE, PTE_PRESENT, PTE_PROT_NONE, PTE_SW_GUARD,
-        };
-        for &(shift, blk_mask, off_mask) in &[
-            (39u32, 0u64, 0u64),
-            (30, 0x000F_FFFF_C000_0000, 0x3FFF_F000),
-            (21, PDE_HUGE_PHYS_MASK, 0x001F_F000),
-        ] {
-            let e = core::ptr::read_volatile(
-                (tbl as *const u64).add(((page_va >> shift) & 0x1FF) as usize),
-            );
-            if (e & PTE_PRESENT) == 0 {
-                return None;
-            }
-            if blk_mask != 0 && (e & PTE_HUGE) != 0 {
-                return Some((e & blk_mask) | (page_va & off_mask)).filter(|&p| p != 0);
-            }
-            tbl = e & PHYS_ADDR_MASK;
-            if tbl == 0 {
-                return None;
-            }
-        }
-        let e1 =
-            core::ptr::read_volatile((tbl as *const u64).add(((page_va >> 12) & 0x1FF) as usize));
-        let ok = (e1 & PTE_PRESENT) != 0 && (e1 & (PTE_SW_GUARD | PTE_PROT_NONE)) == 0;
-        ok.then_some(e1 & PHYS_ADDR_MASK).filter(|&p| p != 0)
-    }
-}
-
-/// Walks active kernel page tables across `[va, va + byte_len)` and coalesces contiguous
-/// physical 4 KiB runs into scatter-gather `VirtioGpuMemEntry` segments (zero alloc under `PT_LOCK`).
-pub(crate) unsafe fn build_kernel_dma_scatter_gather(
-    va: u64,
-    byte_len: usize,
-) -> Result<Vec<VirtioGpuMemEntry>, i64> {
-    let page_sz = crate::paging::PAGE_SIZE;
-    if va < page_sz || byte_len == 0 || byte_len > MAX_RING3_GPU_RESOURCE_BYTES {
-        return Err(-EINVAL);
-    }
-    let end_va = va.checked_add(byte_len as u64).ok_or(-EFAULT)?;
-    let active = crate::paging::hr_get_active_pml4();
-    let pml4 = if active != 0 {
-        active
-    } else {
-        crate::paging::clean_kernel_pml4() as i64
-    };
-    if pml4 == 0 {
-        return Err(-EFAULT);
-    }
-    let mut entries: Vec<VirtioGpuMemEntry> =
-        Vec::with_capacity(byte_len.div_ceil(page_sz as usize) + 1);
-    let lock_flags = crate::paging::pt_spin_lock();
-    let (mut cur_va, mut fail_err) = (va, None);
-    while cur_va < end_va {
-        let (page_va, page_off) = (cur_va & !(page_sz - 1), cur_va & (page_sz - 1));
-        let chunk_len = ((page_sz - page_off).min(end_va - cur_va)) as u32;
-        let Some(phys_page) = translate_kernel_page_locked(pml4, page_va) else {
-            fail_err = Some(-EFAULT);
-            break;
-        };
-        let seg_phys = phys_page + page_off;
-        match entries.last_mut() {
-            Some(last)
-                if last.addr.checked_add(u64::from(last.length)) == Some(seg_phys)
-                    && last.length.checked_add(chunk_len).is_some() =>
-            {
-                last.length += chunk_len;
-            }
-            _ => entries.push(VirtioGpuMemEntry {
-                addr: seg_phys,
-                length: chunk_len,
-                padding: 0,
-            }),
-        }
-        cur_va += u64::from(chunk_len);
-    }
-    crate::paging::pt_spin_unlock(lock_flags);
-    fail_err.map_or(Ok(entries), Err)
 }

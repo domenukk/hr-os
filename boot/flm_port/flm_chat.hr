@@ -1,0 +1,32 @@
+~//~ HR-Chat optional local model messenger backend (HR-Lang + native Rust hros-flm)
+~//~ On native HR-OS, routes execute directly against /api/kernel/app/flm-chat (native-elf, no WASM).
+~//~ In browser preview mode, HR-Lang compiles these session counters to hr-wasm.
+
+app flm-chat {
+  name: "HR-Chat"
+  subtitle: "Local Model Messenger"
+  category: "Internet"
+  version: "0.1.0"
+  width: 640
+  height: 460
+  permissions: ["api", "wasm", "fs"]
+  backend: {
+    kind: "native-elf"
+    nativeBinary: "/mnt/exfat/flm_user.elf"
+    nativeApiPrefix: "/api/kernel/app/flm-chat"
+    wasmFallback: "hr-wasm"
+    routes: {
+      "GET /session/ping": "hr_chat_ping"
+      "POST /session/bump": "hr_chat_bump_turn"
+    }
+  }
+}
+
+~//~ HR-Chat canonical HR-Lang backend helpers (shared across native hr-lang & browser hr-wasm)
+cook hr_chat_ping |d-_-b a, d-_-b b| ~> d-_-b {uwu}
+    cooked a +_+ b +_+ 1 >_<
+{owo}
+
+cook hr_chat_bump_turn |d-_-b current, d-_-b delta| ~> d-_-b {uwu}
+    cooked current +_+ delta >_<
+{owo}

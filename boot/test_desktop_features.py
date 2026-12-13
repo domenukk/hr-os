@@ -589,6 +589,545 @@ class TestDesktopShellDOM(unittest.TestCase):
         self.assertTrue(out["killedCustom"])
         self.assertTrue(out["customWinGone"])
 
+    def test_26_hrcode_designer_and_runtime_regressions(self):
+        """Regression guard for HR-Code 6.0 real-input fixes (Frame z-order, HR strings, ComboBox, focus)."""
+        import json
+        import pathlib
+        import subprocess
+
+        repo_root = pathlib.Path(__file__).resolve().parent.parent
+        desktop_js = repo_root / "boot" / "web_shell" / "desktop.js"
+        node_script = f"""
+        const fs = require('fs');
+        const jsCode = fs.readFileSync({json.dumps(str(desktop_js))}, 'utf8');
+        const env = new Function('window', 'document', jsCode + '; return {{ renderHtmlFromFormModel, highlightHrLine, createBlankVsFormModel, VsControlKind }};')({{}}, {{ createElement: () => ({{ style: {{}}, setAttribute() {{}}, appendChild() {{}}, querySelector() {{ return null; }}, querySelectorAll() {{ return []; }} }}), getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {{}} }});
+        const form = env.createBlankVsFormModel('demo_pad', 'Demo Pad');
+        form.controls.push(
+          {{ id: 'go-btn', name: 'Command1', kind: env.VsControlKind.CommandButton, caption: 'Go', x: 20, y: 20, width: 90, height: 28, bgColor: '#ece9d8', fgColor: '#000000', hrHandlerName: 'Go_Click' }},
+          {{ id: 'frm-box', name: 'Frame1', kind: env.VsControlKind.Frame, caption: 'Group', x: 10, y: 10, width: 140, height: 80, bgColor: '#ece9d8', fgColor: '#003c74', hrHandlerName: 'Frame1_Click' }},
+          {{ id: 'txt-1', name: 'Text1', kind: env.VsControlKind.TextBox, caption: '42', x: 20, y: 56, width: 88, height: 24, bgColor: '#ffffff', fgColor: '#000000', hrHandlerName: 'Text1_Click' }}
+        );
+        const html = env.renderHtmlFromFormModel(form);
+        const hiStr = env.highlightHrLine('  ngl {{{{Boosted by 10!}}}} >_<');
+        const hiFormKey = env.highlightHrLine('  form: "demo_pad.frm",');
+        console.log(JSON.stringify({{
+          frameNoPointer: html.includes('id="frm-box"') && html.includes('z-index:0;pointer-events:none;'),
+          btnAboveFrame: html.includes('id="go-btn"') && html.includes('z-index:1;'),
+          hrStrSingleAmber: hiStr.includes('<span style="color:#b45309;">{{{{Boosted by 10!}}}}</span>'),
+          formKeyBoldBlue: hiFormKey.includes('<span style="color:#0369a1;font-weight:bold;">form</span>'),
+        }}));
+        process.exit(0);
+        """
+        node_res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True, timeout=10.0)
+        self.assertEqual(node_res.returncode, 0, f"Regression check failed: {node_res.stderr}")
+        out = json.loads(node_res.stdout.strip().splitlines()[-1])
+        self.assertTrue(out["frameNoPointer"], "Frame must sit at z-index:0 with pointer-events:none in runtime")
+        self.assertTrue(out["btnAboveFrame"], "Interactive controls must render at z-index:1 above Frame")
+        self.assertTrue(out["hrStrSingleAmber"], "HR-Lang {{...}} string literals must not split inner digits/keywords")
+        self.assertTrue(out["formKeyBoldBlue"], "Manifest 'form:' key must highlight in bold manifest blue")
+
+        editor_src = (repo_root / "boot" / "web_shell" / "apps" / "editor.ts").read_text("utf-8")
+        designer_src = (repo_root / "boot" / "web_shell" / "apps" / "editor_designer.ts").read_text("utf-8")
+        sdk_src = (repo_root / "boot" / "web_shell" / "core" / "hr_sdk.ts").read_text("utf-8")
+        self.assertIn("e?.preventDefault?.();", editor_src, "Toolbar buttons must preventDefault on mousedown to avoid stealing editor focus")
+        new_proj_src = (repo_root / "boot" / "web_shell" / "apps" / "editor_new_project.ts").read_text("utf-8")
+        self.assertIn("`${activeName} (Code View)`", editor_src + new_proj_src, "Switching to Code View must update bottom-left status bar")
+        self.assertIn("blurActiveFormInput", designer_src, "Clicking controls on canvas must blur property inputs so Delete key works")
+        self.assertIn("justDraggedUntil", designer_src, "Drag/resize mouseup must not accidentally trigger double-click jump-to-code")
+        self.assertIn("POST_DRAG_DBLCLICK_COOLDOWN_MS", designer_src, "Form Designer must enforce post-drag cooldown against accidental jumps")
+        self.assertIn("applySelectionInPlace", designer_src, "Form Designer must select controls in-place without tearing down canvas DOM")
+        self.assertIn("CTRL_RESIZE_HANDLES", designer_src, "Form Designer must expose 8-direction resize handles")
+        self.assertIn("handleDesignerKey", designer_src, "Form Designer must support arrow-key nudging and Delete/Enter/Escape")
+        self.assertIn("designerCtrl.renderFormSurface(false);", editor_src, "Initial HR-Code boot must bind Form Designer drag/select handlers immediately")
+        ac_src = (repo_root / "boot" / "web_shell" / "apps" / "editor_autocomplete.ts").read_text("utf-8")
+        self.assertIn("autoTriggerAfterType", ac_src, "HR-Code autocomplete must auto-trigger while typing in Syntax and Raw modes")
+        self.assertIn("inUiControlId", ac_src, "HR-Code autocomplete must suggest active .frm control IDs inside ui_set_text {{")
+        self.assertIn("outPre.style.color = '#0f172a';", sdk_src, "Standalone WASM runner stdout must use high-contrast dark ink on white")
+
+    def test_27_uninstall_confirm_cors_hint_and_mobile_editor(self):
+        """Verify uninstall confirmation modal, CosmoBrowse CORS hint safety, and mobile HR-Code rules."""
+        import json
+        import pathlib
+        import subprocess
+
+        repo_root = pathlib.Path(__file__).resolve().parent.parent
+        desktop_js = repo_root / "boot" / "web_shell" / "desktop.js"
+        node_script = f"""
+        const fs = require('fs');
+        const jsCode = fs.readFileSync({json.dumps(str(desktop_js))}, 'utf8');
+        const modals = [];
+        const makeEl = (tag) => {{
+          const el = {{
+            tagName: String(tag || 'div').toUpperCase(),
+            id: '',
+            className: '',
+            textContent: '',
+            innerHTML: '',
+            style: {{ cssText: '' }},
+            children: [],
+            parentNode: null,
+            setAttribute(k, v) {{ this[k] = v; }},
+            getAttribute(k) {{ return this[k] || null; }},
+            appendChild(c) {{ c.parentNode = this; this.children.push(c); return c; }},
+            append(...items) {{ for (const c of items) this.appendChild(c); }},
+            remove() {{
+              const idx = modals.indexOf(this);
+              if (idx !== -1) modals.splice(idx, 1);
+            }},
+            querySelector() {{ return null; }},
+            querySelectorAll() {{ return []; }},
+          }};
+          return el;
+        }};
+        const fakeBody = {{
+          appendChild(el) {{ modals.push(el); return el; }},
+        }};
+        const fakeDoc = {{
+          body: fakeBody,
+          createElement: makeEl,
+          getElementById: (id) => modals.find(m => m.id === id) || null,
+          querySelector: () => null,
+          querySelectorAll: () => [],
+          addEventListener() {{}},
+        }};
+        const fakeWin = {{
+          navigator: {{ userAgent: 'Mozilla/5.0 Chrome/128.0.0.0' }},
+          addEventListener() {{}},
+          removeEventListener() {{}},
+          dispatchEvent() {{}},
+          APPS: [],
+        }};
+        const env = new Function('window', 'document', 'navigator', jsCode + `;
+          return {{ confirmAndUninstallApp, renderWebCorsHintHtml, renderNetworkErrorHtml, buildResponsiveStylesheetText }};
+        `)(fakeWin, fakeDoc, fakeWin.navigator);
+        fakeWin.APPS.push({{ id: 'app-demo_un', name: 'Demo <img src=x>', isBuiltIn: false }});
+
+        // 1. Uninstall confirmation opens modal without uninstalling immediately
+        let completed = null;
+        env.confirmAndUninstallApp('app-demo_un', 'Demo <img src=x>', {{ getWindow: () => undefined, closeWindow() {{}}, notify() {{}} }}, {{
+          onCompleted: (r) => {{ completed = r; }},
+        }});
+        const modalOpened = modals.length === 1 && modals[0].id === 'hros-uninstall-confirm-modal';
+        const stillInstalledAfterOpen = fakeWin.APPS.some(a => a.id === 'app-demo_un');
+        const modalEl = modals[0].children[0];
+        const bodyHtml = modalEl.children[1].innerHTML;
+        const footerBtns = modalEl.children[2].children;
+        const cancelBtn = footerBtns.find(b => b.id === 'hros-uninstall-cancel-btn');
+        const confirmBtn = footerBtns.find(b => b.id === 'hros-uninstall-confirm-btn');
+        // Clicking Cancel closes modal and keeps app installed
+        cancelBtn.onclick();
+        const closedAfterCancel = modals.length === 0;
+        const stillInstalledAfterCancel = fakeWin.APPS.some(a => a.id === 'app-demo_un') && completed === null;
+
+        // Re-open and click Uninstall -> removes app
+        env.confirmAndUninstallApp('app-demo_un', 'Demo <img src=x>', {{ getWindow: () => undefined, closeWindow() {{}}, notify() {{}} }}, {{
+          onCompleted: (r) => {{ completed = r; }},
+        }});
+        const confirmBtn2 = modals[0].children[0].children[2].children.find(b => b.id === 'hros-uninstall-confirm-btn');
+        confirmBtn2.onclick();
+        const removedAfterConfirm = !fakeWin.APPS.some(a => a.id === 'app-demo_un') && completed && completed.ok === true;
+
+        // 2. CORS hint safety
+        const corsGithub = env.renderWebCorsHintHtml('https://github.com/servo/servo/releases/tag/v0.9.0');
+        const corsXss = env.renderWebCorsHintHtml('http://evil.example/<img src=x onerror=alert(1)>');
+        const corsLocal = env.renderWebCorsHintHtml('http://10.0.2.2:18080/tools.html');
+        const netErrGithub = env.renderNetworkErrorHtml('https://github.com/servo/servo/releases/tag/v0.9.0', 'Failed to fetch');
+        const respCss = env.buildResponsiveStylesheetText();
+
+        console.log(JSON.stringify({{
+          modalOpened,
+          stillInstalledAfterOpen,
+          bodyEscaped: !bodyHtml.includes('<img src=x>') && bodyHtml.includes('&lt;img src=x&gt;'),
+          closedAfterCancel,
+          stillInstalledAfterCancel,
+          removedAfterConfirm,
+          corsHasLink: corsGithub.includes('net-err-external-link') && corsGithub.includes('target="_blank"') && corsGithub.includes('rel="noopener noreferrer"'),
+          corsXssBlocked: corsXss === '',
+          corsLocalOmitted: corsLocal === '',
+          netErrHasCors: netErrGithub.includes('The page cannot be displayed') && netErrGithub.includes('Host Browser CORS Restriction'),
+          respHidesVs6Dock: respCss.includes('#vs6-right-dock') && respCss.includes('#ed-dock-splitter') && !respCss.includes('#ed-right-pane'),
+        }}));
+        process.exit(0);
+        """
+        node_res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True, timeout=10.0)
+        self.assertEqual(node_res.returncode, 0, f"Test 27 failed: {node_res.stderr}")
+        out = json.loads(node_res.stdout.strip().splitlines()[-1])
+        for k, v in out.items():
+            self.assertTrue(v, f"Assertion {k} failed: {out}")
+
+        pm_src = (repo_root / "boot" / "web_shell" / "apps" / "programs_manager.ts").read_text("utf-8")
+        dock_src = (repo_root / "boot" / "web_shell" / "ui" / "dock.ts").read_text("utf-8")
+        editor_src = (repo_root / "boot" / "web_shell" / "apps" / "editor.ts").read_text("utf-8")
+        menus_src = (repo_root / "boot" / "web_shell" / "apps" / "editor_menus.ts").read_text("utf-8")
+        designer_src = (repo_root / "boot" / "web_shell" / "apps" / "editor_designer.ts").read_text("utf-8")
+        self.assertIn("confirmAndUninstallApp(", pm_src, "Add or Remove Programs must confirm before uninstalling")
+        self.assertIn("confirmAndUninstallApp(", dock_src, "Desktop icon context menu must confirm before uninstalling")
+        self.assertIn("if (!shouldDefaultToFormDesigner(currentFilePath, textarea.value)) switchViewMode(VsViewMode.CodeBehind);", editor_src)
+        self.assertIn("onEscCloseMenu", menus_src, "HR-Code menu bar dropdowns must close on Escape")
+        self.assertIn("data-diag-line=", menus_src, "HR-Code Output diagnostics must support click-to-jump")
+        self.assertIn("lastDragCtrlId", designer_src, "Form Designer drag cooldown must be scoped to dragged control")
+        self.assertIn("fn:${f.line}", designer_src, "Standalone HR scripts must populate Object dropdown with cook functions")
+
+    def test_28_dom_five_sector_campaign_secrets_difficulty_and_overlays(self):
+        """Verify compiled DOM WASM 5-sector campaign, difficulty scaling, secrets, rendering, and HUD overlays."""
+        import json
+        import pathlib
+        import subprocess
+
+        repo_root = pathlib.Path(__file__).resolve().parent.parent
+        desktop_js = repo_root / "boot" / "web_shell" / "desktop.js"
+        node_script = f"""
+        const fs = require('fs');
+        const jsCode = fs.readFileSync({json.dumps(str(desktop_js))}, 'utf8');
+        const fakeWin = {{
+          navigator: {{ userAgent: 'Mozilla/5.0 Chrome/128.0.0.0' }},
+          addEventListener() {{}},
+          removeEventListener() {{}},
+          dispatchEvent() {{}},
+          APPS: [],
+        }};
+        const fakeDoc = {{
+          body: {{ appendChild() {{}} }},
+          getElementById: () => null,
+          querySelector: () => null,
+          querySelectorAll: () => [],
+          addEventListener() {{}},
+        }};
+        const env = new Function('window', 'document', 'navigator', jsCode + `;
+          return {{
+            EMBEDDED_DOOM_ENGINE_WASM_B64,
+            instantiateDomWasm,
+            DOM_CAMPAIGN_SECTORS,
+            DoomDifficulty,
+            DoomStateOffset,
+            MEM_STATE_BASE,
+            MEM_MAP_BASE,
+            MEM_ENEMIES_BASE,
+            MEM_FB_BASE,
+            DOOM_MAP_SIZE,
+            renderDoomHtml,
+            renderDomTitleOverlayHtml,
+            renderDomStoryDossierHtml,
+            renderDomIntermissionOverlayHtml,
+            renderDomVictoryOverlayHtml,
+          }};
+        `)(fakeWin, fakeDoc, fakeWin.navigator);
+
+        const inst = env.instantiateDomWasm(env.EMBEDDED_DOOM_ENGINE_WASM_B64);
+        const dex = inst.exports;
+        const m32 = () => new Int32Array(dex.memory.buffer);
+        const rd = (off) => m32()[(env.MEM_STATE_BASE + off) >> 2];
+        const tileAt = (x, y) => m32()[(env.MEM_MAP_BASE + ((y * env.DOOM_MAP_SIZE + x) << 2)) >> 2];
+
+        const sectors = [];
+        for (let lv = 0; lv < 5; lv++) {{
+          dex.doom_set_difficulty(env.DoomDifficulty.Marine);
+          dex.doom_init(lv);
+          dex.doom_render();
+          const fb = new Uint8Array(dex.memory.buffer, dex.doom_get_fb_ptr() || env.MEM_FB_BASE, 320 * 200 * 4);
+          let nonZeroPixels = 0;
+          let distinctR = new Set();
+          for (let i = 0; i < fb.length; i += 64) {{
+            if (fb[i] | fb[i + 1] | fb[i + 2]) nonZeroPixels++;
+            distinctR.add(fb[i]);
+          }}
+          sectors.push({{
+            level: rd(env.DoomStateOffset.Level),
+            enemies: rd(env.DoomStateOffset.TotalEnemies),
+            items: rd(env.DoomStateOffset.ItemsTotal),
+            secrets: rd(env.DoomStateOffset.SecretsTotal),
+            spawnTile: tileAt(rd(env.DoomStateOffset.Px) >> 10, rd(env.DoomStateOffset.Py) >> 10),
+            nonZeroPixels,
+            distinctRCount: distinctR.size,
+          }});
+        }}
+
+        // Verify E1M1 secret push-wall tile (8) at (1, 13) and E1M5 clear spawn at (7, 14)
+        dex.doom_init(0);
+        const e1m1SecretTile = tileAt(1, 13);
+        dex.doom_init(4);
+        const e1m5SpawnX = rd(env.DoomStateOffset.Px) >> 10;
+        const e1m5SpawnY = rd(env.DoomStateOffset.Py) >> 10;
+        const e1m5SpawnTile = tileAt(e1m5SpawnX, e1m5SpawnY);
+
+        // Verify difficulty setting clamps to [0..2], persists across doom_init, and updates ST_DIFFICULTY
+        const diffClamped = [
+          dex.doom_set_difficulty(-3),
+          dex.doom_set_difficulty(0),
+          dex.doom_set_difficulty(1),
+          dex.doom_set_difficulty(2),
+          dex.doom_set_difficulty(9),
+        ];
+        dex.doom_set_difficulty(2);
+        dex.doom_init(0);
+        const diffPersisted = rd(env.DoomStateOffset.Difficulty);
+        // If hurt_player is exported, also verify Recruit < Marine < Nightmare damage scaling
+        const dmgScale = [];
+        if (typeof dex.hurt_player === 'function') {{
+          for (const d of [0, 1, 2]) {{
+            dex.doom_init(0);
+            m32()[(env.MEM_STATE_BASE + env.DoomStateOffset.Armor) >> 2] = 0;
+            dex.doom_set_difficulty(d);
+            dex.hurt_player(20);
+            dmgScale.push(100 - rd(env.DoomStateOffset.Hp));
+          }}
+        }}
+
+        const mainHtml = env.renderDoomHtml();
+        const titleHtml = env.renderDomTitleOverlayHtml(env.DoomDifficulty.Marine);
+        const stats = {{
+          level: 0, kills: 5, totalEnemies: 8, itemsGot: 3, itemsTotal: 6,
+          secretsGot: 1, secretsTotal: 1, lvlTicks: 420, score: 1250, hasBlueKey: true,
+        }};
+        const storyHtml = env.renderDomStoryDossierHtml(stats);
+        const interHtml = env.renderDomIntermissionOverlayHtml(stats, '00:13');
+        const victHtml = env.renderDomVictoryOverlayHtml({{ ...stats, level: 4 }}, '01:02');
+
+        console.log(JSON.stringify({{
+          sectorCount: env.DOM_CAMPAIGN_SECTORS.length,
+          sectors,
+          e1m1SecretTile,
+          e1m5Spawn: [e1m5SpawnX, e1m5SpawnY, e1m5SpawnTile],
+          diffClamped,
+          diffPersisted,
+          dmgScale,
+          hasViewportAndFaceCenter: mainHtml.includes('id="doom-viewport"') && mainHtml.includes('justify-self:center'),
+          titleHasAllSectors: ['E1M1', 'E1M2', 'E1M3', 'E1M4', 'E1M5'].every(c => titleHtml.includes(c)),
+          titleHasLogoAndDiff: titleHtml.includes('<svg') && titleHtml.includes('doom-diff-btn'),
+          storyHasFacilityMap: storyHtml.includes('viewBox="0 0 340 100"') && storyHtml.includes('E1M5'),
+          interHasTallies: interHtml.includes('SECRETS') && interHtml.includes('E1M2'),
+          victHasEpilogue: victHtml.includes('EPISODE I COMPLETE') && victHtml.includes('KERNEL PURGED') && victHtml.includes('Play Campaign Again'),
+        }}));
+        process.exit(0);
+        """
+        node_res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True, timeout=15.0)
+        self.assertEqual(node_res.returncode, 0, f"Test 28 failed: {node_res.stderr}")
+        out = json.loads(node_res.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["sectorCount"], 5)
+        self.assertEqual(out["e1m1SecretTile"], 8, "E1M1 secret push-wall tile (1,13) must be TILE_SECRET=8")
+        self.assertEqual(out["e1m5Spawn"], [7, 14, 0], "E1M5 spawn must be open floor at (7, 14)")
+        self.assertEqual(out["diffClamped"], [0, 0, 1, 2, 2], "doom_set_difficulty must clamp cleanly to 0..2")
+        self.assertEqual(out["diffPersisted"], 2, "ST_DIFFICULTY must persist across doom_init")
+        if out["dmgScale"]:
+            self.assertEqual(out["dmgScale"], [15, 20, 25], "Recruit/Marine/Nightmare hurt_player(20) scaling")
+        for idx, sec in enumerate(out["sectors"]):
+            self.assertEqual(sec["level"], idx)
+            self.assertGreater(sec["enemies"], 0, f"Sector {idx} must spawn enemies")
+            self.assertGreater(sec["items"], 0, f"Sector {idx} must spawn pickups")
+            self.assertGreaterEqual(sec["secrets"], 1, f"Sector {idx} must have >=1 secret")
+            self.assertEqual(sec["spawnTile"], 0, f"Sector {idx} spawn must be walkable")
+            self.assertGreater(sec["nonZeroPixels"], 500, f"Sector {idx} must render live pixels")
+            self.assertGreater(sec["distinctRCount"], 8, f"Sector {idx} must render shaded scene")
+        self.assertEqual(out["sectors"][3]["secrets"], 2, "E1M4 Foundry must have 2 secret caches")
+        for k in (
+            "hasViewportAndFaceCenter",
+            "titleHasAllSectors",
+            "titleHasLogoAndDiff",
+            "storyHasFacilityMap",
+            "interHasTallies",
+            "victHasEpilogue",
+        ):
+            self.assertTrue(out[k], f"DOM HUD/overlay check {k} failed: {out}")
+
+    def test_29_hr_studio_multiselect_align_linking_and_autocomplete(self):
+        """Verify HR Studio multi-select alignment, UI<->Code linking, rename, fast highlighter, and autocomplete."""
+        import json
+        import pathlib
+        import subprocess
+
+        repo_root = pathlib.Path(__file__).resolve().parent.parent
+        desktop_js = repo_root / "boot" / "web_shell" / "desktop.js"
+        node_script = f"""
+        const fs = require('fs');
+        const jsCode = fs.readFileSync({json.dumps(str(desktop_js))}, 'utf8');
+        const fakeWin = {{
+          navigator: {{ userAgent: 'Mozilla/5.0 Chrome/128.0.0.0' }},
+          addEventListener() {{}},
+          removeEventListener() {{}},
+          dispatchEvent() {{}},
+          APPS: [],
+        }};
+        const fakeDoc = {{
+          body: {{ appendChild() {{}} }},
+          getElementById: () => null,
+          querySelector: () => null,
+          querySelectorAll: () => [],
+          addEventListener() {{}},
+        }};
+        const env = new Function('window', 'document', 'navigator', jsCode + `;
+          return {{
+            FormAlignOp,
+            VsControlKind,
+            applyMultiControlAlignment,
+            getSelectedControlIds,
+            renameControlReferencesInHrSource,
+            resolveLinkedControlAtCursor,
+            queryHrCompletions,
+            highlightHrLine,
+            extractHrOutline,
+            createEditorDesignerController,
+            VsViewMode,
+          }};
+        `)(fakeWin, fakeDoc, fakeWin.navigator);
+
+        const mkForm = () => ({{
+          appId: 'demo', title: 'Demo', width: 420, height: 320,
+          canvasWidth: 320, canvasHeight: 220, bgColor: '#ece9d8',
+          selectedControlId: 'c1', selectedControlIds: ['c1', 'c2', 'c3'],
+          controls: [
+            {{ id: 'c1', name: 'Command1', kind: env.VsControlKind.CommandButton, caption: 'A', x: 20, y: 12, width: 96, height: 28, bgColor: '#d4d0c8', fgColor: '#000000', hrHandlerName: 'Command1_Click' }},
+            {{ id: 'c2', name: 'Label1', kind: env.VsControlKind.Label, caption: 'B', x: 52, y: 40, width: 72, height: 22, bgColor: '#ffffff', fgColor: '#000000' }},
+            {{ id: 'c3', name: 'Command2', kind: env.VsControlKind.CommandButton, caption: 'C', x: 84, y: 108, width: 120, height: 30, bgColor: '#d4d0c8', fgColor: '#000000', hrHandlerName: 'Command2_Click' }},
+          ],
+        }});
+
+        const fLeft = mkForm();
+        env.applyMultiControlAlignment(fLeft, env.FormAlignOp.AlignLeft);
+        const alignLeftOk = fLeft.controls.every(c => c.x === 20);
+
+        const fTop = mkForm();
+        env.applyMultiControlAlignment(fTop, env.FormAlignOp.AlignTop);
+        const alignTopOk = fTop.controls.every(c => c.y === 12);
+
+        const fCenter = mkForm();
+        env.applyMultiControlAlignment(fCenter, env.FormAlignOp.CenterH);
+        const primaryCx = 20 + Math.round(96 / 2);
+        const centerHOk = fCenter.controls.every(c => Math.abs((c.x + Math.round(c.width / 2)) - primaryCx) <= 1);
+
+        const fWidth = mkForm();
+        env.applyMultiControlAlignment(fWidth, env.FormAlignOp.SameWidth);
+        const sameWidthOk = fWidth.controls.every(c => c.width === 96);
+
+        const fDistH = mkForm();
+        fDistH.controls[0].x = 10; fDistH.controls[1].x = 40; fDistH.controls[2].x = 200;
+        env.applyMultiControlAlignment(fDistH, env.FormAlignOp.DistributeH);
+        const hGap1 = fDistH.controls[1].x - (fDistH.controls[0].x + fDistH.controls[0].width);
+        const hGap2 = fDistH.controls[2].x - (fDistH.controls[1].x + fDistH.controls[1].width);
+        const distHOk = Math.abs(hGap1 - hGap2) <= 2;
+
+        const fDist = mkForm();
+        env.applyMultiControlAlignment(fDist, env.FormAlignOp.DistributeV);
+        const gap1 = fDist.controls[1].y - (fDist.controls[0].y + fDist.controls[0].height);
+        const gap2 = fDist.controls[2].y - (fDist.controls[1].y + fDist.controls[1].height);
+        const distVOk = Math.abs(gap1 - gap2) <= 2;
+
+        const src = [
+          'drip Hero {{uwu}} d-_-b hp >_< d-_-b ammo >_< {{owo}}',
+          'drip Ship {{uwu}}',
+          '  d-_-b thrust >_<',
+          '{{owo}}',
+          'cook Command1_Click |d-_-b clicks| ~> d-_-b {{uwu}}',
+          '  ui_set_text {{{{c2}}}} / clicks // >_<',
+          '  cooked clicks >_<',
+          '{{owo}}',
+          'cook unlinked_helper || ~> d-_-b {{uwu}}',
+          '  jk d-_-b v ~> 1 >_<',
+          '  cooked v >_<',
+          '{{owo}}',
+        ].join('\\n');
+
+        const fm = mkForm();
+        const linkMustache = env.resolveLinkedControlAtCursor(src, 6, fm);
+        const linkHandler = env.resolveLinkedControlAtCursor(src, 7, fm);
+        const linkBoundary = env.resolveLinkedControlAtCursor(src, 10, fm);
+        const renamed = env.renameControlReferencesInHrSource(src, 'c2', 'lbl-status', 'Command1_Click', 'BtnGo_Click');
+
+        const acUi = env.queryHrCompletions('ui_set_text {{{{c', 1, 16, fm).map(x => x.label);
+        const acStruct = env.queryHrCompletions(src + "\\nhero's ", 13, 8, fm).map(x => x.label);
+        const acFuzzy = env.queryHrCompletions(src + '\\nust', 13, 4, fm).map(x => x.label);
+        // Verify cached repeated call returns identical results
+        const acFuzzy2 = env.queryHrCompletions(src + '\\nust', 13, 4, fm).map(x => x.label);
+
+        const linkedSet = new Set(['c2']);
+        const hlUi = env.highlightHrLine("  ui_set_text {{{{c2}}}} / hero's hp +_+ 1 // ~//~ ok", true, linkedSet);
+        const outline1 = env.extractHrOutline(src);
+        const outline2 = env.extractHrOutline(src);
+
+        const mkStubEl = (prop) => ({{
+          style: {{}}, dataset: {{ canvasActive: '1' }}, value: 'Demo', innerHTML: '', textContent: '',
+          onfocus: null, oninput: null, onclick: null,
+          getAttribute: (k) => k === 'data-prop' ? (prop || 'formTitle') : 'left',
+          setAttribute: () => {{}}, querySelector: () => null, querySelectorAll: () => [],
+          classList: {{ add: () => {{}}, remove: () => {{}}, toggle: () => false, contains: () => false }},
+        }});
+        const propInput = mkStubEl('formTitle');
+        const nudgeForm = {{
+          appId: 'demo', title: 'Demo', bgColor: '#ece9d8', width: 420, height: 300, canvasWidth: 276, canvasHeight: 132,
+          selectedControlId: 'c1', selectedControlIds: ['c1', 'c2'], removedControlIds: [],
+          controls: [
+            {{ id: 'c1', name: 'Btn1', kind: env.VsControlKind.CommandButton, caption: 'A', x: 2, y: 20, width: 60, height: 24, bgColor: '#ece9d8', fgColor: '#000', hrHandlerName: 'Btn1_Click' }},
+            {{ id: 'c2', name: 'Btn2', kind: env.VsControlKind.CommandButton, caption: 'B', x: 42, y: 20, width: 60, height: 24, bgColor: '#ece9d8', fgColor: '#000', hrHandlerName: 'Btn2_Click' }},
+          ],
+        }};
+        const designer = env.createEditorDesignerController({{
+          body: mkStubEl(''), textarea: {{ value: '' }}, formDesignerEl: mkStubEl(''),
+          propsContainer: {{ innerHTML: '', querySelector: () => null, querySelectorAll: (s) => s === '.vs6-prop-input' ? [propInput] : [] }},
+          objSelect: null, procSelect: null, logLines: null, posInfo: null, wm: undefined, formModel: nudgeForm,
+          getViewMode: () => env.VsViewMode.FormDesigner, switchViewMode: () => {{}},
+          syncSyntaxView: () => {{}}, setCursorPosition: () => {{}}, persistForm: () => {{}},
+        }});
+        designer.bindPropertiesSheetControls(false);
+        designer.handleDesignerKey({{ key: 'ArrowLeft', ctrlKey: false, metaKey: false, shiftKey: false, preventDefault: () => {{}} }});
+        const groupNudgeSpacingOk = nudgeForm.controls[0].x === 0 && nudgeForm.controls[1].x === 40;
+        designer.handleDesignerKey({{ key: 'ArrowLeft', ctrlKey: false, metaKey: false, shiftKey: false, preventDefault: () => {{}} }});
+        designer.handleDesignerKey({{ key: 'z', ctrlKey: true, metaKey: false, shiftKey: false, preventDefault: () => {{}} }});
+        const undoGroupNudgeOk = nudgeForm.controls[0].x === 2 && nudgeForm.controls[1].x === 42;
+        if (propInput.onfocus) propInput.onfocus();
+        designer.handleDesignerKey({{ key: 'Z', ctrlKey: true, metaKey: false, shiftKey: true, preventDefault: () => {{}} }});
+        const ctrlShiftZRedoAfterFocusOk = nudgeForm.controls[0].x === 0 && nudgeForm.controls[1].x === 40;
+
+        console.log(JSON.stringify({{
+          selCount: env.getSelectedControlIds(fm).length,
+          alignLeftOk,
+          alignTopOk,
+          centerHOk,
+          sameWidthOk,
+          distHOk,
+          distVOk,
+          groupNudgeSpacingOk,
+          undoGroupNudgeOk,
+          ctrlShiftZRedoAfterFocusOk,
+          linkMustacheId: linkMustache ? linkMustache.id : null,
+          linkHandlerId: linkHandler ? linkHandler.id : null,
+          linkBoundaryNull: linkBoundary === null,
+          renamedOk: renamed.includes('{{{{lbl-status}}}}') && renamed.includes('cook BtnGo_Click') && !renamed.includes('{{{{c2}}}}'),
+          acUiHasC1C2: acUi.includes('c1') && acUi.includes('c2'),
+          acStructHasBoth: acStruct.includes('hp') && acStruct.includes('ammo') && acStruct.includes('thrust'),
+          acFuzzyHasUiSetText: acFuzzy.includes('ui_set_text') && JSON.stringify(acFuzzy) === JSON.stringify(acFuzzy2),
+          hlHasUiChipAndTokens: hlUi.includes('ed-ui-link') && hlUi.includes("'s") && hlUi.includes('+_+') && hlUi.includes('~//~ ok'),
+          outlineMemoized: outline1 === outline2 && outline1.structs.includes('Hero') && outline1.structs.includes('Ship'),
+        }}));
+        process.exit(0);
+        """
+        node_res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True, timeout=15.0)
+        self.assertEqual(node_res.returncode, 0, f"Test 29 failed: {node_res.stderr}")
+        out = json.loads(node_res.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["selCount"], 3)
+        self.assertEqual(out["linkMustacheId"], "c2")
+        self.assertEqual(out["linkHandlerId"], "c1")
+        for k in (
+            "alignLeftOk",
+            "alignTopOk",
+            "centerHOk",
+            "sameWidthOk",
+            "distHOk",
+            "distVOk",
+            "linkBoundaryNull",
+            "renamedOk",
+            "acUiHasC1C2",
+            "acStructHasBoth",
+            "acFuzzyHasUiSetText",
+            "hlHasUiChipAndTokens",
+            "outlineMemoized",
+            "groupNudgeSpacingOk",
+            "undoGroupNudgeOk",
+            "ctrlShiftZRedoAfterFocusOk",
+        ):
+            self.assertTrue(out[k], f"HR Studio check {k} failed: {out}")
+
+        menus_src = (repo_root / "boot" / "web_shell" / "apps" / "editor_menus.ts").read_text("utf-8")
+        self.assertIn("#ed-immediate-container", menus_src, "Async REPL result must guard active Immediate tab")
+
 
 if __name__ == "__main__":
     suite = unittest.TestLoader().loadTestsFromTestCase(TestDesktopShellDOM)

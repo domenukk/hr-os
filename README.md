@@ -76,7 +76,7 @@ just gpu-probe && just run-gpu             # VirtIO-GPU (Virgl3D / Venus / 2D / 
 just servo-port-build && just webshell-build && just servo-disk && just run-servo
 ```
 
-*Requires LLVM 18 (`LLVM_SYS_180_PREFIX`), QEMU, OVMF, `grub-efi-amd64-bin`, `exfatprogs`, Node.js `22+`, nightly Rust (`rust-src`, `x86_64`/`aarch64-unknown-none`), and stable Rust (`wasm32-unknown-unknown`, `wasm32-wasip1`).*
+*Requires LLVM 21 (`LLVM_SYS_211_PREFIX`), QEMU, OVMF, `grub-efi-amd64-bin`, `exfatprogs`, Node.js `22+`, nightly Rust (`rust-src`, `x86_64`/`aarch64-unknown-none`), and stable Rust (`wasm32-unknown-unknown`, `wasm32-wasip1`).*
 
 ### Android (AVF / pKVM — No Root)
 

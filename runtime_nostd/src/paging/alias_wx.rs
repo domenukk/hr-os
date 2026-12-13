@@ -323,6 +323,25 @@ static REGISTERED_MMAP_ARENA_START: AtomicU64 = AtomicU64::new(0);
 static REGISTERED_MMAP_ARENA_END: AtomicU64 = AtomicU64::new(0);
 static BOOT_WX_PML4: AtomicU64 = AtomicU64::new(0);
 static BOOT_WX_DATA_START: AtomicU64 = AtomicU64::new(0);
+static GPU_SHM_PHYS_BASE: AtomicU64 = AtomicU64::new(0);
+static GPU_SHM_PHYS_END: AtomicU64 = AtomicU64::new(0);
+
+/// Registers the physical `[base, base + len)` VirtIO-GPU PCI SHM BAR aperture as a strictly
+/// non-executable device-memory region so `W^X` forbids `PROT_EXEC` in O(1) without exhausting
+/// the fixed 64-entry `EXTRA_WX_SLOTS` table on multi-megabyte blob mappings.
+pub(crate) fn register_gpu_shm_phys_range(base: u64, len: u64) {
+    if let Some(end) = base.checked_add(len).filter(|_| base != 0 && len != 0) {
+        GPU_SHM_PHYS_BASE.store(base, Ordering::Release);
+        GPU_SHM_PHYS_END.store(end, Ordering::Release);
+    }
+}
+
+#[inline]
+pub(crate) fn is_gpu_shm_phys(phys: u64) -> bool {
+    let base = GPU_SHM_PHYS_BASE.load(Ordering::Acquire);
+    let end = GPU_SHM_PHYS_END.load(Ordering::Acquire);
+    base != 0 && phys >= base && phys < end
+}
 
 #[inline]
 const fn unpack_wx(word: u32) -> (u16, u16) {
@@ -456,10 +475,15 @@ pub(crate) unsafe fn transition_pte_wx_locked(
     }
     let old_p = old_phys & PHYS_ADDR_MASK;
     let new_p = new_phys & PHYS_ADDR_MASK;
-    let old_track_w = old_writable && !is_direct_identity_slot(va, old_p);
-    let old_track_x = old_exec && !is_direct_identity_slot(va, old_p);
-    let new_track_w = new_writable && !is_direct_identity_slot(va, new_p);
-    let new_track_x = new_exec && !is_direct_identity_slot(va, new_p);
+    let new_is_gpu_shm = is_gpu_shm_phys(new_p);
+    if new_exec && new_is_gpu_shm {
+        return Err(());
+    }
+    let old_is_gpu_shm = is_gpu_shm_phys(old_p);
+    let old_track_w = old_writable && !old_is_gpu_shm && !is_direct_identity_slot(va, old_p);
+    let old_track_x = old_exec && !old_is_gpu_shm && !is_direct_identity_slot(va, old_p);
+    let new_track_w = new_writable && !new_is_gpu_shm && !is_direct_identity_slot(va, new_p);
+    let new_track_x = new_exec && !new_is_gpu_shm && !is_direct_identity_slot(va, new_p);
 
     // Compute post-removal counts on `new_p` before checking mutual exclusion.
     let (cur_nw, cur_nx) = get_frame_wx_counts(new_p);
@@ -563,7 +587,11 @@ pub(crate) unsafe fn release_unmapped_pte_wx_locked(
     was_exec: bool,
 ) -> bool {
     let aligned = phys & PHYS_ADDR_MASK;
-    if aligned == 0 || is_direct_identity_slot(va, aligned) || (!was_writable && !was_exec) {
+    if aligned == 0
+        || is_gpu_shm_phys(aligned)
+        || is_direct_identity_slot(va, aligned)
+        || (!was_writable && !was_exec)
+    {
         return false;
     }
     let (w, x) = get_frame_wx_counts(aligned);

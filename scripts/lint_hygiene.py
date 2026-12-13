@@ -138,6 +138,7 @@ CRATE_SRC_ROOTS = (
     "runtime_nostd/src",
     "libc_stubs/src",
     "libhr_user/src",
+    "boot/flm_port/src",
     "boot/servo_port/src",
     "boot/servo_port/hr_std/src",
     "boot/servo_port/shims/fontsan_dummy/src",
@@ -878,26 +879,49 @@ def collect_standalone_port_rust_files(repo_root: str) -> list[str]:
 
 
 def audit_standalone_port_rustfmt(repo_root: str, check: bool = True) -> list[str]:
-  """Run rustfmt (default --check) on standalone non-workspace Rust sources (boot/servo_*.rs and boot/servo_port/)."""
+  """Run rustfmt (default --check) on standalone non-workspace Rust sources (boot/servo_*.rs, boot/servo_port/, and boot/flm_port/)."""
   errors: list[str] = []
   if not shutil.which("rustfmt"):
     return errors
   rs_files = collect_standalone_port_rust_files(repo_root)
-  if not rs_files:
-    return errors
-  cmd = ["rustfmt", *(["--check"] if check else []), "--edition", "2021", *rs_files]
-  res = subprocess.run(
-      cmd,
-      cwd=repo_root,
-      capture_output=True,
-      text=True,
-      check=False,
-  )
-  if res.returncode != 0:
-    detail = (res.stderr or res.stdout).strip().splitlines()
-    preview = " | ".join(detail[:6])
-    mode = "rustfmt --check" if check else "rustfmt"
-    errors.append(f"{mode} failed on boot/servo_*.rs or boot/servo_port/: {preview}")
+  if rs_files:
+    cmd = ["rustfmt", *(["--check"] if check else []), "--edition", "2021", *rs_files]
+    res = subprocess.run(
+        cmd,
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+      detail = (res.stderr or res.stdout).strip().splitlines()
+      preview = " | ".join(detail[:6])
+      mode = "rustfmt --check" if check else "rustfmt"
+      errors.append(f"{mode} failed on boot/servo_*.rs or boot/servo_port/: {preview}")
+  flm_dir = os.path.join(repo_root, "boot", "flm_port")
+  flm_files: list[str] = []
+  if os.path.isdir(flm_dir) and not os.path.islink(flm_dir):
+    for dp, dirnames, fns in os.walk(flm_dir):
+      dirnames[:] = [d for d in sorted(dirnames) if d not in SKIP_DIRS]
+      for fn in sorted(fns):
+        if fn.endswith(".rs"):
+          fp = os.path.join(dp, fn)
+          if not os.path.islink(fp):
+            flm_files.append(os.path.relpath(fp, repo_root))
+  if flm_files:
+    cmd_flm = ["rustfmt", *(["--check"] if check else []), "--edition", "2024", *flm_files]
+    res_flm = subprocess.run(
+        cmd_flm,
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res_flm.returncode != 0:
+      detail = (res_flm.stderr or res_flm.stdout).strip().splitlines()
+      preview = " | ".join(detail[:6])
+      mode = "rustfmt --check" if check else "rustfmt"
+      errors.append(f"{mode} failed on boot/flm_port/: {preview}")
   return errors
 
 

@@ -696,7 +696,8 @@ pub unsafe extern "C" fn inflate(strm: *mut u8, flush: i32) -> i32 {
             TINFLStatus::Failed
             | TINFLStatus::FailedCannotMakeProgress
             | TINFLStatus::Adler32Mismatch
-            | TINFLStatus::BadParam => break,
+            | TINFLStatus::BadParam
+            | _ => break,
         }
     }
 
@@ -752,6 +753,7 @@ pub unsafe extern "C" fn inflate(strm: *mut u8, flush: i32) -> i32 {
         | TINFLStatus::FailedCannotMakeProgress
         | TINFLStatus::Adler32Mismatch => Z_DATA_ERROR,
         TINFLStatus::BadParam => Z_STREAM_ERROR,
+        _ => Z_DATA_ERROR,
     }
 }
 

@@ -9,8 +9,9 @@ use libhr_common::{
         VirtioGpuCtxDestroy, VirtioGpuCtxResource, VirtioGpuCursorPos, VirtioGpuGetCapset,
         VirtioGpuGetCapsetInfo, VirtioGpuMemEntry, VirtioGpuRect, VirtioGpuResourceAttachBacking,
         VirtioGpuResourceCreate2d, VirtioGpuResourceCreate3d, VirtioGpuResourceCreateBlob,
-        VirtioGpuResourceDetachBacking, VirtioGpuResourceFlush, VirtioGpuResourceUnref,
-        VirtioGpuRespCapsetInfo, VirtioGpuRespDisplayInfo, VirtioGpuSetScanout,
+        VirtioGpuResourceDetachBacking, VirtioGpuResourceFlush, VirtioGpuResourceMapBlob,
+        VirtioGpuResourceUnmapBlob, VirtioGpuResourceUnref, VirtioGpuRespCapsetInfo,
+        VirtioGpuRespDisplayInfo, VirtioGpuRespMapInfo, VirtioGpuSetScanout,
         VirtioGpuTransferHost3d, VirtioGpuTransferToHost2d, VirtioGpuUpdateCursor,
         MAX_RING3_GPU_CAPSET_BYTES, PIPE_CLEAR_COLOR0, PIPE_MASK_RGBA, VIRGL_CCMD_BIND_OBJECT,
         VIRGL_CCMD_BIND_SHADER, VIRGL_CCMD_BLIT, VIRGL_CCMD_CLEAR, VIRGL_CCMD_CREATE_OBJECT,
@@ -24,12 +25,14 @@ use libhr_common::{
         VIRTIO_GPU_CMD_MOVE_CURSOR, VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING,
         VIRTIO_GPU_CMD_RESOURCE_CREATE_2D, VIRTIO_GPU_CMD_RESOURCE_CREATE_3D,
         VIRTIO_GPU_CMD_RESOURCE_CREATE_BLOB, VIRTIO_GPU_CMD_RESOURCE_DETACH_BACKING,
-        VIRTIO_GPU_CMD_RESOURCE_FLUSH, VIRTIO_GPU_CMD_RESOURCE_UNREF, VIRTIO_GPU_CMD_SET_SCANOUT,
-        VIRTIO_GPU_CMD_SUBMIT_3D, VIRTIO_GPU_CMD_TRANSFER_FROM_HOST_3D,
+        VIRTIO_GPU_CMD_RESOURCE_FLUSH, VIRTIO_GPU_CMD_RESOURCE_MAP_BLOB,
+        VIRTIO_GPU_CMD_RESOURCE_UNMAP_BLOB, VIRTIO_GPU_CMD_RESOURCE_UNREF,
+        VIRTIO_GPU_CMD_SET_SCANOUT, VIRTIO_GPU_CMD_SUBMIT_3D, VIRTIO_GPU_CMD_TRANSFER_FROM_HOST_3D,
         VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D, VIRTIO_GPU_CMD_TRANSFER_TO_HOST_3D,
         VIRTIO_GPU_CMD_UPDATE_CURSOR, VIRTIO_GPU_CONTEXT_INIT_CAPSET_ID_MASK,
         VIRTIO_GPU_QUEUE_CONTROL, VIRTIO_GPU_QUEUE_CURSOR, VIRTIO_GPU_RESP_OK_CAPSET,
-        VIRTIO_GPU_RESP_OK_CAPSET_INFO, VIRTIO_GPU_RESP_OK_DISPLAY_INFO, VIRTIO_GPU_RESP_OK_NODATA,
+        VIRTIO_GPU_RESP_OK_CAPSET_INFO, VIRTIO_GPU_RESP_OK_DISPLAY_INFO,
+        VIRTIO_GPU_RESP_OK_MAP_INFO, VIRTIO_GPU_RESP_OK_NODATA,
     },
     syscall::{EINVAL, EIO, ENOMEM},
 };
@@ -412,6 +415,48 @@ pub(crate) fn resource_create_blob(
         transport.submit_chain(VIRTIO_GPU_QUEUE_CONTROL, &segs)?;
     }
     map_gpu_resp_error(resp.cmd_type, VIRTIO_GPU_RESP_OK_NODATA)
+}
+
+pub(crate) fn resource_map_blob(
+    transport: &mut dyn VirtioTransport,
+    ctx_id: u32,
+    resource_id: u32,
+    shm_offset: u64,
+) -> Result<u32, i64> {
+    let hdr = if ctx_id != 0 {
+        VirtioGpuCtrlHdr::with_ctx(VIRTIO_GPU_CMD_RESOURCE_MAP_BLOB, ctx_id)
+    } else {
+        VirtioGpuCtrlHdr::new(VIRTIO_GPU_CMD_RESOURCE_MAP_BLOB)
+    };
+    let req = VirtioGpuResourceMapBlob {
+        hdr,
+        resource_id,
+        padding: 0,
+        offset: shm_offset,
+    };
+    let mut resp = VirtioGpuRespMapInfo::default();
+    let segs = [struct_seg_ro(&req), struct_seg_rw(&mut resp)];
+    let _written = transport.submit_chain(VIRTIO_GPU_QUEUE_CONTROL, &segs)?;
+    map_gpu_resp_error(resp.hdr.cmd_type, VIRTIO_GPU_RESP_OK_MAP_INFO)?;
+    Ok(resp.map_info)
+}
+
+pub(crate) fn resource_unmap_blob(
+    transport: &mut dyn VirtioTransport,
+    ctx_id: u32,
+    resource_id: u32,
+) -> Result<(), i64> {
+    let hdr = if ctx_id != 0 {
+        VirtioGpuCtrlHdr::with_ctx(VIRTIO_GPU_CMD_RESOURCE_UNMAP_BLOB, ctx_id)
+    } else {
+        VirtioGpuCtrlHdr::new(VIRTIO_GPU_CMD_RESOURCE_UNMAP_BLOB)
+    };
+    let req = VirtioGpuResourceUnmapBlob {
+        hdr,
+        resource_id,
+        padding: 0,
+    };
+    send_nodata(transport, &req)
 }
 
 #[derive(Debug, Clone, Copy)]

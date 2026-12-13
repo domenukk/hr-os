@@ -47,6 +47,7 @@ struct MockVirtioGpu {
     last_submit_payload: Vec<u8>,
     last_attached_backing: Option<(u32, u64, u32)>,
     simulate_triangle_readback: bool,
+    shm: Option<(u64, u64)>,
 }
 
 impl MockVirtioGpu {
@@ -67,6 +68,7 @@ impl MockVirtioGpu {
             last_submit_payload: Vec::new(),
             last_attached_backing: None,
             simulate_triangle_readback: true,
+            shm: None,
         }
     }
 }
@@ -85,7 +87,7 @@ impl VirtioTransport for MockVirtioGpu {
     }
 
     fn shm_region(&self) -> Option<(u64, u64)> {
-        None
+        self.shm
     }
 
     fn submit_chain(&mut self, queue_idx: u16, segments: &[DmaSegment]) -> Result<u32, i64> {
@@ -196,6 +198,19 @@ impl VirtioTransport for MockVirtioGpu {
                 let resp = unsafe { &mut *(resp_seg.phys_addr as usize as *mut VirtioGpuCtrlHdr) };
                 resp.cmd_type = VIRTIO_GPU_RESP_OK_CAPSET;
                 Ok((size_of::<VirtioGpuCtrlHdr>() + 16) as u32)
+            }
+            libhr_common::gpu::VIRTIO_GPU_CMD_RESOURCE_MAP_BLOB => {
+                assert_eq!(
+                    segments[0].len as usize,
+                    size_of::<libhr_common::gpu::VirtioGpuResourceMapBlob>()
+                );
+                let resp = unsafe {
+                    &mut *(resp_seg.phys_addr as usize
+                        as *mut libhr_common::gpu::VirtioGpuRespMapInfo)
+                };
+                resp.hdr.cmd_type = libhr_common::gpu::VIRTIO_GPU_RESP_OK_MAP_INFO;
+                resp.map_info = libhr_common::gpu::VIRTIO_GPU_MAP_CACHE_CACHED;
+                Ok(size_of::<libhr_common::gpu::VirtioGpuRespMapInfo>() as u32)
             }
             _ => {
                 let resp = unsafe { &mut *(resp_seg.phys_addr as usize as *mut VirtioGpuCtrlHdr) };
@@ -553,4 +568,122 @@ fn test_page_flip_rejects_non_2d_rebinds_scanout0_on_destroy_and_validates_blob_
         .filter(|&&c| c == VIRTIO_GPU_CMD_SET_SCANOUT)
         .count();
     assert_eq!(set_scanout_after, set_scanout_before + 1);
+}
+
+#[test]
+fn test_map_unmap_blob_shm_isolation_and_teardown() {
+    use super::blob_map::{exec_map_blob, exec_unmap_blob};
+    use libhr_common::{
+        gpu::{
+            Ring3GpuMapBlobReq, Ring3GpuUnmapBlobReq, GPU_RESOURCE_KIND_BLOB,
+            VIRTIO_GPU_CMD_RESOURCE_MAP_BLOB, VIRTIO_GPU_CMD_RESOURCE_UNMAP_BLOB,
+            VIRTIO_GPU_MAP_CACHE_CACHED,
+        },
+        syscall::EBUSY,
+    };
+
+    let mut mock = MockVirtioGpu::new(
+        VIRTIO_GPU_F_VIRGL | VIRTIO_GPU_F_CONTEXT_INIT | VIRTIO_GPU_F_RESOURCE_BLOB,
+        alloc::vec![(VIRTIO_GPU_CAPSET_VENUS, 1, 64)],
+        1280,
+        720,
+    );
+    mock.shm = Some((0xE00_0000_0000, 64 * 1024));
+    let mut mgr = VirtioGpuManager::init_with_scanouts(mock, 0xBF00_0000, 0xBF80_0000).unwrap();
+
+    let blob_a = mgr.clients.alloc_resource_id().unwrap();
+    mgr.clients.insert_resource(GpuResourceEntry {
+        res_id: blob_a,
+        owner_pid: 42,
+        attached_ctx_id: Some(16),
+        kind: GPU_RESOURCE_KIND_BLOB,
+        width: 1,
+        height: 1,
+        depth: 1,
+        byte_len: 8192,
+        has_backing: false,
+        pinned_frames: Vec::new(),
+    });
+
+    let mut map_req = Ring3GpuMapBlobReq {
+        resource_id: blob_a,
+        ..Default::default()
+    };
+    assert_eq!(
+        unsafe { exec_map_blob(&mut mgr, 42, 0, &mut map_req) },
+        Ok(())
+    );
+    assert_eq!(map_req.out_user_va, 0xE00_0000_0000);
+    assert_eq!(map_req.out_byte_len, 8192);
+    assert_eq!(map_req.out_map_info, VIRTIO_GPU_MAP_CACHE_CACHED);
+
+    // Double-map is rejected with -EBUSY, and foreign PID unmap is rejected with -EACCES.
+    assert_eq!(
+        unsafe { exec_map_blob(&mut mgr, 42, 0, &mut map_req) },
+        Err(-EBUSY)
+    );
+    assert_eq!(
+        exec_unmap_blob(
+            &mut mgr,
+            99,
+            Ring3GpuUnmapBlobReq {
+                resource_id: blob_a,
+                reserved: 0,
+            }
+        ),
+        Err(-EACCES)
+    );
+
+    // Second blob allocates disjoint SHM offset (+0x2000).
+    let blob_b = mgr.clients.alloc_resource_id().unwrap();
+    mgr.clients.insert_resource(GpuResourceEntry {
+        res_id: blob_b,
+        owner_pid: 42,
+        attached_ctx_id: Some(16),
+        kind: GPU_RESOURCE_KIND_BLOB,
+        width: 1,
+        height: 1,
+        depth: 1,
+        byte_len: 4096,
+        has_backing: false,
+        pinned_frames: Vec::new(),
+    });
+    let mut map_b = Ring3GpuMapBlobReq {
+        resource_id: blob_b,
+        ..Default::default()
+    };
+    assert_eq!(
+        unsafe { exec_map_blob(&mut mgr, 42, 0, &mut map_b) },
+        Ok(())
+    );
+    assert_eq!(map_b.out_user_va, 0xE00_0000_2000);
+
+    // Explicit unmap on blob_a and automatic unmap on cleanup_pid(42) for blob_b.
+    assert_eq!(
+        exec_unmap_blob(
+            &mut mgr,
+            42,
+            Ring3GpuUnmapBlobReq {
+                resource_id: blob_a,
+                reserved: 0,
+            }
+        ),
+        Ok(())
+    );
+    mgr.cleanup_pid(42);
+    assert!(mgr.shm_tracker.active.is_empty());
+    let map_count = mgr
+        .transport
+        .cmds_seen
+        .iter()
+        .filter(|&&c| c == VIRTIO_GPU_CMD_RESOURCE_MAP_BLOB)
+        .count();
+    let unmap_count = mgr
+        .transport
+        .cmds_seen
+        .iter()
+        .filter(|&&c| c == VIRTIO_GPU_CMD_RESOURCE_UNMAP_BLOB)
+        .count();
+    assert_eq!(map_count, 2);
+    assert_eq!(unmap_count, 2);
 }

@@ -674,6 +674,9 @@ mod servo_http_nav_glue {
         buf_ptr: *mut u8,
         buf_cap: usize,
     ) -> usize {
+        if let Some(n) = crate::flm_routes::dispatch(method, full_url, body, buf_ptr, buf_cap) {
+            return n;
+        }
         extern "C" {
             fn hr_http_request(
                 method_ptr: *const u8,

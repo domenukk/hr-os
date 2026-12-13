@@ -83,6 +83,21 @@ function isJitSuiteNavigationUrl(url: string): boolean {
   return JIT_BENCHMARK_SUITE_PATH_RE.test(url);
 }
 
+function extractHtmlTitle(docHtml: string): string {
+  const match = docHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (!match) return '';
+  return match[1]
+    .replace(/<[^>]*>/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&bull;|&#8226;/gi, '•')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .trim();
+}
+
 export function bindBrowserControls(winEl: HTMLElement): void {
   if (BOUND_DOM_ELEMENTS.has(winEl)) return;
   BOUND_DOM_ELEMENTS.add(winEl);
@@ -567,16 +582,16 @@ export function bindBrowserControls(winEl: HTMLElement): void {
 
       const hostBrowser = isHostHttpBrowser();
       const hostOrigin = hostBrowser ? window.location.origin : 'http://127.0.0.1:18080';
-      const fetchUrls = !liveGateway && staticBundledUrl ? [staticBundledUrl] : [targetUrl];
-      if (liveGateway && targetUrl.includes('10.0.2.2:18080')) {
-        if (hostBrowser) {
-          fetchUrls.unshift(targetUrl.replace('http://10.0.2.2:18080', hostOrigin));
-          if (staticBundledUrl) fetchUrls.push(staticBundledUrl);
-          fetchUrls.push(targetUrl.replace('http://10.0.2.2:18080', 'http://127.0.0.1:18080'));
-        } else {
-          fetchUrls.push(targetUrl.replace('http://10.0.2.2:18080', 'http://127.0.0.1:18080'));
-        }
-      }
+      const isGatewayUrl = targetUrl.includes('10.0.2.2:18080');
+      const localHostUrl = isGatewayUrl ? targetUrl.replace('http://10.0.2.2:18080', 'http://127.0.0.1:18080') : '';
+      const hostOriginUrl = isGatewayUrl ? targetUrl.replace('http://10.0.2.2:18080', hostOrigin) : '';
+      const fetchUrls = !liveGateway && staticBundledUrl
+        ? [staticBundledUrl]
+        : hostBrowser && isGatewayUrl
+          ? (staticBundledUrl && hostOrigin !== 'http://127.0.0.1:18080' && hostOrigin !== 'http://localhost:18080'
+              ? [staticBundledUrl, hostOriginUrl, localHostUrl]
+              : [hostOriginUrl, ...(staticBundledUrl ? [staticBundledUrl] : []), ...(hostOriginUrl !== localHostUrl ? [localHostUrl] : [])])
+          : isGatewayUrl ? [targetUrl, localHostUrl] : [targetUrl];
 
       if (fetchUrls.some(u => isPrivilegedHostApiUrl(u, currentNavUrl))) {
         handleFetchError(new Error('Blocked privileged host API endpoint in CosmoBrowse'));
@@ -631,17 +646,7 @@ export function bindBrowserControls(winEl: HTMLElement): void {
             cancelPendingFetch();
             const effectiveUrl = resolvedNavUrl;
             currentNavUrl = effectiveUrl;
-            const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-            const rawExtractedTitle = titleMatch
-              ? titleMatch[1]
-                  .replace(/<[^>]*>/g, '')
-                  .replace(/\s+/g, ' ')
-                  .replace(/&amp;/gi, '&')
-                  .replace(/&bull;|&#8226;/gi, '•')
-                  .replace(/&quot;/gi, '"')
-                  .replace(/&#39;|&apos;/gi, "'")
-                  .trim()
-              : '';
+            const rawExtractedTitle = extractHtmlTitle(html);
             const simpleName = deriveBrowserTabTitle(effectiveUrl, rawExtractedTitle);
             const isTrustedBuiltinLocalTestUrl = TRUSTED_BUILTIN_LOCAL_TEST_URL_RE.test(effectiveUrl);
             const commitLoadedPage = (extStyleTag: string): void => {
@@ -678,9 +683,7 @@ export function bindBrowserControls(winEl: HTMLElement): void {
                   if (kernHtml !== null && kernHtml.length > 0) {
                     fetched = true;
                     cancelPendingFetch();
-                    const tMatch = kernHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-                    const exTitle = tMatch ? tMatch[1].replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim() : '';
-                    const sName = deriveBrowserTabTitle(targetUrl, exTitle);
+                    const sName = deriveBrowserTabTitle(targetUrl, extractHtmlTitle(kernHtml));
                     const trustedLocal = TRUSTED_BUILTIN_LOCAL_TEST_URL_RE.test(targetUrl);
                     cachePage(targetUrl, kernHtml, sName, trustedLocal);
                     syncActiveTabAndBookmarks(targetUrl, sName);
@@ -710,9 +713,7 @@ export function bindBrowserControls(winEl: HTMLElement): void {
         const readRes = HR_HOST_SDK.fs.readFile(normalizedPath);
         const localDoc = typeof readRes === 'string' ? readRes : EXFAT_SERVICE.readFile(normalizedPath);
         const renderLocalFileHtml = (content: string): void => {
-          const titleMatch = content.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-          const extractedTitle = titleMatch ? titleMatch[1].replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim() : '';
-          const resolvedTitle = deriveBrowserTabTitle(targetUrl, extractedTitle);
+          const resolvedTitle = deriveBrowserTabTitle(targetUrl, extractHtmlTitle(content));
           cachePage(targetUrl, content, resolvedTitle, false);
           syncActiveTabAndBookmarks(targetUrl, resolvedTitle);
           setPageContent(content, false);

@@ -22,11 +22,9 @@ WASM_PATH = resolve_hr_frontend_wasm(REPO_ROOT)
 DESKTOP_HTML_PATH = BOOT_DIR / "desktop_shell.html"
 
 CORE_COMPILER_MODULES: list[str] = [
-    "boot/web_shell/core/types.ts",
-    "boot/web_shell/core/surface.ts",
-    "boot/web_shell/ui/icons.ts",
-    "boot/web_shell/core/vfs.ts",
-    "boot/web_shell/core/exfat_service.ts",
+    "boot/web_shell/core/types.ts", "boot/web_shell/core/surface.ts",
+    "boot/web_shell/ui/icons.ts", "boot/web_shell/ui/vs6_icons.ts",
+    "boot/web_shell/core/vfs.ts", "boot/web_shell/core/exfat_service.ts",
     "boot/web_shell/core/wasi_preview1.ts",
     "boot/web_shell/core/hr_host_wasi.ts",
     "boot/web_shell/core/hr_host_sdk.ts",
@@ -73,6 +71,7 @@ FULL_SHELL_TEST_MODULES: list[str] = [
     "boot/web_shell/apps/editor_autocomplete.ts",
     "boot/web_shell/apps/editor_designer.ts",
     "boot/web_shell/apps/editor_disk_dialog.ts",
+    "boot/web_shell/apps/editor_new_project.ts",
     "boot/web_shell/apps/editor_menus.ts",
     "boot/web_shell/apps/editor.ts",
     "boot/web_shell/apps/explorer_views.ts",
@@ -1042,6 +1041,156 @@ class TestIdeAndShellUx(unittest.TestCase):
         self.assertIs(res["edConsoleLight"], True)
         self.assertIs(res["localsLight"], True)
         self.assertIs(res["replLight"], True)
+
+    def test_10_new_project_form_ssot_and_custom_hr_freedom(self) -> None:
+        res = run_node_ts_harness(
+            FULL_SHELL_TEST_MODULES,
+            r"""
+            global.window = {
+              location: { protocol: 'http:', origin: 'http://127.0.0.1:18080', hostname: '127.0.0.1' },
+              addEventListener: () => {},
+              removeEventListener: () => {},
+            };
+            global.document = {
+              getElementById: () => null,
+              querySelector: () => null,
+              querySelectorAll: () => [],
+              addEventListener: () => {},
+              removeEventListener: () => {},
+            };
+            global.btoa = (s) => Buffer.from(s, 'binary').toString('base64');
+            global.atob = (s) => Buffer.from(s, 'base64').toString('binary');
+            global.fetch = () => Promise.resolve({
+              ok: true,
+              arrayBuffer: () => {
+                const buf = fs.readFileSync(process.env.HROS_TEST_HR_FRONTEND_WASM || '../hr-lang/hr-frontend/target/wasm32-unknown-unknown/release/hr_frontend.wasm');
+                return Promise.resolve(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+              },
+            });
+            (async () => {
+              const fn = new Function(jsCode + `
+                return (async () => {
+                  await HR_WASM_BACKEND.ensureRustCompilerLoaded();
+                  const formProj = createNewHrProjectScaffold('HR-Code 6.0', {
+                    kind: HrNewProjectKind.BlankForm,
+                    projectName: 'Score Board',
+                    readFile: () => null,
+                  });
+                  const parsedBlank = parseFrmToFormModel(formProj.frmContent || '');
+
+                  const scriptProj = createNewHrProjectScaffold('HR-Code 6.0', {
+                    kind: HrNewProjectKind.BlankScript,
+                    projectName: 'math_demo',
+                    readFile: () => null,
+                  });
+                  const scriptComp = HrCompiler.compile(scriptProj.hrContent);
+
+                  const webProj = createNewHrProjectScaffold('HR-Code 6.0', {
+                    kind: HrNewProjectKind.CustomWebApp,
+                    projectName: 'widget_box',
+                    readFile: () => null,
+                  });
+                  const webComp = HrCompiler.compile(webProj.hrContent);
+
+                  // Edit the blank form model, persist to its own .frm path (NOT Form1.frm), and compile!
+                  parsedBlank.title = 'Score Board Live';
+                  parsedBlank.bgColor = '#f0f9ff';
+                  parsedBlank.controls.push(
+                    {
+                      id: 'score-lbl', name: 'lblScore', kind: VsControlKind.Label,
+                      caption: '0', x: 16, y: 12, width: 120, height: 24,
+                      bgColor: '#f0f9ff', fgColor: '#003c74', hrHandlerName: 'lblScore_Click',
+                    },
+                    {
+                      id: 'score-bar', name: 'prgScore', kind: VsControlKind.ProgressBar,
+                      caption: '25%', x: 16, y: 44, width: 200, height: 20,
+                      bgColor: '#ffffff', fgColor: '#16a34a', hrHandlerName: 'prgScore_Click',
+                    },
+                    {
+                      id: 'diff-combo', name: 'cmbDiff', kind: VsControlKind.ComboBox,
+                      caption: 'Easy, Normal, Hard', x: 16, y: 74, width: 140, height: 24,
+                      bgColor: '#ffffff', fgColor: '#0f172a', hrHandlerName: 'cmbDiff_Click',
+                    },
+                    {
+                      id: 'btn-add', name: 'cmdAdd', kind: VsControlKind.CommandButton,
+                      caption: 'Add +25', x: 16, y: 108, width: 110, height: 28,
+                      bgColor: '#dbeafe', fgColor: '#003c74', hrHandlerName: 'AddScore_Click',
+                    },
+                    {
+                      id: 'tick-timer', name: 'tmrTick', kind: VsControlKind.Timer,
+                      caption: '500', x: 240, y: 12, width: 28, height: 28,
+                      bgColor: '#ece9d8', fgColor: '#0f172a', hrHandlerName: 'OnTick_Timer',
+                    }
+                  );
+                  VFS_INSTANCE.writeFile(formProj.frmPath, serializeFormModelToFrm(parsedBlank, 'Form1'));
+                  const customFormHr = formProj.hrContent + [
+                    '',
+                    'jk pts ~> 0 >_<',
+                    'cook AddScore_Click |$_$ sender| ~> d-_-b {uwu}',
+                    '  pts ~> pts +_+ 25 >_<',
+                    '  ui_set_text {{score-lbl}} / pts // >_<',
+                    '  ui_set_text {{score-bar}} / pts // >_<',
+                    '  ngl {{Scored!}} >_<',
+                    '  cooked pts >_<',
+                    '{owo}',
+                  ].join('\\n');
+                  const formComp = HrCompiler.compile(customFormHr);
+
+                  // Execute compiled WASM with real host callbacks (ui_set_text + onPrint)
+                  const uiEvents = [];
+                  const prints = [];
+                  const wasmInst = HR_WASM_BACKEND.instantiatePrebuiltWasm(
+                    formComp.package.wasmBase64,
+                    (id, val) => uiEvents.push([id, val]),
+                    undefined,
+                    { onPrint: (t) => prints.push(t) }
+                  );
+                  const r1 = wasmInst.invokeHandler('AddScore_Click', 1);
+                  const r2 = wasmInst.invokeHandler('AddScore_Click', 1);
+
+                  return {
+                    formPath: formProj.frmPath,
+                    blankControlCount: parseFrmToFormModel(formProj.frmContent || '').controls.length,
+                    blankHasCounterCruft: formProj.hrContent.includes('state_count') || formProj.hrContent.includes('CommandInc_Click'),
+                    scriptDefaultsToDesigner: shouldDefaultToFormDesigner(scriptProj.hrPath, scriptProj.hrContent),
+                    webDefaultsToDesigner: shouldDefaultToFormDesigner(webProj.hrPath, webProj.hrContent),
+                    formDefaultsToDesigner: shouldDefaultToFormDesigner(formProj.hrPath, formProj.hrContent),
+                    scriptCompOk: scriptComp.success && Boolean(scriptComp.package?.isStandaloneWasm),
+                    webCompOk: webComp.success && (webComp.package?.wasmBytes || 0) > 8,
+                    formCompOk: formComp.success,
+                    hasComboOptions: (formComp.package?.htmlTemplate || '').includes('<option value="Hard">Hard</option>'),
+                    hasProgressBar: (formComp.package?.htmlTemplate || '').includes('data-hr-kind="progress"'),
+                    hasTimerInterval: (formComp.package?.htmlTemplate || '').includes('data-interval="500"'),
+                    hasCustomBg: (formComp.package?.htmlTemplate || '').includes('#f0f9ff'),
+                    hasNoHardcodedCounterJs: !(formComp.package?.clientScript || '').includes('counter_state.json') && !(formComp.package?.clientScript || '').includes('count-val'),
+                    wasmSeq: [r1, r2],
+                    uiEvents,
+                    prints,
+                  };
+                })();
+              `);
+              console.log(JSON.stringify(await fn()));
+              process.exit(0);
+            })().catch(e => { console.error(e); process.exit(1); });
+            """,
+        )
+        self.assertEqual(res["formPath"], "/mnt/exfat/score_board.frm")
+        self.assertEqual(res["blankControlCount"], 0)
+        self.assertIs(res["blankHasCounterCruft"], False)
+        self.assertIs(res["scriptDefaultsToDesigner"], False)
+        self.assertIs(res["webDefaultsToDesigner"], False)
+        self.assertIs(res["formDefaultsToDesigner"], True)
+        self.assertIs(res["scriptCompOk"], True)
+        self.assertIs(res["webCompOk"], True)
+        self.assertIs(res["formCompOk"], True)
+        self.assertIs(res["hasComboOptions"], True)
+        self.assertIs(res["hasProgressBar"], True)
+        self.assertIs(res["hasTimerInterval"], True)
+        self.assertIs(res["hasCustomBg"], True)
+        self.assertIs(res["hasNoHardcodedCounterJs"], True)
+        self.assertEqual(res["wasmSeq"], [25, 50])
+        self.assertEqual(res["uiEvents"], [["score-lbl", 25], ["score-bar", 25], ["score-lbl", 50], ["score-bar", 50]])
+        self.assertEqual(res["prints"], ["Scored!", "Scored!"])
 
 
 if __name__ == "__main__":

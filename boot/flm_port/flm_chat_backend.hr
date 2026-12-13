@@ -1,0 +1,8 @@
+~//~ HR-Chat canonical HR-Lang backend helpers (shared across native hr-lang & browser hr-wasm)
+cook hr_chat_ping |d-_-b a, d-_-b b| ~> d-_-b {uwu}
+    cooked a +_+ b +_+ 1 >_<
+{owo}
+
+cook hr_chat_bump_turn |d-_-b current, d-_-b delta| ~> d-_-b {uwu}
+    cooked current +_+ delta >_<
+{owo}

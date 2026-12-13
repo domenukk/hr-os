@@ -453,63 +453,90 @@ cook eval_enemy_texel |d-_-b u, d-_-b v, d-_-b kind, d-_-b state, d-_-b anim| ~>
     cooked shade_rgba r / g / b / lum // >_<
 {owo}
 
-~//~ Detailed 32x32 pickup texel (`u`, `v` in 0..31) with crisp outlines & emissive accents
+~//~ Detailed 32x32 pickup texel (`u`, `v` in 0..31) with sculpted bevels, handles & emissive accents
 cook eval_pickup_texel |d-_-b u, d-_-b v, d-_-b kind| ~> d-_-b {uwu}
     fr d-_-b du ~> iabs (u -_- 16) // >_<
-    fr d-_-b sh ~> clamp (270 -_- (iabs (u -_- 12) // *_* 10) -_- (v *_* 3)) / 118 / 290 // >_<
-    vibe (is_eq kind / IT_MEDKIT //) </3 0 &&> u <=/3 5 &&> u <=3 26 &&> v <=/3 12 &&> v <=3 28 {uwu}
-        vibe (is_eq u / 5 //) </3 0 ||> (is_eq u / 26 //) </3 0 ||> (is_eq v / 12 //) </3 0 ||> (is_eq v / 28 //) </3 0 {uwu}
-            cooked pack_rgba 16 / 22 / 30 // >_<
+    fr d-_-b sh ~> clamp (278 -_- (iabs (u -_- 11) // *_* 10) -_- (v *_* 3)) / 118 / 298 // >_<
+    vibe (is_eq kind / IT_MEDKIT //) </3 0 {uwu}
+        ~//~ Carrying handle arc above trauma case (v 7..11)
+        vibe v <=/3 7 &&> v <=3 11 &&> du <=/3 3 &&> du <=3 7 &&> ((is_eq v / 7 //) </3 0 ||> (is_eq du / 7 //) </3 0) {uwu}
+            cooked pack_rgba 68 / 78 / 92 // >_<
         {owo}
-        vibe (du <=3 2 &&> v <=/3 15 &&> v <=3 25) ||> (du <=3 5 &&> v <=/3 18 &&> v <=3 22) {uwu}
-            cooked pack_emissive 232 / 36 / 40 // >_<
+        vibe u <=/3 4 &&> u <=3 27 &&> v <=/3 11 &&> v <=3 28 {uwu}
+            vibe (is_eq u / 4 //) </3 0 ||> (is_eq u / 27 //) </3 0 ||> (is_eq v / 11 //) </3 0 ||> (is_eq v / 28 //) </3 0 {uwu}
+                cooked pack_rgba 14 / 20 / 28 // >_<
+            {owo}
+            vibe (is_eq v / 12 //) </3 0 ||> (is_eq u / 5 //) </3 0 {uwu}
+                cooked pack_rgba 250 / 252 / 255 // >_<
+            {owo}
+            vibe (is_eq v / 13 //) </3 0 &&> ((u <=/3 8 &&> u <=3 10) ||> (u <=/3 21 &&> u <=3 23)) {uwu}
+                cooked pack_rgba 96 / 108 / 124 // >_<
+            {owo}
+            vibe (du <=3 2 &&> v <=/3 15 &&> v <=3 25) ||> (du <=3 5 &&> v <=/3 18 &&> v <=3 22) {uwu}
+                cooked pack_emissive 238 / 34 / 38 // >_<
+            {owo}
+            cooked shade_rgba 228 / 236 / 246 / sh // >_<
         {owo}
-        cooked shade_rgba 232 / 240 / 248 / sh // >_<
     {owo}
-    vibe (is_eq kind / IT_SHELLS //) </3 0 &&> u <=/3 6 &&> u <=3 25 &&> v <=/3 16 &&> v <=3 28 {uwu}
-        vibe (is_eq u / 6 //) </3 0 ||> (is_eq u / 25 //) </3 0 ||> (is_eq v / 16 //) </3 0 ||> (is_eq v / 28 //) </3 0 {uwu}
+    vibe (is_eq kind / IT_SHELLS //) </3 0 &&> u <=/3 5 &&> u <=3 26 &&> v <=/3 14 &&> v <=3 28 {uwu}
+        vibe (is_eq u / 5 //) </3 0 ||> (is_eq u / 26 //) </3 0 ||> (is_eq v / 14 //) </3 0 ||> (is_eq v / 28 //) </3 0 {uwu}
             cooked pack_rgba 16 / 12 / 10 // >_<
         {owo}
-        vibe (is_eq (u &> 3) / 0 //) </3 0 {uwu} cooked pack_rgba 48 / 26 / 16 // >_< {owo}
-        vibe v <=3 21 {uwu} cooked shade_rgba 214 / 42 / 34 / sh // >_< {owo}
-        cooked shade_rgba 232 / 178 / 48 / sh // >_<
+        vibe (is_eq (u &> 3) / 1 //) </3 0 {uwu} cooked pack_rgba 46 / 24 / 14 // >_< {owo}
+        vibe v <=3 16 {uwu} cooked shade_rgba 248 / 118 / 84 / sh // >_< {owo}
+        vibe v <=3 22 {uwu} cooked shade_rgba 214 / 38 / 32 / sh // >_< {owo}
+        vibe (is_eq v / 23 //) </3 0 {uwu} cooked pack_rgba 255 / 232 / 120 // >_< {owo}
+        cooked shade_rgba 226 / 172 / 44 / sh // >_<
     {owo}
-    vibe (is_eq kind / IT_CELLS //) </3 0 &&> u <=/3 7 &&> u <=3 24 &&> v <=/3 11 &&> v <=3 28 {uwu}
-        vibe (is_eq u / 7 //) </3 0 ||> (is_eq u / 24 //) </3 0 ||> (is_eq v / 11 //) </3 0 ||> (is_eq v / 28 //) </3 0 {uwu}
-            cooked pack_rgba 12 / 22 / 34 // >_<
+    vibe (is_eq kind / IT_CELLS //) </3 0 &&> u <=/3 6 &&> u <=3 25 &&> v <=/3 9 &&> v <=3 28 {uwu}
+        vibe (is_eq u / 6 //) </3 0 ||> (is_eq u / 25 //) </3 0 ||> (is_eq v / 9 //) </3 0 ||> (is_eq v / 28 //) </3 0 {uwu}
+            cooked pack_rgba 10 / 18 / 30 // >_<
         {owo}
-        vibe u <=/3 11 &&> u <=3 20 &&> v <=/3 15 &&> v <=3 24 {uwu}
-            cooked pack_emissive 96 / 246 / 255 // >_<
+        vibe v <=3 12 ||> v <=/3 25 {uwu} cooked shade_rgba 72 / 86 / 108 / sh // >_< {owo}
+        vibe u <=/3 9 &&> u <=3 22 &&> v <=/3 14 &&> v <=3 23 &&> (is_eq du / 0 //) <=3 0 {uwu}
+            vibe (v &> 1) </3 0 {uwu} cooked pack_emissive 118 / 252 / 255 // >_< {owo}
+            cooked pack_emissive 42 / 192 / 248 // >_<
         {owo}
-        cooked shade_rgba 56 / 102 / 148 / sh // >_<
+        cooked shade_rgba 52 / 94 / 138 / sh // >_<
     {owo}
-    vibe (is_eq kind / IT_ARMOR //) </3 0 &&> u <=/3 5 &&> u <=3 26 &&> v <=/3 10 &&> v <=3 28 {uwu}
-        vibe v <=3 14 &&> du <=3 4 {uwu} cooked 0 >_< {owo}
-        vibe (is_eq u / 5 //) </3 0 ||> (is_eq u / 26 //) </3 0 ||> (is_eq v / 28 //) </3 0 {uwu}
-            cooked pack_rgba 10 / 26 / 16 // >_<
+    vibe (is_eq kind / IT_ARMOR //) </3 0 &&> u <=/3 4 &&> u <=3 27 &&> v <=/3 8 &&> v <=3 28 {uwu}
+        vibe v <=3 13 &&> du <=3 4 {uwu} cooked 0 >_< {owo}
+        vibe v <=/3 16 &&> v <=3 21 &&> du <=/3 10 {uwu} cooked 0 >_< {owo}
+        vibe (is_eq u / 4 //) </3 0 ||> (is_eq u / 27 //) </3 0 ||> (is_eq v / 28 //) </3 0 ||> (is_eq v / 8 //) </3 0 {uwu}
+            cooked pack_rgba 10 / 24 / 16 // >_<
         {owo}
-        vibe du <=3 5 &&> v <=/3 17 &&> v <=3 23 {uwu} cooked pack_emissive 96 / 244 / 142 // >_< {owo}
-        cooked shade_rgba 42 / 168 / 92 / sh // >_<
+        vibe du <=3 5 &&> v <=/3 16 &&> v <=3 22 {uwu} cooked pack_emissive 96 / 250 / 148 // >_< {owo}
+        vibe (is_eq v / 24 //) </3 0 {uwu} cooked pack_rgba 22 / 64 / 36 // >_< {owo}
+        cooked shade_rgba 44 / 172 / 94 / sh // >_<
     {owo}
-    vibe (is_eq kind / IT_BLUE_KEY //) </3 0 &&> u <=/3 7 &&> u <=3 24 &&> v <=/3 9 &&> v <=3 25 {uwu}
-        vibe (is_eq u / 7 //) </3 0 ||> (is_eq u / 24 //) </3 0 ||> (is_eq v / 9 //) </3 0 ||> (is_eq v / 25 //) </3 0 {uwu}
-            cooked pack_rgba 10 / 28 / 64 // >_<
+    vibe (is_eq kind / IT_BLUE_KEY //) </3 0 &&> u <=/3 6 &&> u <=3 25 &&> v <=/3 8 &&> v <=3 26 {uwu}
+        vibe (is_eq u / 6 //) </3 0 ||> (is_eq u / 25 //) </3 0 ||> (is_eq v / 8 //) </3 0 ||> (is_eq v / 26 //) </3 0 {uwu}
+            cooked pack_rgba 8 / 24 / 58 // >_<
         {owo}
-        vibe v <=/3 14 &&> v <=3 17 {uwu} cooked pack_emissive 255 / 228 / 74 // >_< {owo}
-        cooked pack_emissive 52 / 176 / 255 // >_<
+        vibe u <=/3 9 &&> u <=3 14 &&> v <=/3 13 &&> v <=3 18 {uwu} cooked pack_emissive 255 / 224 / 68 // >_< {owo}
+        vibe u <=/3 18 &&> u <=3 22 &&> ((is_eq v / 13 //) </3 0 ||> (is_eq v / 16 //) </3 0 ||> (is_eq v / 19 //) </3 0) {uwu}
+            cooked pack_emissive 214 / 246 / 255 // >_<
+        {owo}
+        vibe (is_eq (u +_+ v) / 24 //) </3 0 {uwu} cooked pack_emissive 164 / 232 / 255 // >_< {owo}
+        cooked pack_emissive 38 / 156 / 255 // >_<
     {owo}
     vibe (is_eq kind / IT_SHOTGUN //) </3 0 {uwu}
-        vibe (v <=/3 17 &&> v <=3 22 &&> u <=/3 2 &&> u <=3 29) ||> (v <=/3 22 &&> v <=3 26 &&> u <=/3 2 &&> u <=3 9) {uwu}
-            vibe (is_eq v / 17 //) </3 0 &&> u <=/3 10 {uwu} cooked pack_rgba 224 / 234 / 246 // >_< {owo}
-            vibe u <=3 11 ||> (u <=/3 16 &&> u <=3 22 &&> v <=/3 20) {uwu} cooked shade_rgba 152 / 88 / 42 / sh // >_< {owo}
-            cooked shade_rgba 112 / 122 / 138 / sh // >_<
+        vibe (v <=/3 16 &&> v <=3 21 &&> u <=/3 2 &&> u <=3 29) ||> (v <=/3 21 &&> v <=3 26 &&> u <=/3 2 &&> u <=3 10) {uwu}
+            vibe (is_eq v / 16 //) </3 0 ||> (is_eq u / 2 //) </3 0 ||> (is_eq u / 29 //) </3 0 {uwu} cooked pack_rgba 12 / 14 / 18 // >_< {owo}
+            vibe (is_eq v / 17 //) </3 0 &&> u <=/3 11 {uwu} cooked pack_rgba 232 / 240 / 252 // >_< {owo}
+            vibe u <=3 11 ||> (u <=/3 16 &&> u <=3 23 &&> v <=/3 19) {uwu} cooked shade_rgba 154 / 86 / 38 / sh // >_< {owo}
+            cooked shade_rgba 116 / 126 / 144 / sh // >_<
         {owo}
     {owo}
-    vibe (is_eq kind / IT_PLASMA //) </3 0 &&> v <=/3 15 &&> v <=3 24 &&> u <=/3 2 &&> u <=3 29 {uwu}
-        vibe v <=/3 17 &&> v <=3 20 &&> u <=/3 11 &&> u <=3 23 &&> (u &> 1) </3 0 {uwu}
-            cooked pack_emissive 92 / 246 / 255 // >_<
+    vibe (is_eq kind / IT_PLASMA //) </3 0 &&> v <=/3 14 &&> v <=3 24 &&> u <=/3 2 &&> u <=3 29 {uwu}
+        vibe (is_eq v / 14 //) </3 0 ||> (is_eq v / 24 //) </3 0 ||> (is_eq u / 2 //) </3 0 ||> (is_eq u / 29 //) </3 0 {uwu}
+            cooked pack_rgba 10 / 16 / 24 // >_<
         {owo}
-        cooked shade_rgba 74 / 94 / 126 / sh // >_<
+        vibe v <=/3 16 &&> v <=3 20 &&> u <=/3 11 &&> u <=3 24 &&> (u &> 1) </3 0 {uwu}
+            cooked pack_emissive 102 / 248 / 255 // >_<
+        {owo}
+        vibe v <=/3 21 &&> u <=/3 6 &&> u <=3 13 {uwu} cooked shade_rgba 196 / 154 / 38 / sh // >_< {owo}
+        cooked shade_rgba 74 / 96 / 128 / sh // >_<
     {owo}
     cooked 0 >_<
 {owo}

@@ -20,14 +20,14 @@ import {
   HR_EQ_OPERATOR,
   HR_NEQ_OPERATOR,
   VsImmediateEntry,
-  renderExportLinksHtml,
   renderVs6ImmediateHtml,
-  triggerBrowserDownload,
 } from './editor_chrome';
+import { renderExportLinksHtml, triggerBrowserDownload } from './editor_new_project';
 import { evaluateMathExpression } from './calculator';
 import { expandTrailingAsciiOperatorOnSpace } from './editor_hr_smart_edit';
 import { escapeHtmlFast, generateHrAstSummaryHtml } from '../core/hr_syntax';
-import { syncFormControlsIntoHrSource, VsFormModel } from '../core/hr_debugger';
+import { VsFormModel } from '../core/hr_debugger';
+import { serializeFormModelToFrm } from '../core/hr_form_file';
 import {
   isKernelExfatMounted,
   readKernelExfatTextAsync,
@@ -45,27 +45,54 @@ import {
 export function formatCompilerBuildLogsHtml(logs: string[]): string {
   return logs
     .map(rawLine => {
-      const isErrRaw = rawLine.includes('✗') || rawLine.includes('🚫') || rawLine.includes('😵');
+      const isErrRaw =
+        rawLine.includes('✗') ||
+        rawLine.includes('🚫') ||
+        rawLine.includes('😵') ||
+        rawLine.includes('→ Line') ||
+        /\berror at line\b/i.test(rawLine);
       const normalized = rawLine
         .replace(/\u2699\uFE0F?\s*/gu, '▸ ')
         .replace(/[\u{1F000}-\u{1FFFF}\u2705]/gu, isErrRaw ? '' : '✓')
         .trimEnd();
       const isErrLine = isErrRaw || normalized.includes('✗');
+      const lineMatch = /→\s*Line\s+(\d+)(?:,\s*Col\s+(\d+))?/i.exec(normalized);
       let color = '#334155';
       if (isErrLine) color = '#b91c1c';
-      else if (normalized.includes('→ Line')) color = '#dc2626';
       else if (normalized.includes('✓')) color = '#15803d';
       else if (normalized.includes('▸')) color = '#0369a1';
       else if (normalized.includes('⚡')) color = '#92400e';
       const cls = isErrLine ? ' class="ed-log-error-line"' : '';
-      return `<div${cls} style="color:${color};min-height:15px;line-height:15px;margin:0;white-space:pre-wrap;">${escapeHtmlFast(normalized)}</div>`;
+      const diagAttrs = lineMatch
+        ? ` data-diag-line="${lineMatch[1]}" data-diag-col="${lineMatch[2] || '1'}" title="Click to jump to Line ${lineMatch[1]}"`
+        : '';
+      const jumpCss = lineMatch ? 'cursor:pointer;text-decoration:underline;' : '';
+      return `<div${cls}${diagAttrs} style="color:${color};min-height:15px;line-height:15px;margin:0;white-space:pre-wrap;${jumpCss}">${escapeHtmlFast(normalized)}</div>`;
     })
     .join('');
+}
+
+export function persistFormModelToPath(formModel: VsFormModel, formPath: string | null): string | null {
+  if (!formPath) return null;
+  const frmText = serializeFormModelToFrm(formModel, 'Form1');
+  const hrFs = typeof window !== 'undefined' ? window.hrOs?.fs : undefined;
+  if (hrFs && typeof hrFs.writeFile === 'function') {
+    hrFs.writeFile(formPath, frmText);
+  }
+  EXFAT_SERVICE.writeFile(formPath, frmText);
+  VFS_INSTANCE.writeFile(formPath, frmText);
+  if (formPath === '/mnt/exfat/Form1.frm') {
+    VFS_INSTANCE.writeFile('/tmp/Form1.frm', frmText);
+  }
+  void writeKernelExfatFileAsync(formPath, frmText);
+  USER_SAVED_EXFAT_PATHS.add(formPath);
+  return frmText;
 }
 
 export function exportEditorPackageToUsbAndHub(opts: {
   textarea: HTMLTextAreaElement;
   formModel: VsFormModel;
+  persistForm?: () => void;
   logLines: HTMLElement | null;
   tabPkg: HTMLElement | null;
   statusLeft: HTMLElement | null;
@@ -76,7 +103,7 @@ export function exportEditorPackageToUsbAndHub(opts: {
   onCompileFailed: () => void;
 }): void {
   const performExport = (): void => {
-    opts.textarea.value = syncFormControlsIntoHrSource(opts.formModel, opts.textarea.value);
+    opts.persistForm?.();
     const res = HrCompiler.compile(opts.textarea.value);
     if (!res.success || !res.package) {
       opts.onCompileFailed();
@@ -154,14 +181,15 @@ export function bindEditorDebugToolbar(opts: {
     bkptBtn.onclick = () => {
       if (cursor.line === 1) {
         const lines = (textarea.value || '').split('\n');
-        const fnIdx = lines.findIndex(l => l.includes('cook CommandInc_Click') || l.includes('cook '));
+        const fnIdx = lines.findIndex(l => l.includes('cook '));
         if (fnIdx !== -1) cursor.line = fnIdx + 2;
       }
       const added = HR_DEBUG_ENGINE.toggleBreakpoint(cursor.line);
       opts.switchViewMode(VsViewMode.CodeBehind);
       opts.renderDebuggerLocalsInConsole();
+      const fileLbl = (cursor.filePath || 'Form1.hr').split('/').pop() || 'Form1.hr';
       wm?.notify(
-        added ? `Breakpoint set at Form1.hr:${cursor.line}` : `Cleared breakpoint at Form1.hr:${cursor.line}`,
+        added ? `Breakpoint set at ${fileLbl}:${cursor.line}` : `Cleared breakpoint at ${fileLbl}:${cursor.line}`,
         'info',
         opts.ideBrand
       );
@@ -170,10 +198,14 @@ export function bindEditorDebugToolbar(opts: {
   if (pauseBtn) {
     pauseBtn.onclick = () => {
       const lines = (textarea.value || '').split('\n');
-      const fnIdx = lines.findIndex(l => l.includes('cook CommandInc_Click') || l.includes('cook '));
+      const fnIdx = lines.findIndex(l => l.includes('cook '));
+      const fnMatch = fnIdx !== -1 ? /\bcook\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(lines[fnIdx]) : null;
+      const fnName = fnMatch ? fnMatch[1] : 'main';
+      const appMatch = /\bapp\s+([A-Za-z0-9_-]+)/.exec(textarea.value || '');
+      const appId = appMatch ? `app-${appMatch[1]}` : 'app-hr-script';
       const targetLine = fnIdx !== -1 ? fnIdx + 2 : Math.max(1, lines.length - 4);
       HR_DEBUG_ENGINE.setBreakpoint(targetLine, true);
-      HR_DEBUG_ENGINE.interceptOrExecuteEvent('app-hr_counter', 'CommandInc_Click', 'btn-inc', 0, 1, textarea.value, () => {});
+      HR_DEBUG_ENGINE.interceptOrExecuteEvent(appId, fnName, 'pause', 0, 1, textarea.value, () => {});
       cursor.line = targetLine;
       cursor.col = 1;
       opts.switchViewMode(VsViewMode.CodeBehind);
@@ -257,6 +289,7 @@ export function persistEditorPackageToExfat(pkg: HrAppPackage, srcCode: string):
 
 export interface EditorConsoleTabsContext {
   textarea: HTMLTextAreaElement;
+  persistForm?: () => void;
   logLines: HTMLElement | null;
   tabLocals: HTMLElement | null;
   tabStack: HTMLElement | null;
@@ -270,9 +303,11 @@ export interface EditorConsoleTabsContext {
   runCompilation: (andDeploy: boolean, andRun?: boolean) => void;
   getLastCompiledPkg: () => HrAppPackage | undefined;
   setLastCompiledPkg: (pkg: HrAppPackage) => void;
+  onJumpToLine?: (line: number, col: number) => void;
 }
 
 const BOUND_REPL_LOG_LISTENERS = new WeakMap<HTMLElement, (e: KeyboardEvent) => void>();
+const BOUND_DIAG_CLICK_LISTENERS = new WeakMap<HTMLElement, (e: MouseEvent) => void>();
 
 export function bindEditorConsoleAndRepl(ctx: EditorConsoleTabsContext): {
   renderImmediateTab: (focusInput?: boolean) => void;
@@ -311,7 +346,9 @@ export function bindEditorConsoleAndRepl(ctx: EditorConsoleTabsContext): {
       }
     }
     immediateHistory.push({ input: `? ${expr}`, output, isError });
-    renderImmediateTab(true);
+    if (!ctx.logLines || ctx.logLines.querySelector('#ed-immediate-container')) {
+      renderImmediateTab(true);
+    }
   };
 
   const evaluateImmediateInput = (rawInput: string): void => {
@@ -473,14 +510,29 @@ export function bindEditorConsoleAndRepl(ctx: EditorConsoleTabsContext): {
     }
   };
 
+  const onLogLinesClick = (e: MouseEvent): void => {
+    const tgt = e.target as HTMLElement | null;
+    const row = tgt && typeof tgt.closest === 'function' ? (tgt.closest('[data-diag-line]') as HTMLElement | null) : null;
+    if (!row || !ctx.onJumpToLine) return;
+    const ln = parseInt(row.getAttribute('data-diag-line') || '1', 10) || 1;
+    const col = parseInt(row.getAttribute('data-diag-col') || '1', 10) || 1;
+    ctx.onJumpToLine(Math.max(1, ln), Math.max(1, col));
+  };
+
   if (ctx.logLines) {
     const prevListener = BOUND_REPL_LOG_LISTENERS.get(ctx.logLines);
     if (prevListener && typeof ctx.logLines.removeEventListener === 'function') {
       ctx.logLines.removeEventListener('keydown', prevListener);
     }
+    const prevClick = BOUND_DIAG_CLICK_LISTENERS.get(ctx.logLines);
+    if (prevClick && typeof ctx.logLines.removeEventListener === 'function') {
+      ctx.logLines.removeEventListener('click', prevClick);
+    }
     if (typeof ctx.logLines.addEventListener === 'function') {
       ctx.logLines.addEventListener('keydown', onLogLinesKeydown);
+      ctx.logLines.addEventListener('click', onLogLinesClick);
       BOUND_REPL_LOG_LISTENERS.set(ctx.logLines, onLogLinesKeydown);
+      BOUND_DIAG_CLICK_LISTENERS.set(ctx.logLines, onLogLinesClick);
     }
   }
 
@@ -508,6 +560,7 @@ export function bindEditorConsoleAndRepl(ctx: EditorConsoleTabsContext): {
     };
     ctx.tabPkg.onclick = () => {
       ctx.setConsoleTabActive(ctx.tabPkg);
+      ctx.persistForm?.();
       const res = HrCompiler.compile(ctx.textarea.value);
       const pkg = res.package;
       if (pkg) {
@@ -518,6 +571,10 @@ export function bindEditorConsoleAndRepl(ctx: EditorConsoleTabsContext): {
           <div style="color:#003c74;">ID: <b>${escapeHtmlFast(pkg.manifest.id)}</b> &#8226; Name: <b>"${escapeHtmlFast(pkg.manifest.name)}"</b> &#8226; Category: <b>${escapeHtmlFast(pkg.manifest.category)}</b></div>
           <div style="color:#334155;font-variant-numeric:tabular-nums;">Window: ${pkg.manifest.width}x${pkg.manifest.height} &#8226; IconBg: ${escapeHtmlFast(pkg.manifest.iconBg || '')} &#8226; Size: ${saved.byteLen} B</div>
         `;
+      } else {
+        logLinesEl.innerHTML =
+          `<div style="color:#b91c1c;font-weight:bold;">Cannot inspect .hrapp package: fix compilation errors in the Output tab first.</div>` +
+          formatCompilerBuildLogsHtml(res.logs.slice(0, 4));
       }
     };
   }
@@ -607,8 +664,10 @@ export function bindEditorConsoleAndRepl(ctx: EditorConsoleTabsContext): {
       if (ctx.logLines) {
         if (typeof ctx.logLines.removeEventListener === 'function') {
           ctx.logLines.removeEventListener('keydown', onLogLinesKeydown);
+          ctx.logLines.removeEventListener('click', onLogLinesClick);
         }
         BOUND_REPL_LOG_LISTENERS.delete(ctx.logLines);
+        BOUND_DIAG_CLICK_LISTENERS.delete(ctx.logLines);
       }
     },
   };
@@ -817,11 +876,19 @@ export function bindEditorMenuBarDropdown(ctx: EditorMenuBarContext): {
       closeMenuDropdown();
     }
   };
+  const onEscCloseMenu = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && openMenuKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenuDropdown();
+    }
+  };
   if (typeof ctx.body.addEventListener === 'function') {
     ctx.body.addEventListener('click', onOutsideClickCloseMenu);
   }
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('click', onOutsideClickCloseMenu);
+    document.addEventListener('keydown', onEscCloseMenu, true);
   }
 
   return {
@@ -832,6 +899,7 @@ export function bindEditorMenuBarDropdown(ctx: EditorMenuBarContext): {
       }
       if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
         document.removeEventListener('click', onOutsideClickCloseMenu);
+        document.removeEventListener('keydown', onEscCloseMenu, true);
       }
     },
   };
@@ -861,7 +929,7 @@ export function refreshEditorDiskSelect(selectEl: HTMLSelectElement | null, acti
   for (const [dir, prefix] of roots) {
     for (const entry of VFS_INSTANCE.listDirectory(dir)) {
       if (entry.type !== 'file' || HIDDEN_BINARY_DISK_NAMES.has(entry.name) || entry.name.startsWith('.')) continue;
-      if (!/\.(?:hr|hrapp|wasm|txt|md|json|ts|js|conf|ini)$/i.test(entry.name)) continue;
+      if (!/\.(?:hr|frm|hrapp|wasm|txt|md|json|ts|js|conf|ini)$/i.test(entry.name)) continue;
       const full = `${dir}/${entry.name}`;
       if (existing.has(full)) continue;
       existing.add(full);

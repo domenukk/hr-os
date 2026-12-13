@@ -375,6 +375,47 @@ pub fn gpu_destroy_resource(res_id: u32) -> Result<(), i64> {
     }
 }
 
+/// Map an owned `HOST3D` blob resource into a Ring-3 user VMA (`HROS_SYS_GPU_MAP_BLOB`),
+/// returning `(user_va, byte_len, map_info)`.
+pub fn gpu_map_blob(res_id: u32) -> Result<(u64, u64, u32), i64> {
+    let mut req = libhr_common::gpu::Ring3GpuMapBlobReq {
+        resource_id: res_id,
+        ..Default::default()
+    };
+    // SAFETY: `req` is valid and writable across `size_of::<Ring3GpuMapBlobReq>()`.
+    let rc = unsafe {
+        syscall1(
+            libhr_common::syscall::HROS_SYS_GPU_MAP_BLOB,
+            (&raw mut req) as usize as i64,
+        )
+    };
+    if rc < 0 {
+        Err(rc)
+    } else {
+        Ok((req.out_user_va, req.out_byte_len, req.out_map_info))
+    }
+}
+
+/// Unmap an owned `HOST3D` blob resource from the Ring-3 VMA and PCI SHM BAR (`HROS_SYS_GPU_UNMAP_BLOB`).
+pub fn gpu_unmap_blob(res_id: u32) -> Result<(), i64> {
+    let req = libhr_common::gpu::Ring3GpuUnmapBlobReq {
+        resource_id: res_id,
+        reserved: 0,
+    };
+    // SAFETY: `req` is valid and readable across `size_of::<Ring3GpuUnmapBlobReq>()`.
+    let rc = unsafe {
+        syscall1(
+            libhr_common::syscall::HROS_SYS_GPU_UNMAP_BLOB,
+            (&raw const req) as usize as i64,
+        )
+    };
+    if rc < 0 {
+        Err(rc)
+    } else {
+        Ok(())
+    }
+}
+
 /// Present a tight dirty rectangle from a Ring-3 software framebuffer (`HROS_SYS_FB_PRESENT_RECT`).
 pub fn fb_present_dirty_rect(
     src_ptr: *const u8,

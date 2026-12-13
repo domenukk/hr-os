@@ -8,6 +8,7 @@ extern crate alloc;
 pub mod allocator;
 mod boot;
 pub mod c_runtime;
+pub mod cit_platform;
 pub mod cpu_local;
 pub mod fb_blend;
 pub mod fb_damage;
@@ -63,6 +64,7 @@ pub(crate) unsafe fn static_mut<'a, T>(ptr: *mut T) -> &'a mut T {
     &mut *ptr
 }
 
+pub use cit_platform::{hr_cit_compile_and_run, hr_cit_selftest};
 // --- Re-export compiler codegen parity and hardware microkernel FFI primitives ---
 pub use cpu_local::{
     hr_cpu_security_flags, hr_get_current_pid, hr_get_ring3_abi_mode, hr_get_user_fs_base,
@@ -153,6 +155,7 @@ pub extern "C" fn hr_runtime_init() {
         let ptr = core::ptr::addr_of!(__init_array_start) as *const Option<extern "C" fn()>;
         let end = core::ptr::addr_of!(__init_array_end) as *const Option<extern "C" fn()>;
         if run_init_array_once(&RUNTIME_INIT_DONE, ptr, end) {
+            cit_platform::ensure_cit_platform_registered();
             #[cfg(target_arch = "x86_64")]
             crate::interrupts::serial_print_str(b"[init_array complete]\r\n");
         }

@@ -67,11 +67,17 @@ export interface WasmCompileReport {
   usedRustWasmFrontend: boolean;
 }
 
+export interface WasmHostCallbacks {
+  onPrint?: (text: string) => void;
+  onVfsSync?: (path: string, val: number) => void;
+}
+
 export interface WasmCompiledHrModule {
   report: WasmCompileReport;
   wasmBinary: Uint8Array;
   wasmBase64: string;
   instance: WebAssembly.Instance | null;
+  hasExport: (fnName: string) => boolean;
   invokeHandler: (fnName: string, ...args: number[]) => number;
   getGlobalStateCount: () => number;
   setGlobalStateCount: (val: number) => void;
@@ -336,7 +342,8 @@ export class HrWasmBackend implements HrWasmSelfTestHost {
   private createDefaultHostImports(
     getMem: () => WebAssembly.Memory | null,
     onUiSetText?: (id: string, val: number) => void,
-    onUiNotify?: (msg: string) => void
+    onUiNotify?: (msg: string) => void,
+    extraHooks?: WasmHostCallbacks
   ): WebAssembly.Imports {
     const readStr = (ptr: number, len: number): string => {
       const mem = getMem();
@@ -360,9 +367,17 @@ export class HrWasmBackend implements HrWasmSelfTestHost {
           const msg = readStr(ptr, len);
           if (onUiNotify) onUiNotify(msg);
         },
-        vfs_sync: (_ptr: number, _len: number, _val: number) => {},
-        hr_print_i32: (_val: number) => {},
-        hr_print_str: (_ptr: number, _len: number) => {},
+        vfs_sync: (ptr: number, len: number, val: number) => {
+          const path = readStr(ptr, len);
+          if (path && extraHooks?.onVfsSync) extraHooks.onVfsSync(path, val | 0);
+        },
+        hr_print_i32: (val: number) => {
+          if (extraHooks?.onPrint) extraHooks.onPrint(String(val | 0));
+        },
+        hr_print_str: (ptr: number, len: number) => {
+          const msg = readStr(ptr, len);
+          if (msg && extraHooks?.onPrint) extraHooks.onPrint(msg);
+        },
         hr_io_read_u8: (_port: number) => 0,
         hr_io_read_u16: (_port: number) => 0,
         hr_io_read_u32: (_port: number) => 0,
@@ -562,7 +577,8 @@ export class HrWasmBackend implements HrWasmSelfTestHost {
   public compileAndInstantiate(
     sourceCode: string,
     onUiSetText?: (id: string, val: number) => void,
-    onUiNotify?: (msg: string) => void
+    onUiNotify?: (msg: string) => void,
+    extraHooks?: WasmHostCallbacks
   ): WasmCompiledHrModule {
     const normalizedSrc = sourceCode || '';
     const cacheKey = computeSourceHash(normalizedSrc, this.rustCompilerInst !== null);
@@ -644,6 +660,7 @@ export class HrWasmBackend implements HrWasmSelfTestHost {
               wasmBinary,
               wasmBase64: '',
               instance: null,
+              hasExport: () => false,
               invokeHandler: () => 0,
               getGlobalStateCount: () => 0,
               setGlobalStateCount: () => {},
@@ -680,6 +697,7 @@ export class HrWasmBackend implements HrWasmSelfTestHost {
             wasmBinary,
             wasmBase64: '',
             instance: null,
+            hasExport: () => false,
             invokeHandler: () => 0,
             getGlobalStateCount: () => 0,
             setGlobalStateCount: () => {},
@@ -729,7 +747,8 @@ export class HrWasmBackend implements HrWasmSelfTestHost {
           this.createDefaultHostImports(
             () => (instance?.exports.memory as WebAssembly.Memory) || null,
             onUiSetText,
-            onUiNotify
+            onUiNotify,
+            extraHooks
           )
         );
       }
@@ -751,6 +770,9 @@ export class HrWasmBackend implements HrWasmSelfTestHost {
       wasmBinary,
       wasmBase64,
       instance,
+      hasExport: (fnName: string): boolean => {
+        return typeof instance?.exports[fnName] === 'function';
+      },
       invokeHandler: (fnName: string, ...rawArgs: number[]): number => {
         const fn = instance?.exports[fnName] as ((...args: number[]) => number) | undefined;
         if (typeof fn !== 'function') return 0;
@@ -771,7 +793,8 @@ export class HrWasmBackend implements HrWasmSelfTestHost {
   public instantiatePrebuiltWasm(
     wasmBase64: string,
     onUiSetText?: (id: string, val: number) => void,
-    onUiNotify?: (msg: string) => void
+    onUiNotify?: (msg: string) => void,
+    extraHooks?: WasmHostCallbacks
   ): WasmCompiledHrModule | null {
     const wasmBinary = decodeBase64ToBytes(wasmBase64);
     if (wasmBinary.length < 8 || typeof WebAssembly === 'undefined') return null;
@@ -783,7 +806,8 @@ export class HrWasmBackend implements HrWasmSelfTestHost {
         this.createDefaultHostImports(
           () => (instance?.exports.memory as WebAssembly.Memory) || null,
           onUiSetText,
-          onUiNotify
+          onUiNotify,
+          extraHooks
         )
       );
       const exportFns = Object.keys(instance.exports).filter(k => typeof instance?.exports[k] === 'function');
@@ -846,111 +870,14 @@ export class HrWasmBackend implements HrWasmSelfTestHost {
     return { formatted: normalized, usedRustFormatter: false };
   }
 
-  /**
-   * Evaluates an Immediate REPL expression (`? 10 +_+ 32`, `? state_count *_* 2`,
-   * `? love`, or calls to `cook` functions in `contextSource`) by compiling and
-   * running a temporary HR-Lang function in `hr_frontend.wasm` -> WebAssembly.
-   */
-  public evaluateReplExpression(
-    rawExpr: string,
+  private buildReplHarnesses(
+    expr: string,
     contextSource: string,
     locals: Array<{ name: string; value: string; hrType?: string }>
-  ): { value: string; isError: boolean } {
-    const expr = (rawExpr || '').replace(/^\?\s*/, '').trim().replace(/>_<$/, '').trim();
-    if (!expr) {
-      return { value: '', isError: false };
-    }
-    const directLocal = locals.find(v => v.name === expr);
-    if (directLocal) {
-      return {
-        value: directLocal.hrType ? `${directLocal.value} (${directLocal.hrType})` : directLocal.value,
-        isError: false,
-      };
-    }
-
-    if (this.rustCompilerInst) {
-      const localDeclLines: string[] = [];
-      let stateCountInit = 0;
-      for (const loc of locals) {
-        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(loc.name)) continue;
-        const parsedInt = parseInt(loc.value, 10);
-        if (loc.name === 'state_count') {
-          if (!Number.isNaN(parsedInt)) stateCountInit = parsedInt;
-          continue;
-        }
-        if (!Number.isNaN(parsedInt) && /^-?\d+$/.test(loc.value.trim())) {
-          localDeclLines.push(`  fr d-_-b ${loc.name} ~> ${parsedInt} >_<`);
-        }
-      }
-
-      const intHarness = `${contextSource || ''}\n\ncook __hros_repl_eval__ || ~> d-_-b {uwu}\n${localDeclLines.join('\n')}\n  cooked (${expr}) >_<\n{owo}\n`;
-      const intMod = this.compileAndInstantiate(intHarness);
-      if (intMod.report.success && intMod.instance) {
-        intMod.setGlobalStateCount(stateCountInit);
-        const val = intMod.invokeHandler('__hros_repl_eval__', 0);
-        return { value: `${val} (d-_-b)`, isError: false };
-      }
-
-      const boolHarness = `${contextSource || ''}\n\ncook __hros_repl_bool__ || ~> d-_-b {uwu}\n${localDeclLines.join('\n')}\n  vibe (${expr}) {uwu}\n    cooked 1 >_<\n  {owo} mid {uwu}\n    cooked 0 >_<\n  {owo}\n{owo}\n`;
-      const boolMod = this.compileAndInstantiate(boolHarness);
-      if (boolMod.report.success && boolMod.instance) {
-        boolMod.setGlobalStateCount(stateCountInit);
-        const flag = boolMod.invokeHandler('__hros_repl_bool__', 0);
-        return { value: flag !== 0 ? 'love (true : vibes)' : 'nah (false : vibes)', isError: false };
-      }
-
-      const strHarness = `${contextSource || ''}\n\ncook __hros_repl_str__ || ~> d-_-b {uwu}\n${localDeclLines.join('\n')}\n  fr $_$ __hros_repl_s ~> (${expr}) >_<\n  ngl __hros_repl_s >_<\n  cooked 0 >_<\n{owo}\n`;
-      const strMod = this.compileAndInstantiate(strHarness);
-      if (strMod.report.success && strMod.wasmBinary.byteLength > 8) {
-        const strRun = executeGuestWasmSync(strMod.wasmBinary, {
-          entryName: '__hros_repl_str__',
-          initialStateCount: stateCountInit,
-        });
-        if (strRun.ok) {
-          const rendered = strRun.stdout.endsWith('\n') ? strRun.stdout.slice(0, -1) : strRun.stdout;
-          return { value: `${JSON.stringify(rendered)} ($_$)`, isError: false };
-        }
-      }
-
-      if (/[+_-]_[+_-]|!?_=|<3|<\/3|\blove\b|\bnah\b|\bo_o\b|\{\{|~>/.test(expr)) {
-        return {
-          value: intMod.report.error || strMod.report.error || 'HR-Lang REPL evaluation error',
-          isError: true,
-        };
-      }
-    }
-
-    return { value: '', isError: true };
-  }
-
-  /** Evaluates a REPL expression inside a cancellable Web Worker on standard browsers. */
-  public evaluateReplExpressionCancellable(
-    rawExpr: string,
-    contextSource: string,
-    locals: Array<{ name: string; value: string; hrType?: string }>,
-    timeoutMs?: number
-  ): { promise: Promise<{ value: string; isError: boolean }>; cancel: () => void } {
-    if (!canUseWasmBlobWorker() || !this.rustCompilerInst) {
-      return {
-        promise: Promise.resolve(this.evaluateReplExpression(rawExpr, contextSource, locals)),
-        cancel: () => {},
-      };
-    }
-    const expr = (rawExpr || '').replace(/^\?\s*/, '').trim().replace(/>_<$/, '').trim();
-    if (!expr) {
-      return { promise: Promise.resolve({ value: '', isError: false }), cancel: () => {} };
-    }
-    const directLocal = locals.find(v => v.name === expr);
-    if (directLocal) {
-      return {
-        promise: Promise.resolve({
-          value: directLocal.hrType ? `${directLocal.value} (${directLocal.hrType})` : directLocal.value,
-          isError: false,
-        }),
-        cancel: () => {},
-      };
-    }
-
+  ): {
+    stateCountInit: number;
+    candidates: Array<{ readonly kind: 'int' | 'bool' | 'str'; readonly entry: string; readonly src: string }>;
+  } {
     const localDeclLines: string[] = [];
     let stateCountInit = 0;
     for (const loc of locals) {
@@ -964,35 +891,86 @@ export class HrWasmBackend implements HrWasmSelfTestHost {
         localDeclLines.push(`  fr d-_-b ${loc.name} ~> ${parsedInt} >_<`);
       }
     }
+    const declBlock = localDeclLines.join('\n');
+    const prefix = contextSource || '';
+    return {
+      stateCountInit,
+      candidates: [
+        { kind: 'int', entry: '__hros_repl_eval__', src: `${prefix}\n\ncook __hros_repl_eval__ || ~> d-_-b {uwu}\n${declBlock}\n  cooked (${expr}) >_<\n{owo}\n` },
+        { kind: 'bool', entry: '__hros_repl_bool__', src: `${prefix}\n\ncook __hros_repl_bool__ || ~> d-_-b {uwu}\n${declBlock}\n  vibe (${expr}) {uwu}\n    cooked 1 >_<\n  {owo} mid {uwu}\n    cooked 0 >_<\n  {owo}\n{owo}\n` },
+        { kind: 'str', entry: '__hros_repl_str__', src: `${prefix}\n\ncook __hros_repl_str__ || ~> d-_-b {uwu}\n${declBlock}\n  fr $_$ __hros_repl_s ~> (${expr}) >_<\n  ngl __hros_repl_s >_<\n  cooked 0 >_<\n{owo}\n` },
+      ],
+    };
+  }
 
-    const candidates: Array<{
-      readonly kind: 'int' | 'bool' | 'str';
-      readonly entry: string;
-      readonly src: string;
-    }> = [
-      {
-        kind: 'int',
-        entry: '__hros_repl_eval__',
-        src: `${contextSource || ''}\n\ncook __hros_repl_eval__ || ~> d-_-b {uwu}\n${localDeclLines.join('\n')}\n  cooked (${expr}) >_<\n{owo}\n`,
-      },
-      {
-        kind: 'bool',
-        entry: '__hros_repl_bool__',
-        src: `${contextSource || ''}\n\ncook __hros_repl_bool__ || ~> d-_-b {uwu}\n${localDeclLines.join('\n')}\n  vibe (${expr}) {uwu}\n    cooked 1 >_<\n  {owo} mid {uwu}\n    cooked 0 >_<\n  {owo}\n{owo}\n`,
-      },
-      {
-        kind: 'str',
-        entry: '__hros_repl_str__',
-        src: `${contextSource || ''}\n\ncook __hros_repl_str__ || ~> d-_-b {uwu}\n${localDeclLines.join('\n')}\n  fr $_$ __hros_repl_s ~> (${expr}) >_<\n  ngl __hros_repl_s >_<\n  cooked 0 >_<\n{owo}\n`,
-      },
-    ];
+  /** Evaluates an Immediate REPL expression via `hr_frontend.wasm` -> WebAssembly. */
+  public evaluateReplExpression(
+    rawExpr: string,
+    contextSource: string,
+    locals: Array<{ name: string; value: string; hrType?: string }>
+  ): { value: string; isError: boolean } {
+    const expr = (rawExpr || '').replace(/^\?\s*/, '').trim().replace(/>_<$/, '').trim();
+    if (!expr) return { value: '', isError: false };
+    const directLocal = locals.find(v => v.name === expr);
+    if (directLocal) {
+      return { value: directLocal.hrType ? `${directLocal.value} (${directLocal.hrType})` : directLocal.value, isError: false };
+    }
+    if (this.rustCompilerInst) {
+      const { stateCountInit, candidates } = this.buildReplHarnesses(expr, contextSource, locals);
+      let firstError = '';
+      for (const cand of candidates) {
+        const mod = this.compileAndInstantiate(cand.src);
+        if (!firstError && mod.report.error) firstError = mod.report.error;
+        if (!mod.report.success) continue;
+        if (cand.kind === 'str') {
+          if (mod.wasmBinary.byteLength > 8) {
+            const strRun = executeGuestWasmSync(mod.wasmBinary, { entryName: cand.entry, initialStateCount: stateCountInit });
+            if (strRun.ok) {
+              const rendered = strRun.stdout.endsWith('\n') ? strRun.stdout.slice(0, -1) : strRun.stdout;
+              return { value: `${JSON.stringify(rendered)} ($_$)`, isError: false };
+            }
+          }
+          continue;
+        }
+        if (mod.instance) {
+          mod.setGlobalStateCount(stateCountInit);
+          const val = mod.invokeHandler(cand.entry, 0);
+          return cand.kind === 'int'
+            ? { value: `${val} (d-_-b)`, isError: false }
+            : { value: val !== 0 ? 'love (true : vibes)' : 'nah (false : vibes)', isError: false };
+        }
+      }
+      if (/[+_-]_[+_-]|!?_=|<3|<\/3|\blove\b|\bnah\b|\bo_o\b|\{\{|~>/.test(expr)) {
+        return { value: firstError || 'HR-Lang REPL evaluation error', isError: true };
+      }
+    }
+    return { value: '', isError: true };
+  }
 
+  /** Evaluates a REPL expression inside a cancellable Web Worker on standard browsers. */
+  public evaluateReplExpressionCancellable(
+    rawExpr: string,
+    contextSource: string,
+    locals: Array<{ name: string; value: string; hrType?: string }>,
+    timeoutMs?: number
+  ): { promise: Promise<{ value: string; isError: boolean }>; cancel: () => void } {
+    if (!canUseWasmBlobWorker() || !this.rustCompilerInst) {
+      return { promise: Promise.resolve(this.evaluateReplExpression(rawExpr, contextSource, locals)), cancel: () => {} };
+    }
+    const expr = (rawExpr || '').replace(/^\?\s*/, '').trim().replace(/>_<$/, '').trim();
+    if (!expr) return { promise: Promise.resolve({ value: '', isError: false }), cancel: () => {} };
+    const directLocal = locals.find(v => v.name === expr);
+    if (directLocal) {
+      return {
+        promise: Promise.resolve({ value: directLocal.hrType ? `${directLocal.value} (${directLocal.hrType})` : directLocal.value, isError: false }),
+        cancel: () => {},
+      };
+    }
+    const { stateCountInit, candidates } = this.buildReplHarnesses(expr, contextSource, locals);
     let firstError = '';
     for (const cand of candidates) {
       const compiled = this.compileAndInstantiate(cand.src);
-      if (!firstError && compiled.report.error) {
-        firstError = compiled.report.error;
-      }
+      if (!firstError && compiled.report.error) firstError = compiled.report.error;
       if (compiled.report.success && compiled.wasmBinary.byteLength > 8) {
         const active: CancellableGuestWasmRun = runGuestWasmCancellable(compiled.wasmBinary, {
           entryName: cand.entry,
@@ -1000,30 +978,17 @@ export class HrWasmBackend implements HrWasmSelfTestHost {
           timeoutMs,
         });
         const promise = active.promise.then(res => {
-          if (!res.ok) {
-            return { value: res.error || 'Execution aborted', isError: true };
-          }
-          if (cand.kind === 'int') {
-            return { value: `${res.returnValue ?? 0} (d-_-b)`, isError: false };
-          }
-          if (cand.kind === 'bool') {
-            return {
-              value: (res.returnValue ?? 0) !== 0 ? 'love (true : vibes)' : 'nah (false : vibes)',
-              isError: false,
-            };
-          }
+          if (!res.ok) return { value: res.error || 'Execution aborted', isError: true };
+          if (cand.kind === 'int') return { value: `${res.returnValue ?? 0} (d-_-b)`, isError: false };
+          if (cand.kind === 'bool') return { value: (res.returnValue ?? 0) !== 0 ? 'love (true : vibes)' : 'nah (false : vibes)', isError: false };
           const rendered = res.stdout.endsWith('\n') ? res.stdout.slice(0, -1) : res.stdout;
           return { value: `${JSON.stringify(rendered)} ($_$)`, isError: false };
         });
         return { promise, cancel: active.cancel };
       }
     }
-
     if (/[+_-]_[+_-]|!?_=|<3|<\/3|\blove\b|\bnah\b|\bo_o\b|\{\{|~>/.test(expr)) {
-      return {
-        promise: Promise.resolve({ value: firstError || 'HR-Lang REPL evaluation error', isError: true }),
-        cancel: () => {},
-      };
+      return { promise: Promise.resolve({ value: firstError || 'HR-Lang REPL evaluation error', isError: true }), cancel: () => {} };
     }
     return { promise: Promise.resolve({ value: '', isError: true }), cancel: () => {} };
   }

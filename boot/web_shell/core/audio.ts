@@ -6,6 +6,7 @@
  */
 
 import { HR_HOST_SDK } from './hr_host_sdk';
+import { hasLiveKernelGateway, isStandardRgbBrowser } from './surface';
 
 export interface AudioMixerState {
   masterVolume: number;
@@ -32,6 +33,8 @@ function clampBalance(val: number, fallback: number): number {
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private enabled: boolean = true;
+  private userGestureSeen: boolean = false;
+  private gestureListenersBound: boolean = false;
   private mixer: AudioMixerState = {
     masterVolume: 85,
     waveVolume: 90,
@@ -44,7 +47,42 @@ export class AudioEngine {
     synthMuted: false,
   };
 
+  private bindGestureUnlock(): void {
+    if (this.gestureListenersBound || typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+      return;
+    }
+    this.gestureListenersBound = true;
+    const markActive = (): void => {
+      this.userGestureSeen = true;
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch((err) => {
+          console.debug('[AudioEngine] AudioContext resume deferred:', err);
+        });
+      }
+    };
+    window.addEventListener('pointerdown', markActive, { capture: true, once: true, passive: true });
+    window.addEventListener('keydown', markActive, { capture: true, once: true, passive: true });
+    window.addEventListener('click', markActive, { capture: true, once: true, passive: true });
+  }
+
+  private hasUserActivation(): boolean {
+    if (this.userGestureSeen) return true;
+    if (!isStandardRgbBrowser() || hasLiveKernelGateway()) return true;
+    if (typeof navigator !== 'undefined') {
+      const nav = navigator as { userActivation?: { hasBeenActive?: boolean; isActive?: boolean } };
+      if (nav.userActivation?.hasBeenActive || nav.userActivation?.isActive) {
+        this.userGestureSeen = true;
+        return true;
+      }
+    }
+    return false;
+  }
+
   private getContext(): AudioContext | null {
+    this.bindGestureUnlock();
+    if (!this.hasUserActivation()) {
+      return null;
+    }
     if (!this.ctx && typeof window !== 'undefined') {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       if (AudioContextClass) {

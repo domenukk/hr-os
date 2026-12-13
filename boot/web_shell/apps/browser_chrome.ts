@@ -12,7 +12,7 @@ import { SVG_ICONS } from '../ui/icons';
 import { VS6_SVG_ICONS } from '../core/hr_debugger_theme';
 import { EXFAT_SERVICE } from '../core/exfat_service';
 import { VFS_INSTANCE } from '../core/vfs';
-import { OFFLINE_GAME_HEIGHT, OFFLINE_GAME_WIDTH } from './browser_offline_game';
+import { OFFLINE_GAME_HEIGHT, OFFLINE_GAME_WIDTH, renderWebCorsHintHtml } from './browser_offline_game';
 import {
   decodeHtml5AttributeValueExact,
   escapeBrowserHtml,
@@ -193,22 +193,16 @@ export function renderNetworkErrorHtml(url: string, errorDetail: string): string
   const safeDetail = escapeBrowserHtml(errorDetail || 'Connection failed');
   const safeUrl = escapeBrowserHtml(url);
   return `
-    <div style="padding:24px 30px 32px 30px;color:#0f172a;font-family:'DejaVu Sans',sans-serif;background:#ffffff;min-height:100%;box-sizing:border-box;">
+    <div style="padding:12px 24px 18px 24px;color:#0f172a;font-family:'DejaVu Sans',sans-serif;background:#ffffff;min-height:100%;box-sizing:border-box;">
       <div style="max-width:520px;margin:0 auto;">
-        <canvas class="cosmo-offline-canvas" width="${OFFLINE_GAME_WIDTH}" height="${OFFLINE_GAME_HEIGHT}" style="display:block;width:${OFFLINE_GAME_WIDTH}px;max-width:100%;height:${OFFLINE_GAME_HEIGHT}px;margin:0 0 14px 0;background:#ffffff;"></canvas>
-        <div style="display:flex;align-items:flex-start;gap:14px;">
-          <div style="width:28px;height:28px;flex-shrink:0;display:flex;align-items:center;justify-content:center;"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="26" height="26"><polygon points="12,2 22,20 2,20" fill="#facc15" stroke="#b45309" stroke-width="1.5"/><rect x="11" y="8" width="2" height="6" fill="#0f172a"/><rect x="11" y="16" width="2" height="2" fill="#0f172a"/></svg></div>
+        <canvas class="cosmo-offline-canvas" width="${OFFLINE_GAME_WIDTH}" height="${OFFLINE_GAME_HEIGHT}" style="display:block;width:${OFFLINE_GAME_WIDTH}px;max-width:100%;height:${OFFLINE_GAME_HEIGHT}px;margin:0 0 8px 0;background:#ffffff;"></canvas>
+        <div style="display:flex;align-items:flex-start;gap:12px;">
+          <div style="width:26px;height:26px;flex-shrink:0;display:flex;align-items:center;justify-content:center;"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><polygon points="12,2 22,20 2,20" fill="#facc15" stroke="#b45309" stroke-width="1.5"/><rect x="11" y="8" width="2" height="6" fill="#0f172a"/><rect x="11" y="16" width="2" height="2" fill="#0f172a"/></svg></div>
           <div style="flex:1;min-width:0;">
-            <h2 style="margin:0 0 8px 0;font-size:15px;color:#003399;font-weight:bold;">The page cannot be displayed</h2>
-            <p style="margin:0 0 12px 0;font-size:12px;color:#334155;line-height:1.5;">Unable to connect to the requested server. Check your network connection or open a local document from the ExFAT volume.</p>
-            <div style="margin:12px 0;border-top:1px solid #d4d0c8;padding-top:10px;">
-              <ul style="margin:0 0 14px 18px;font-size:11.5px;color:#475569;line-height:1.6;padding:0;">
-                <li>Click <a href="#" class="net-err-reload" style="color:#0044cc;">Refresh</a> to retry the request.</li>
-                <li>Verify that the address in the location bar is spelled accurately.</li>
-              </ul>
-            </div>
-            <div style="font-size:11px;color:#64748b;font-family:'DejaVu Sans Mono',monospace;background:#f8fafc;padding:8px 10px;border:1px solid #e2e8f0;word-break:break-all;">Network Error: ${safeDetail} (${safeUrl})</div>
-            <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap;">
+            <h2 style="margin:0 0 6px 0;font-size:15px;color:#003399;font-weight:bold;">The page cannot be displayed</h2>
+            <p style="margin:0 0 8px 0;font-size:11.5px;color:#334155;line-height:1.45;">Unable to connect to the requested server. Check your network connection or click <a href="#" class="net-err-reload" style="color:#0044cc;">Refresh</a> to retry.</p>${renderWebCorsHintHtml(url)}
+            <div style="font-size:10.5px;color:#64748b;font-family:'DejaVu Sans Mono',monospace;background:#f8fafc;padding:6px 9px;border:1px solid #e2e8f0;word-break:break-all;">Network Error: ${safeDetail} (${safeUrl})</div>
+            <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
               <button data-url="${BROWSER_URLS.EXFAT_TOOLS}" class="net-err-nav-btn" style="background:#ece9d8;border:1px solid #7f9db9;padding:4px 12px;font-family:'DejaVu Sans',sans-serif;font-size:11px;cursor:pointer;">Local Tools (ExFAT)</button>
               <button data-url="${BROWSER_URLS.EXFAT_DASHBOARD}" class="net-err-nav-btn" style="background:#ece9d8;border:1px solid #7f9db9;padding:4px 12px;font-family:'DejaVu Sans',sans-serif;font-size:11px;cursor:pointer;">System Dashboard</button>
             </div>
@@ -885,6 +879,7 @@ export function bindBrowserViewportInteractions(
       if (btnUrl) cb.navigateTo(btnUrl);
       return true;
     }
+    if (target.closest('.net-err-external-link')) return false;
     const linkEl = target.closest('a, area, [data-url]');
     if (!linkEl) return false;
     const xlinkNsHref =

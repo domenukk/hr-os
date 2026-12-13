@@ -19,8 +19,31 @@ export interface GuestApiDispatchContext {
   compiledWasmMod: WasmCompiledHrModule;
   hasCapability: (required: 'wasm' | 'system' | 'api') => boolean;
   onSystemApiGet?: (path: string) => Promise<HrApiResponse<unknown>>;
+  onNativeApiRequest?: (
+    method: 'GET' | 'POST',
+    path: string,
+    payload: unknown
+  ) => Promise<HrApiResponse<unknown>>;
   getLiveSysStats: () => { memoryUsedMb: number; memoryTotalMb: number; osLabel: string; arch: string };
   reply: (result: HrApiResponse<unknown>) => void;
+}
+
+const SAFE_APP_NATIVE_PREFIX_RE = /^\/api\/kernel\/app\/([a-z0-9_-]{1,48})$/;
+const UNSAFE_ENCODED_PATH_RE = /%2e|%2f|%5c|%3b|%25|%00/i;
+
+function expectedNativeApiPrefix(manifestId: string): string | null {
+  const clean = manifestId.startsWith('app-') ? manifestId.slice('app-'.length) : '';
+  const candidate = `/api/kernel/app/${clean}`;
+  return SAFE_APP_NATIVE_PREFIX_RE.test(candidate) ? candidate : null;
+}
+
+function isAllowedNativePrefixForManifest(
+  prefix: string | undefined,
+  manifestId: string
+): prefix is string {
+  if (typeof prefix !== 'string') return false;
+  const expected = expectedNativeApiPrefix(manifestId);
+  return expected !== null && prefix === expected;
 }
 
 export function dispatchGuestApiRequest(
@@ -51,6 +74,31 @@ export function dispatchGuestApiRequest(
     } else {
       ctx.reply({ status: 200, ok: true, data: ctx.getLiveSysStats() });
     }
+    return;
+  }
+  const backend = ctx.manifest.backend;
+  if (
+    backend?.kind === 'native-elf' &&
+    isAllowedNativePrefixForManifest(backend.nativeApiPrefix, ctx.manifest.id) &&
+    ctx.onNativeApiRequest &&
+    (reqPath === backend.nativeApiPrefix || reqPath.startsWith(`${backend.nativeApiPrefix}/`))
+  ) {
+    if (
+      reqPath.includes('..') ||
+      reqPath.includes('\\') ||
+      reqPath.includes(';') ||
+      UNSAFE_ENCODED_PATH_RE.test(reqPath)
+    ) {
+      ctx.reply({ status: 400, ok: false, data: null, error: 'Invalid native API route' });
+      return;
+    }
+    if (!ctx.hasCapability('api')) {
+      ctx.reply({ status: 403, ok: false, data: null, error: 'PermissionDenied: Missing api capability' });
+      return;
+    }
+    ctx.onNativeApiRequest(method, reqPath, rawPayload)
+      .then(apiRes => ctx.reply(apiRes))
+      .catch(err => ctx.reply({ status: 502, ok: false, data: null, error: String(err) }));
     return;
   }
   if (!ctx.hasCapability('wasm')) {

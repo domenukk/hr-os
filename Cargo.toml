@@ -5,6 +5,7 @@ exclude = [
     "libc_stubs",
     "libhr_user",
     "fuzz",
+    "boot/flm_port",
     "boot/servo_port",
     "boot/servo_port/hr_std",
     "boot/servo_port/shims/fontsan_dummy",
@@ -43,8 +44,8 @@ strip = "debuginfo"
 [dependencies]
 hr-lang = { path = "../hr-lang" }
 clap = { version = "4", features = ["derive"] }
-colored = "2"
-rustc-hash = "2.1.2"
+colored = "3"
+rustc-hash = "2.1.4"
 
 [dev-dependencies]
 libhr_common = { path = "../hr-lang/crates/libhr_common" }

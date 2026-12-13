@@ -42,10 +42,17 @@ const TS_KEYWORDS = new Set([
   'export', 'import', 'from', 'true', 'false', 'null', 'undefined', 'void'
 ]);
 
+const HR_INTRINSICS = new Set([
+  'ui_set_text', 'ui_notify', 'vfs_sync', 'hr_print_i32', 'hr_print_str',
+  'hr_memory_read_u32', 'hr_memory_write_u32',
+]);
+
+const HR_DECL_KEYWORDS = new Set(['cook', 'drip', 'mood', 'aura', 'lock_in', 'app']);
+
 const MANIFEST_KEYS = new Set([
-  'name', 'subtitle', 'category', 'icon_bg', 'width', 'height', 'version',
+  'name', 'subtitle', 'category', 'icon_bg', 'form', 'width', 'height', 'version',
   'permissions', 'ui', 'html', 'template', 'style', 'css', 'styles', 'script',
-  'ts', 'js', 'client_script', 'logic'
+  'ts', 'js', 'client_script', 'logic', 'backend'
 ]);
 
 export const HR_EQ_OPERATOR = '=_=';
@@ -110,14 +117,73 @@ export function escapeHtmlFast(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-const MAX_LINE_CACHE_ENTRIES = 2048;
+const MAX_LINE_CACHE_ENTRIES = 8192;
 const LINE_HIGHLIGHT_CACHE = new Map<string, string>();
 
+interface PrecomputedSpecialToken {
+  readonly token: string;
+  readonly html: string;
+}
+
+const HR_SPECIAL_BY_CHAR: Map<number, PrecomputedSpecialToken[]> = (() => {
+  const map = new Map<number, PrecomputedSpecialToken[]>();
+  for (const spec of HR_SPECIAL_TOKENS) {
+    const first = spec.token.charCodeAt(0);
+    const weight = spec.bold ? 'font-weight:bold;' : '';
+    const entry: PrecomputedSpecialToken = {
+      token: spec.token,
+      html: `<span style="color:${spec.color};${weight}">${escapeHtmlFast(spec.token)}</span>`,
+    };
+    const bucket = map.get(first);
+    if (bucket) bucket.push(entry);
+    else map.set(first, [entry]);
+  }
+  return map;
+})();
+
+function isIdentStartCode(c: number): boolean {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
+}
+
+function isIdentContCode(c: number): boolean {
+  return isIdentStartCode(c) || (c >= 48 && c <= 57) || c === 45;
+}
+
+function isNumContCode(c: number): boolean {
+  return (
+    (c >= 48 && c <= 57) ||
+    (c >= 65 && c <= 70) ||
+    (c >= 97 && c <= 102) ||
+    c === 46 ||
+    c === 120 ||
+    c === 88 ||
+    c === 37
+  );
+}
+
+function isHexDigitCode(c: number): boolean {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
+
+function escapeSingleCharCode(ch: string, c: number): string {
+  if (c === 38) return '&amp;';
+  if (c === 60) return '&lt;';
+  if (c === 62) return '&gt;';
+  if (c === 34) return '&quot;';
+  return ch;
+}
+
 /**
- * Tokenizes and syntax-highlights a single line of HR-Lang / TypeScript / HTML / CSS.
+ * Tokenizes and syntax-highlights a single line of HR-Lang / TypeScript / HTML / CSS,
+ * optionally decorating Form control IDs (`{{ctrl-id}}`) with clickable UI-link chips.
  */
-export function highlightHrLine(line: string, includeColorSwatch: boolean = true): string {
-  if (includeColorSwatch) {
+export function highlightHrLine(
+  line: string,
+  includeColorSwatch: boolean = true,
+  linkedControlIds?: ReadonlySet<string>
+): string {
+  const canCache = includeColorSwatch && (!linkedControlIds || linkedControlIds.size === 0);
+  if (canCache) {
     const cached = LINE_HIGHLIGHT_CACHE.get(line);
     if (cached !== undefined) {
       return cached;
@@ -125,57 +191,121 @@ export function highlightHrLine(line: string, includeColorSwatch: boolean = true
   }
   const trimmed = line.trimStart();
 
-  // 1. Full-line HR-Lang comment (`~//~`)
-  if (trimmed.startsWith('~//~')) {
+  // 1. Full-line HR-Lang (`~//~`) or JS/TS (`//`) comment
+  if (trimmed.startsWith('~//~') || trimmed.startsWith('//')) {
     const indentLen = line.length - trimmed.length;
-    const indent = escapeHtmlFast(line.slice(0, indentLen));
+    const indent = line.slice(0, indentLen);
     const commentHtml = `${indent}<span style="color:#15803d;font-style:italic;">${escapeHtmlFast(trimmed)}</span>`;
-    if (LINE_HIGHLIGHT_CACHE.size >= MAX_LINE_CACHE_ENTRIES) {
-      LINE_HIGHLIGHT_CACHE.clear();
+    if (canCache) {
+      if (LINE_HIGHLIGHT_CACHE.size >= MAX_LINE_CACHE_ENTRIES) LINE_HIGHLIGHT_CACHE.clear();
+      LINE_HIGHLIGHT_CACHE.set(line, commentHtml);
     }
-    LINE_HIGHLIGHT_CACHE.set(line, commentHtml);
     return commentHtml;
   }
 
   let out = '';
   let i = 0;
+  let prevKeyword = '';
   const n = line.length;
 
   while (i < n) {
-    // Check inline HR-Lang line comment (`~//~`) — never treat `//` call terminators as comments
-    if (line.startsWith('~//~', i)) {
-      out += `<span style="color:#15803d;font-style:italic;">${escapeHtmlFast(line.slice(i))}</span>`;
-      break;
+    const c = line.charCodeAt(i);
+
+    // Fast-path whitespace runs (indentation and spaces)
+    if (c === 32 || c === 9) {
+      let j = i + 1;
+      while (j < n && (line.charCodeAt(j) === 32 || line.charCodeAt(j) === 9)) j++;
+      out += line.slice(i, j);
+      i = j;
+      continue;
     }
 
-    // Check inline single-line HR-Lang block comment (`~/~ ... ~\~`)
-    if (line.startsWith('~/~', i)) {
-      const closeIdx = line.indexOf('~\\~', i + 3);
-      if (closeIdx !== -1) {
-        const end = closeIdx + 3;
-        out += `<span style="color:#15803d;font-style:italic;">${escapeHtmlFast(line.slice(i, end))}</span>`;
+    // Inline HR-Lang comments (`~//~` and `~/~ ... ~\~`)
+    if (c === 126) {
+      if (line.startsWith('~//~', i)) {
+        out += `<span style="color:#15803d;font-style:italic;">${escapeHtmlFast(line.slice(i))}</span>`;
+        break;
+      }
+      if (line.startsWith('~/~', i)) {
+        const closeIdx = line.indexOf('~\\~', i + 3);
+        if (closeIdx !== -1) {
+          const end = closeIdx + 3;
+          out += `<span style="color:#15803d;font-style:italic;">${escapeHtmlFast(line.slice(i, end))}</span>`;
+          i = end;
+          continue;
+        }
+      }
+    }
+
+    // HR-Lang raw/standard string literals (`{{{...}}}` and `{{...}}`)
+    if (c === 123) {
+      if (line.startsWith('{{{', i)) {
+        const closeIdx = line.indexOf('}}}', i + 3);
+        const end = closeIdx !== -1 ? closeIdx + 3 : n;
+        out += `<span style="color:#b45309;">${escapeHtmlFast(line.slice(i, end))}</span>`;
         i = end;
+        continue;
+      }
+      if (line.startsWith('{{', i)) {
+        let j = i + 2;
+        while (j < n) {
+          if (line.charCodeAt(j) === 92 && j + 1 < n) {
+            j += 2;
+            continue;
+          }
+          if (line.charCodeAt(j) === 125 && line.charCodeAt(j + 1) === 125) {
+            j += 2;
+            break;
+          }
+          j++;
+        }
+        const rawBrace = line.slice(i, j);
+        const innerId = rawBrace.startsWith('{{') && rawBrace.endsWith('}}') ? rawBrace.slice(2, -2) : '';
+        if (includeColorSwatch && innerId && linkedControlIds?.has(innerId)) {
+          out += `<span class="ed-ui-link" data-ctrl-id="${escapeHtmlFast(innerId)}" title="Linked Form Control '${escapeHtmlFast(innerId)}' — Ctrl+Click to select in Form Designer" style="color:#0369a1;font-weight:bold;border-bottom:1px dotted #0284c7;cursor:pointer;">${escapeHtmlFast(rawBrace)}</span>`;
+        } else {
+          out += `<span style="color:#b45309;">${escapeHtmlFast(rawBrace)}</span>`;
+        }
+        i = j;
         continue;
       }
     }
 
-    // Check special HR-Lang multi-char tokens
-    let matchedSpecial = false;
-    for (const spec of HR_SPECIAL_TOKENS) {
-      if (line.startsWith(spec.token, i)) {
-        const weight = spec.bold ? 'font-weight:bold;' : '';
-        out += `<span style="color:${spec.color};${weight}">${escapeHtmlFast(spec.token)}</span>`;
-        i += spec.token.length;
-        matchedSpecial = true;
-        break;
-      }
+    // HR-Lang call close delimiter (`//`) distinct from `~//~` comments
+    if (c === 47 && i + 1 < n && line.charCodeAt(i + 1) === 47 && (i === 0 || line.charCodeAt(i - 1) !== 58)) {
+      out += `<span style="color:#9d174d;font-weight:bold;">//</span>`;
+      i += 2;
+      continue;
     }
-    if (matchedSpecial) continue;
 
-    const ch = line[i];
+    // O(1) first-char bucketed check for special HR-Lang multi-char tokens
+    const specialBucket = HR_SPECIAL_BY_CHAR.get(c);
+    if (specialBucket) {
+      let matchedSpecial = false;
+      for (let bi = 0; bi < specialBucket.length; bi++) {
+        const spec = specialBucket[bi];
+        if (line.startsWith(spec.token, i)) {
+          out += spec.html;
+          i += spec.token.length;
+          matchedSpecial = true;
+          break;
+        }
+      }
+      if (matchedSpecial) continue;
+    }
 
-    // Check hex color literal (#rrggbb) — zero text nodes inside swatch so .ed-caret column stays aligned
-    if (ch === '#' && i + 7 <= n && /^#[0-9a-fA-F]{6}\b/.test(line.slice(i, i + 8))) {
+    // Hex color literal (#rrggbb) — zero text nodes inside swatch so .ed-caret column stays aligned
+    if (
+      c === 35 &&
+      i + 7 <= n &&
+      isHexDigitCode(line.charCodeAt(i + 1)) &&
+      isHexDigitCode(line.charCodeAt(i + 2)) &&
+      isHexDigitCode(line.charCodeAt(i + 3)) &&
+      isHexDigitCode(line.charCodeAt(i + 4)) &&
+      isHexDigitCode(line.charCodeAt(i + 5)) &&
+      isHexDigitCode(line.charCodeAt(i + 6)) &&
+      (i + 7 === n || !isIdentContCode(line.charCodeAt(i + 7)))
+    ) {
       const hex = line.slice(i, i + 7);
       const swatch = includeColorSwatch
         ? `<span style="display:inline-block;width:0;height:0;border:4px solid ${hex};margin-right:3px;vertical-align:middle;"></span>`
@@ -186,35 +316,38 @@ export function highlightHrLine(line: string, includeColorSwatch: boolean = true
     }
 
     // HR-Lang possessive field/module operator (obj's field, math' abs)
-    if (ch === "'" && i > 0 && /[a-zA-Z0-9_)\]]/.test(line[i - 1])) {
-      if (line.startsWith("'s", i) && (i + 2 >= n || !/[a-zA-Z0-9_]/.test(line[i + 2]))) {
-        out += `<span style="color:#be185d;font-weight:bold;">'s</span>`;
-        i += 2;
-      } else {
-        out += `<span style="color:#be185d;font-weight:bold;">'</span>`;
-        i += 1;
+    if (c === 39 && i > 0) {
+      const prevC = line.charCodeAt(i - 1);
+      if (isIdentContCode(prevC) || prevC === 41 || prevC === 93) {
+        if (i + 1 < n && line.charCodeAt(i + 1) === 115 && (i + 2 >= n || !isIdentContCode(line.charCodeAt(i + 2)))) {
+          out += `<span style="color:#be185d;font-weight:bold;">'s</span>`;
+          i += 2;
+        } else {
+          out += `<span style="color:#be185d;font-weight:bold;">'</span>`;
+          i += 1;
+        }
+        continue;
       }
-      continue;
     }
 
-    // Check strings ("..." or '...')
-    if (ch === '"' || ch === "'") {
-      const quote = ch;
+    // Strings ("..." or '...')
+    if (c === 34 || c === 39) {
       let j = i + 1;
       while (j < n) {
-        if (line[j] === '\\') {
+        const jc = line.charCodeAt(j);
+        if (jc === 92) {
           j += 2;
           continue;
         }
-        if (line[j] === quote) {
+        if (jc === c) {
           j++;
           break;
         }
         j++;
       }
       const rawStr = line.slice(i, j);
-      // Highlight embedded hex color inside string
-      if (/^["']#[0-9a-fA-F]{6}["']$/.test(rawStr)) {
+      if (rawStr.length === 9 && rawStr.charCodeAt(1) === 35 && /^["']#[0-9a-fA-F]{6}["']$/.test(rawStr)) {
+        const quote = line[i];
         const hex = rawStr.slice(1, 8);
         const swatch = includeColorSwatch
           ? `<span style="display:inline-block;width:0;height:0;border:4px solid ${hex};margin:0 3px;vertical-align:middle;"></span>`
@@ -227,66 +360,87 @@ export function highlightHrLine(line: string, includeColorSwatch: boolean = true
       continue;
     }
 
-    // Check HTML tags (<div, </div>, <button, etc.)
-    if (ch === '<' && i + 1 < n && /[a-zA-Z/]/.test(line[i + 1])) {
-      let j = i + 1;
-      while (j < n && line[j] !== '>') j++;
-      if (j < n && line[j] === '>') {
-        const tagContent = line.slice(i, j + 1);
-        out += `<span style="color:#0f766e;font-weight:bold;">${escapeHtmlFast(tagContent)}</span>`;
-        i = j + 1;
-        continue;
+    // HTML tags (<div id="x" ...>) with attribute highlighting
+    if (c === 60 && i + 1 < n) {
+      const nextC = line.charCodeAt(i + 1);
+      if ((nextC >= 65 && nextC <= 90) || (nextC >= 97 && nextC <= 122) || nextC === 47) {
+        const closeIdx = line.indexOf('>', i + 1);
+        if (closeIdx !== -1) {
+          const tagContent = line.slice(i, closeIdx + 1);
+          const tagStyled = escapeHtmlFast(tagContent).replace(
+            /(&lt;\/?[a-zA-Z0-9-]+)|(\s+[a-zA-Z0-9_-]+)(=)(&quot;[^&]*&quot;)/g,
+            (_all, tagHead?: string, attrName?: string, eq?: string, attrVal?: string) => {
+              if (tagHead) return `<span style="color:#0f766e;font-weight:bold;">${tagHead}</span>`;
+              if (attrName) {
+                return `<span style="color:#0369a1;">${attrName}</span>${eq}<span style="color:#b45309;">${attrVal}</span>`;
+              }
+              return _all;
+            }
+          );
+          out += `<span style="color:#0f766e;">${tagStyled}</span>`;
+          i = closeIdx + 1;
+          continue;
+        }
       }
     }
 
-    // Check identifiers and keywords
-    if (/[a-zA-Z_$]/.test(ch)) {
+    // Identifiers and keywords (ASCII fast path — no HTML escaping needed on [a-zA-Z0-9_$-])
+    if (isIdentStartCode(c)) {
       let j = i + 1;
-      while (j < n && /[a-zA-Z0-9_$-]/.test(line[j])) j++;
+      while (j < n && isIdentContCode(line.charCodeAt(j))) j++;
       const word = line.slice(i, j);
 
-      // Look ahead for colon (manifest key or CSS property)
       let k = j;
-      while (k < n && (line[k] === ' ' || line[k] === '\t')) k++;
-      const followedByColon = k < n && line[k] === ':';
+      while (k < n && (line.charCodeAt(k) === 32 || line.charCodeAt(k) === 9)) k++;
+      const followedByColon = k < n && line.charCodeAt(k) === 58;
 
       if (followedByColon && MANIFEST_KEYS.has(word)) {
-        out += `<span style="color:#0369a1;font-weight:bold;">${escapeHtmlFast(word)}</span>`;
+        out += `<span style="color:#0369a1;font-weight:bold;">${word}</span>`;
+        prevKeyword = '';
+      } else if (HR_INTRINSICS.has(word)) {
+        out += `<span style="color:#0f766e;font-weight:bold;">${word}</span>`;
+        prevKeyword = '';
       } else if (HR_KEYWORDS.has(word)) {
-        out += `<span style="color:#7c3aed;font-weight:bold;">${escapeHtmlFast(word)}</span>`;
+        out += `<span style="color:#7c3aed;font-weight:bold;">${word}</span>`;
+        prevKeyword = HR_DECL_KEYWORDS.has(word) ? word : '';
       } else if (TS_KEYWORDS.has(word)) {
-        out += `<span style="color:#1d4ed8;font-weight:bold;">${escapeHtmlFast(word)}</span>`;
+        out += `<span style="color:#1d4ed8;font-weight:bold;">${word}</span>`;
+        prevKeyword = '';
+      } else if (prevKeyword) {
+        out += `<span style="color:#0369a1;font-weight:bold;">${word}</span>`;
+        prevKeyword = '';
       } else if (followedByColon && /^[a-z-]+$/.test(word)) {
-        out += `<span style="color:#0284c7;">${escapeHtmlFast(word)}</span>`;
+        out += `<span style="color:#0284c7;">${word}</span>`;
+        prevKeyword = '';
       } else {
-        out += escapeHtmlFast(word);
+        out += word;
+        prevKeyword = '';
       }
       i = j;
       continue;
     }
 
-    // Check numbers
-    if (/[0-9]/.test(ch)) {
+    // Numbers
+    if (c >= 48 && c <= 57) {
       let j = i + 1;
-      while (j < n && /[0-9.xXa-fA-F%]/.test(line[j])) j++;
-      const numStr = line.slice(i, j);
-      out += `<span style="color:#059669;font-weight:bold;">${escapeHtmlFast(numStr)}</span>`;
+      while (j < n && isNumContCode(line.charCodeAt(j))) j++;
+      out += `<span style="color:#059669;font-weight:bold;">${line.slice(i, j)}</span>`;
       i = j;
       continue;
     }
 
     // Braces and template backticks
-    if (ch === '`' || ch === '{' || ch === '}') {
-      out += `<span style="color:#be185d;font-weight:bold;">${escapeHtmlFast(ch)}</span>`;
+    if (c === 96 || c === 123 || c === 125) {
+      out += `<span style="color:#be185d;font-weight:bold;">${line[i]}</span>`;
       i++;
       continue;
     }
 
-    out += escapeHtmlFast(ch);
+    out += escapeSingleCharCode(line[i], c);
     i++;
   }
 
-  if (includeColorSwatch) {
+  if (canCache) {
     if (LINE_HIGHLIGHT_CACHE.size >= MAX_LINE_CACHE_ENTRIES) {
       LINE_HIGHLIGHT_CACHE.clear();
     }
@@ -371,8 +525,9 @@ export function renderSingleNumberedCodeRowInnerHtml(opts: {
   activeCol?: number;
   searchQuery?: string;
   selection?: CodeSelectionRange | null;
+  linkedControlIds?: ReadonlySet<string>;
 }): { rowBg: string; hasDiag: boolean; innerHtml: string } {
-  const { lineNum, rawLine, activeLine, breakpointLines, execPausedLine, diagnostics, activeCol, selection } = opts;
+  const { lineNum, rawLine, activeLine, breakpointLines, execPausedLine, diagnostics, activeCol, selection, linkedControlIds } = opts;
   const cleanSearch = (opts.searchQuery || '').trim().toLowerCase();
   const isExec = execPausedLine === lineNum;
   const hasBkpt = breakpointLines ? breakpointLines.has(lineNum) : false;
@@ -420,7 +575,7 @@ export function renderSingleNumberedCodeRowInnerHtml(opts: {
     const e0 = lineNum === selection.endLine ? selection.endCol - 1 : rawLine.length;
     highlighted = renderSelectedRawLineHtml(rawLine, s0, e0);
   } else {
-    highlighted = highlightHrLine(rawLine);
+    highlighted = highlightHrLine(rawLine, true, linkedControlIds);
   }
   if (isCurrent && typeof activeCol === 'number' && activeCol >= 1) {
     const clampedCol = Math.min(rawLine.length, Math.max(0, activeCol - 1));
@@ -428,7 +583,7 @@ export function renderSingleNumberedCodeRowInnerHtml(opts: {
   }
   const diagUnderline = diagMsg ? 'text-decoration:underline wavy #dc2626;' : '';
   const diagBadge = diagMsg
-    ? ` <span class="ed-diag-inline" title="${escapeHtmlFast(diagMsg)}" style="display:inline-block;text-decoration:none;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;color:#be123c;background-color:#ffe4e6;border:1px solid #fda4af;padding:0 4px;font-size:9.5px;margin-left:8px;">&#10005; ${escapeHtmlFast(diagMsg)}</span>`
+    ? ` <span class="ed-diag-inline" title="${escapeHtmlFast(diagMsg)}" style="display:inline-block;text-decoration:none;max-width:440px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;color:#be123c;background-color:#ffe4e6;border:1px solid #fda4af;padding:0 4px;font-size:9.5px;margin-left:8px;">&#10005; ${escapeHtmlFast(diagMsg)}</span>`
     : '';
   const innerHtml =
     `<span class="ed-bkpt-gutter" data-bkpt-line="${lineNum}" title="${gutterTitle}" style="width:16px;flex:0 0 16px;${gutterBgStyle}border-right:1px solid #aca899;display:flex;align-items:center;justify-content:center;user-select:none;cursor:pointer;box-sizing:border-box;">${markerHtml}</span>` +
@@ -445,7 +600,8 @@ export function renderNumberedCodeHtml(
   diagnostics?: Map<number, string>,
   activeCol?: number,
   searchQuery?: string,
-  selection?: CodeSelectionRange | null
+  selection?: CodeSelectionRange | null,
+  linkedControlIds?: ReadonlySet<string>
 ): string {
   const normalized = (source || '').replace(/\r\n/g, '\n');
   const lines = normalized.split('\n');
@@ -463,6 +619,7 @@ export function renderNumberedCodeHtml(
       activeCol,
       searchQuery,
       selection,
+      linkedControlIds,
     });
     const rowBgStyle = part.rowBg ? `background-color:${part.rowBg};` : '';
     rows.push(
@@ -473,36 +630,46 @@ export function renderNumberedCodeHtml(
   return rows.join('');
 }
 
+let cachedOutlineSource: string | null = null;
+let cachedOutlineInfo: HrOutlineInfo | null = null;
+
 /**
  * Extracts structural outline and manifest metadata from HR-Lang source code.
  */
 export function extractHrOutline(source: string): HrOutlineInfo {
-  const appMatch = source.match(/\bapp\s+([a-zA-Z0-9_-]+)/);
-  const nameMatch = source.match(/name\s*:\s*["'`]([^"'`]+)["'`]/);
-  const catMatch = source.match(/category\s*:\s*["'`]([^"'`]+)["'`]/);
-  const bgMatch = source.match(/icon_bg\s*:\s*["'`]([^"'`]+)["'`]/);
-  const wMatch = source.match(/width\s*:\s*([0-9]+)/);
-  const hMatch = source.match(/height\s*:\s*([0-9]+)/);
+  const safeSrc = source || '';
+  if (cachedOutlineSource === safeSrc && cachedOutlineInfo) {
+    return cachedOutlineInfo;
+  }
+  const appMatch = safeSrc.match(/\bapp\s+([a-zA-Z0-9_-]+)/);
+  const nameMatch = safeSrc.match(/name\s*:\s*["'`]([^"'`]+)["'`]/);
+  const catMatch = safeSrc.match(/category\s*:\s*["'`]([^"'`]+)["'`]/);
+  const bgMatch = safeSrc.match(/icon_bg\s*:\s*["'`]([^"'`]+)["'`]/);
+  const wMatch = safeSrc.match(/width\s*:\s*([0-9]+)/);
+  const hMatch = safeSrc.match(/height\s*:\s*([0-9]+)/);
 
   const functions: string[] = [];
   const fnRe = /\bcook\s+([a-zA-Z_][a-zA-Z0-9_]*)/g;
   let m: RegExpExecArray | null;
-  while ((m = fnRe.exec(source)) !== null) {
+  while ((m = fnRe.exec(safeSrc)) !== null) {
     functions.push(m[1]);
   }
   const tsFnRe = /\bfunction\s+([a-zA-Z_][a-zA-Z0-9_]*)/g;
-  while ((m = tsFnRe.exec(source)) !== null) {
+  while ((m = tsFnRe.exec(safeSrc)) !== null) {
     functions.push(m[1]);
   }
 
   const structs: string[] = [];
   const stRe = /\bdrip\s+([a-zA-Z_][a-zA-Z0-9_]*)/g;
-  while ((m = stRe.exec(source)) !== null) {
+  while ((m = stRe.exec(safeSrc)) !== null) {
     structs.push(m[1]);
   }
 
-  const lines = (source || '').split('\n').length;
-  return {
+  let lineCount = 1;
+  for (let i = 0; i < safeSrc.length; i++) {
+    if (safeSrc.charCodeAt(i) === 10) lineCount++;
+  }
+  const info: HrOutlineInfo = {
     appId: appMatch ? appMatch[1] : 'hr_script',
     appName: nameMatch ? nameMatch[1] : (appMatch ? appMatch[1] : 'HR Script'),
     category: catMatch ? catMatch[1] : 'Applications',
@@ -510,12 +677,15 @@ export function extractHrOutline(source: string): HrOutlineInfo {
     iconBg: bgMatch ? bgMatch[1] : '#0284c7',
     functions,
     structs,
-    hasUi: /\b(ui|html|template)\s*:/.test(source),
-    hasStyle: /\b(style|css|styles)\s*:/.test(source),
-    hasScript: /\b(script|ts|js|client_script)\s*:/.test(source),
-    lineCount: lines,
-    byteCount: (source || '').length,
+    hasUi: /\b(ui|html|template)\s*:/.test(safeSrc),
+    hasStyle: /\b(style|css|styles)\s*:/.test(safeSrc),
+    hasScript: /\b(script|ts|js|client_script)\s*:/.test(safeSrc),
+    lineCount,
+    byteCount: safeSrc.length,
   };
+  cachedOutlineSource = safeSrc;
+  cachedOutlineInfo = info;
+  return info;
 }
 
 /**

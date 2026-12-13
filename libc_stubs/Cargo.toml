@@ -14,12 +14,13 @@ doctest = false
 [dependencies]
 libhr_common = { path = "../../hr-lang/crates/libhr_common", default-features = false }
 libm = "0.2"
-miniz_oxide = { version = "0.8", default-features = false }
+miniz_oxide = { version = "0.9", default-features = false }
 p384 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 webpki-roots = { version = "1.0", default-features = false }
 
 [features]
 servo_user = []
+flm_user = []
 slim_arena = []
 fake_js_stubs = []
 

@@ -8,11 +8,12 @@
  * - Kernel ExFAT root directory hydration via `/api/kernel/exfat/list`
  */
 
-import { AppDefinition, AppId, HrAppBackendSpec, ShellEvent, VfsNode, WindowManagerInterface } from './types';
+import { AppDefinition, AppId, HrAppBackendSpec, ShellEvent, VfsNode, WindowManagerInterface, escapeHtml } from './types';
 import { VFS_INSTANCE, createEmptyVfsChildren } from './vfs';
 import { EXFAT_SERVICE } from './exfat_service';
 import { HR_APP_BUS, SAFE_APP_ID_RE } from './hr_app_bus';
 import { hasLiveKernelGateway } from './surface';
+import { renderDesktopModal } from './window_gestures';
 import type { HrAppManifest, HrAppPackage } from './hr_sdk';
 
 const INSTALLED_STORAGE_KEY = 'hros_installed_hrapp_registry_v1';
@@ -20,6 +21,7 @@ const PROTECTED_SYSTEM_APP_IDS: ReadonlySet<string> = new Set<string>(Object.val
 const FORBIDDEN_OBJ_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 const VALID_CAPABILITY_RE = /^[a-z0-9:_-]{1,32}$/;
 const VALID_ROUTE_FN_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const VALID_NATIVE_API_PREFIX_RE = /^\/api\/kernel\/app\/[a-z0-9_-]{1,48}$/;
 
 export interface ParsedManifestExtensions {
   readonly permissions?: string[];
@@ -109,9 +111,12 @@ export function parseManifestExtensions(appBody: string): ParsedManifestExtensio
 
   let backend: HrAppBackendSpec | undefined;
   const routesMatch = /\broutes\s*:\s*\{([^}]*)\}/.exec(appBody);
-  const kindMatch = /\bkind\s*:\s*["'`](hr-wasm|wasi-p1)["'`]/.exec(appBody);
+  const kindMatch = /\bkind\s*:\s*["'`](hr-wasm|wasi-p1|native-elf)["'`]/.exec(appBody);
   const entryMatch = /\bentry\s*:\s*["'`]([^"'`]+)["'`]/.exec(appBody);
-  if (routesMatch || kindMatch) {
+  const nativeBinMatch = /\bnativeBinary\s*:\s*["'`]([^"'`]+)["'`]/.exec(appBody);
+  const nativePrefixMatch = /\bnativeApiPrefix\s*:\s*["'`]([^"'`]+)["'`]/.exec(appBody);
+  const wasmFallbackMatch = /\bwasmFallback\s*:\s*["'`](hr-wasm|wasi-p1)["'`]/.exec(appBody);
+  if (routesMatch || kindMatch || nativeBinMatch || nativePrefixMatch) {
     const routes: Record<string, string> = {};
     if (routesMatch) {
       const pairRe = /["'`]([^"'`]+)["'`]\s*:\s*["'`]([^"'`]+)["'`]/g;
@@ -124,10 +129,21 @@ export function parseManifestExtensions(appBody: string): ParsedManifestExtensio
         }
       }
     }
-    const kind: 'hr-wasm' | 'wasi-p1' = kindMatch && kindMatch[1] === 'wasi-p1' ? 'wasi-p1' : 'hr-wasm';
+    const rawKind = kindMatch ? kindMatch[1] : nativeBinMatch ? 'native-elf' : 'hr-wasm';
+    const kind: HrAppBackendSpec['kind'] =
+      rawKind === 'native-elf' ? 'native-elf' : rawKind === 'wasi-p1' ? 'wasi-p1' : 'hr-wasm';
+    const nativeBinary = nativeBinMatch ? nativeBinMatch[1].trim() : '';
+    const nativeApiPrefix = nativePrefixMatch ? nativePrefixMatch[1].trim() : '';
+    const wasmFallback: 'hr-wasm' | 'wasi-p1' | undefined =
+      wasmFallbackMatch && (wasmFallbackMatch[1] === 'hr-wasm' || wasmFallbackMatch[1] === 'wasi-p1')
+        ? wasmFallbackMatch[1]
+        : undefined;
     backend = {
       kind,
       ...(entryMatch ? { entry: entryMatch[1].trim() } : {}),
+      ...(nativeBinary.startsWith('/') && !nativeBinary.includes('..') ? { nativeBinary } : {}),
+      ...(VALID_NATIVE_API_PREFIX_RE.test(nativeApiPrefix) ? { nativeApiPrefix } : {}),
+      ...(wasmFallback ? { wasmFallback } : {}),
       ...(Object.keys(routes).length > 0 ? { routes } : {}),
     };
   }
@@ -773,9 +789,69 @@ export async function fetchKernelDriversAsync(): Promise<KernelDriversSnapshot |
   }
 }
 
+const UNINSTALL_CONFIRM_MODAL_ID = 'hros-uninstall-confirm-modal';
+
+/**
+ * Prompts the user with a confirmation modal before uninstalling a `.hrapp` package
+ * from any GUI entry point (Add or Remove Programs or Desktop Icon context menu).
+ */
+export function confirmAndUninstallApp(
+  rawAppId: string,
+  displayName: string,
+  wm?: WindowManagerInterface,
+  opts?: { purgeData?: boolean; onCompleted?: (res: UninstallAppResult) => void }
+): void {
+  const appId = normalizeTargetAppId(rawAppId);
+  if (!appId || !SAFE_APP_ID_RE.test(appId)) {
+    wm?.notify(`Invalid application ID "${rawAppId}"`, 'error', 'Add or Remove Programs');
+    return;
+  }
+  if (isBuiltInSystemApp(appId)) {
+    wm?.notify(`Cannot uninstall core OS application "${appId}"`, 'error', 'Add or Remove Programs');
+    return;
+  }
+  if (typeof document === 'undefined' || typeof renderDesktopModal !== 'function') {
+    const res = uninstallInstalledApp(appId, wm, { purgeData: opts?.purgeData ?? true });
+    if (!res.ok && res.reason) wm?.notify(res.reason, 'error', 'Add or Remove Programs');
+    opts?.onCompleted?.(res);
+    return;
+  }
+  document.getElementById(UNINSTALL_CONFIRM_MODAL_ID)?.remove();
+  const label = (displayName || appId).trim();
+  const bodyHtml =
+    `<div style="font-size:12.5px;color:#f8fafc;margin-bottom:8px;">Are you sure you want to uninstall <b>${escapeHtml(label)}</b> <span style="color:#94a3b8;font-family:'DejaVu Sans Mono',monospace;font-size:11px;">(${escapeHtml(appId)})</span>?</div>` +
+    `<div style="font-size:11px;color:#94a3b8;">This will close the app if running and remove its Desktop shortcut, Start Menu entry, package files, and saved local data from HR-OS.</div>`;
+  renderDesktopModal('Uninstall Application', bodyHtml, {
+    width: 420,
+    modalId: UNINSTALL_CONFIRM_MODAL_ID,
+    buttons: [
+      {
+        id: 'hros-uninstall-cancel-btn',
+        label: 'Cancel',
+        primary: false,
+        onClick: close => close(),
+      },
+      {
+        id: 'hros-uninstall-confirm-btn',
+        label: 'Uninstall',
+        danger: true,
+        onClick: close => {
+          close();
+          const res = uninstallInstalledApp(appId, wm, { purgeData: opts?.purgeData ?? true });
+          if (!res.ok && res.reason) {
+            wm?.notify(res.reason, 'error', 'Add or Remove Programs');
+          }
+          opts?.onCompleted?.(res);
+        },
+      },
+    ],
+  });
+}
+
 if (typeof window !== 'undefined') {
   const g = window as unknown as Record<string, unknown>;
   g.uninstallInstalledApp = uninstallInstalledApp;
+  g.confirmAndUninstallApp = confirmAndUninstallApp;
   g.listInstalledPackages = listInstalledPackages;
   g.rehydrateInstalledApps = rehydrateInstalledApps;
   g.hydrateExfatDirectoryFromKernel = hydrateExfatDirectoryFromKernel;

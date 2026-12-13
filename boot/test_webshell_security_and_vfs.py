@@ -58,7 +58,7 @@ def _build_temp_shell_bundles(tmp_dir: str) -> tuple[str, str]:
         src = re.sub(r"\bexport\s+", "", src)
         chunks.append(f"// Module: {os.path.basename(rel_mod)}\n{src}")
 
-    concat_ts = os.path.join(tmp_dir, "shell_concat.ts")
+    concat_ts = os.path.join(tmp_dir, "shell_global.ts")
     global_js = os.path.join(tmp_dir, "shell_global.js")
     pathlib.Path(concat_ts).write_text("\n".join(chunks), encoding="utf-8")
 
@@ -70,8 +70,8 @@ def _build_temp_shell_bundles(tmp_dir: str) -> tuple[str, str]:
         else ([sys_tsc] if sys_tsc else ["npx", "--no-install", "tsc"])
     )
     tsc_cmd = tsc_prefix + [
-        "--target", "ES2020", "--module", "None", "--lib", "DOM,ES2020",
-        "--strict", "--noImplicitAny", "--removeComments", "--outFile", global_js, concat_ts,
+        "--target", "ES2020", "--module", "ES2020", "--lib", "DOM,ES2020",
+        "--strict", "--noImplicitAny", "--removeComments", "--outDir", tmp_dir, concat_ts,
     ]
     res = subprocess.run(tsc_cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=60, check=False)
     if res.returncode != 0:

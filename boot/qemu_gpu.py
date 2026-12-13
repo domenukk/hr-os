@@ -74,6 +74,35 @@ def discover_rendernode() -> str | None:
     return None
 
 
+def discover_virgl_render_server(qemu_bin: str) -> str | None:
+    """Resolve `virgl_render_server` from env, a companion QEMU sysroot, or `/usr/libexec`."""
+    override = os.environ.get("RENDER_SERVER_EXEC_PATH", "").strip()
+    if override and os.access(override, os.X_OK):
+        return override
+    candidates: list[pathlib.Path] = []
+    qpath = pathlib.Path(qemu_bin)
+    if qpath.is_absolute():
+        resolved = qpath.resolve()
+        for base in (qpath.parent.parent, resolved.parent.parent, resolved.parent.parent.parent):
+            candidates.append(base / "usr" / "libexec" / "virgl_render_server")
+            candidates.append(base / "libexec" / "virgl_render_server")
+    candidates.append(pathlib.Path("/usr/libexec/virgl_render_server"))
+    for cand in candidates:
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return None
+
+
+def build_qemu_env(caps: HostGpuCapabilities, resolved_mode: str) -> dict[str, str]:
+    """Return an environment copy with `RENDER_SERVER_EXEC_PATH` populated for Venus sysroots."""
+    env = os.environ.copy()
+    if resolved_mode == "venus" and not env.get("RENDER_SERVER_EXEC_PATH", "").strip():
+        server = discover_virgl_render_server(caps.qemu_bin)
+        if server is not None:
+            env["RENDER_SERVER_EXEC_PATH"] = server
+    return env
+
+
 def _run_probe(cmd: list[str]) -> str:
     try:
         res = subprocess.run(
@@ -331,7 +360,8 @@ def main(argv: list[str] | None = None) -> int:
         f"[HROS-GPU-LAUNCH] mode={resolved_mode} rendernode={caps.rendernode} "
         f"res={args.xres}x{args.yres}\n"
     )
-    os.execvp(cmd[0], cmd)
+    env = build_qemu_env(caps, resolved_mode)
+    os.execvpe(cmd[0], cmd, env)
 
 
 if __name__ == "__main__":

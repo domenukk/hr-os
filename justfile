@@ -43,13 +43,14 @@ verify-with-hr-lang:
 test-fuzz:
     cargo test -j 2 --manifest-path fuzz/Cargo.toml -- --test-threads=2
 
-# Run Clippy across the HR-OS workspace and fuzz crate
+# Run Clippy across the HR-OS workspace, fuzz crate, and optional flm_port crate
 [group('workspace')]
 clippy:
     cargo clippy -j 2 --workspace --all-targets -- -D warnings
     cargo clippy -j 2 --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+    [ ! -d ../edge0-rs ] || cargo clippy -j 2 --manifest-path boot/flm_port/Cargo.toml --all-targets -- -D warnings
 
-# Check Rust formatting across HR-OS workspace, bare-metal crates, fuzz, and Servo port
+# Check Rust formatting across HR-OS workspace, bare-metal crates, fuzz, and standalone ports
 [group('workspace')]
 fmt-check:
     cargo fmt -p hr-os -- --check
@@ -126,6 +127,48 @@ servo-export-bundle:
 [group('hr-os')]
 servo-port-build:
     python3 -B boot/servo_port/build_servo_port.py -j 2
+
+# Build optional VirtIO-GPU Venus + CPU-SIMD libhros_flm.a (with flm-get) and verify bare-metal link
+[group('hr-os')]
+flm-port-build:
+    python3 -B boot/flm_port/build_flm_port.py --offline --features flm-get --verify-link --target-dir target/flm_port_get -j 2
+
+# Cross-compile and link-verify optional libhros_flm_aarch64.a for AArch64 EL0t
+[group('hr-os')]
+flm-port-aarch64:
+    python3 -B boot/flm_port/build_flm_port.py --arch aarch64 --offline --verify-link --target-dir target/flm_port_aarch64 -j 2
+
+# Build standalone Ring-3 Full-RELRO ferrisLM ELF binary (boot/flm_user.elf)
+[group('hr-os')]
+flm-user-elf:
+    python3 -B boot/flm_port/build_flm_port.py --offline --features flm-get --build-user-elf --target-dir target/flm_port_get -j 2
+    ls -lh boot/flm_user.elf
+
+# Run host unit, multi-turn KV, streaming, and hermetic flm-get tests for optional boot/flm_port
+[group('hr-os')]
+flm-port-test:
+    cargo test -j 2 --offline --manifest-path boot/flm_port/Cargo.toml --features flm-get -- --test-threads=2
+
+# Build FLM-enabled Ring-3 Servo desktop ELF (boot/servo_user.elf with in-process /api/kernel/app/flm-chat/*)
+[group('hr-os')]
+servo-user-flm: flm-port-build
+    python3 -B boot/build_kernel.py servo-user --with-flm --offline
+    ls -lh boot/servo_user.elf
+
+# Create ExFAT disk image (boot/disk.img) with FLM-enabled Servo, HR-Chat .hrapp, and optional model dir
+[group('hr-os')]
+servo-disk-flm model_dir='../edge0-rs/models/flm-tiny': servo-kernel servo-user-flm
+    python3 -B boot/create_servo_disk.py boot/disk.img --with-flm --flm-model-dir "{{model_dir}}"
+
+# Boot HR-OS Servo desktop with VirtIO-GPU Venus / GPU forwarding and FLM disk image
+[group('hr-os')]
+run-servo-flm mode='auto':
+    python3 -B boot/qemu_gpu.py --kernel boot/kernel32.elf --disk boot/disk.img --memory-mb 8192 --mode "{{mode}}" -- -device e1000,netdev=net0,mac=52:54:00:12:34:56 -netdev user,id=net0,hostfwd=tcp::8081-:80
+
+# Run offline + live QEMU VirtIO-GPU Venus VRAM staging, CPU parity, and Servo FLM desktop E2E tests
+[group('hr-os')]
+test-flm-live:
+    HROS_RUN_LIVE_TESTS=1 python3 -B boot/test_flm_venus_live.py --live
 
 # Build the bare-metal Servo desktop kernel (boot/kernel32.elf)
 [group('hr-os')]

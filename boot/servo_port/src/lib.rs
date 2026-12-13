@@ -5,6 +5,7 @@
 //! advance animations, and dispatch in-DOM user input events.
 
 pub(crate) mod browser_views;
+pub(crate) mod flm_routes;
 pub mod input;
 pub mod rendering_context;
 pub mod virgl_gl;

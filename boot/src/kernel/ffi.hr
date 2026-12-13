@@ -52,6 +52,10 @@ jailbreak {{rust}} {uwu}
     cook hr_jit_register_symbol |d-_-b name_addr, d-_-b name_len, d-_-b func_addr| ~> d-_-b >_<
     ~//~ Initialize all runtime symbols for the compiler (call once at boot)
     cook hr_jit_init_symbols || >_<
+    ~//~ Run bare-metal #![no_std] cit W^X slab + CFI + cache self-test (returns 42 on OK)
+    cook hr_cit_selftest || ~> d-_-b >_<
+    ~//~ Compile and execute HR-Lang source via cached cit W^X slabs
+    cook hr_cit_compile_and_run |d-_-b src_addr, d-_-b src_len| ~> d-_-b >_<
     ~//~ Register TCP function implementation
     ~//~ Kind: 0=listen, 1=accept, 2=send, 3=recv
     cook hr_tcp_register |d-_-b kind, d-_-b func_addr| >_<

@@ -1059,6 +1059,16 @@ pub unsafe fn serve_kernel_api_http_with_body(
     if out_buf.is_null() || out_buf_max == 0 {
         return 0;
     }
+    if let Some(n) = super::flm_api::try_serve_flm_kernel_api(
+        method,
+        eff_path,
+        req_body,
+        preserve_response_headers,
+        out_buf,
+        out_buf_max,
+    ) {
+        return n;
+    }
     if let Some(n) = try_serve_large_kernel_wasm_jsonp_with_body(
         method,
         eff_path,

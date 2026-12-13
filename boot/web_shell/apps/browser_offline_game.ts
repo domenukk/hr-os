@@ -6,6 +6,9 @@
  * user presses Space / ArrowUp or taps the canvas.
  */
 
+import { escapeHtml } from '../core/types';
+import { isStandardRgbBrowser } from '../core/surface';
+
 export const OFFLINE_GAME_WIDTH = 460;
 export const OFFLINE_GAME_HEIGHT = 104;
 export const OFFLINE_GROUND_Y = 86;
@@ -48,9 +51,30 @@ export interface OfflineRoverState {
 
 const GATEWAY_LOCAL_URL_RE =
   /^https?:\/\/(?:10\.0\.2\.2|127\.0\.0\.1|localhost)(?::\d+)?\/([^?#]*)(?:[?#].*)?$/i;
+const SAFE_EXTERNAL_HTTP_URL_RE = /^https?:\/\/[^\s<>"'`]+$/i;
 
 export function isGatewayLocalHostUrl(url: string): boolean {
   return GATEWAY_LOCAL_URL_RE.test(url);
+}
+
+/**
+ * Renders an honest host-browser CORS notice and safe external-tab link when a live public
+ * HTTP(S) page is blocked by the user's host browser in Web/WASM mode.
+ */
+export function renderWebCorsHintHtml(url: string): string {
+  const trimmed = String(url || '').trim();
+  if (!SAFE_EXTERNAL_HTTP_URL_RE.test(trimmed) || isGatewayLocalHostUrl(trimmed)) return '';
+  const isHostBrowser = typeof isStandardRgbBrowser === 'function' && isStandardRgbBrowser();
+  const isNativeServo = typeof window !== 'undefined' && window.__hros_native_webview_host === true;
+  if (!isHostBrowser || isNativeServo) return '';
+  const safeHref = escapeHtml(trimmed);
+  return (
+    `<div class="net-err-cors-box" style="margin:8px 0;padding:8px 10px;background:#eff6ff;border:1px solid #93c5fd;color:#1e3a8a;font-size:11px;line-height:1.45;">` +
+      `<div style="font-weight:bold;margin-bottom:3px;">Web/WASM Mode: Host Browser CORS Restriction</div>` +
+      `<div>CosmoBrowse fetches real servers via <code>fetch()</code> — external pages are never hardcoded. Sites sending <code>Access-Control-Allow-Origin: *</code> (e.g. <b>servo.org</b>, Open-Meteo) load directly; others are blocked by your host browser. Bare-metal HR-OS (QEMU / AArch64) connects directly over TCP + TLS 1.3.</div>` +
+      `<div style="margin-top:6px;"><a class="net-err-external-link" href="${safeHref}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background:#245edb;color:#ffffff;text-decoration:none;font-weight:bold;padding:3px 10px;border:1px solid #003c74;font-size:11px;">Open in Host Browser Tab &#8599;</a></div>` +
+    `</div>`
+  );
 }
 
 function nextXorShift32(state: OfflineRoverState): number {

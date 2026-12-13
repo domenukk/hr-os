@@ -21,8 +21,8 @@ import { EXFAT_SERVICE } from '../core/exfat_service';
 import { HrAppInstaller, HrAppPackage } from '../core/hr_sdk';
 import {
   InstalledAppRecord,
+  confirmAndUninstallApp,
   listInstalledPackages,
-  uninstallInstalledApp,
 } from '../core/hr_app_lifecycle';
 import { openFileInEditor } from './editor';
 
@@ -266,11 +266,10 @@ export function bindProgramsManagerControls(body: HTMLElement, wm: WindowManager
         'padding:2px 7px;font-size:10px;background-color:#fee2e2;border:1px solid #dc2626;color:#991b1b;font-weight:bold;cursor:pointer;';
       applySolidSurface(unBtn, '#fee2e2');
       unBtn.onclick = () => {
-        const res = uninstallInstalledApp(rec.id, wm, { purgeData: true });
-        if (!res.ok && res.reason) {
-          wm.notify(res.reason, 'error', 'Add or Remove Programs');
-        }
-        renderList();
+        confirmAndUninstallApp(rec.id, rec.name, wm, {
+          purgeData: true,
+          onCompleted: () => renderList(),
+        });
       };
       actions.appendChild(unBtn);
     }
@@ -284,16 +283,18 @@ export function bindProgramsManagerControls(body: HTMLElement, wm: WindowManager
     if (!listEl) return;
     const all = listInstalledPackages(wm);
     const needle = query.trim().toLowerCase();
-    const filtered = all.filter(rec => {
-      if (filterMode === ProgramFilterMode.User && rec.isBuiltIn) return false;
-      if (filterMode === ProgramFilterMode.BuiltIn && !rec.isBuiltIn) return false;
-      if (!needle) return true;
-      return (
-        rec.name.toLowerCase().includes(needle) ||
-        rec.id.toLowerCase().includes(needle) ||
-        rec.category.toLowerCase().includes(needle)
-      );
-    });
+    const filtered = all
+      .filter(rec => {
+        if (filterMode === ProgramFilterMode.User && rec.isBuiltIn) return false;
+        if (filterMode === ProgramFilterMode.BuiltIn && !rec.isBuiltIn) return false;
+        if (!needle) return true;
+        return (
+          rec.name.toLowerCase().includes(needle) ||
+          rec.id.toLowerCase().includes(needle) ||
+          rec.category.toLowerCase().includes(needle)
+        );
+      })
+      .sort((a, b) => Number(a.isBuiltIn) - Number(b.isBuiltIn) || a.name.localeCompare(b.name));
     listEl.innerHTML = '';
     if (filtered.length === 0) {
       listEl.innerHTML =

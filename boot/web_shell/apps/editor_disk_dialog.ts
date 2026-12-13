@@ -118,7 +118,7 @@ export function openEditorDiskDialog(opts: {
       renderDir(norm);
       return;
     }
-    dialog.remove();
+    closeDialog();
     if (opts.mode === 'open') opts.onOpenPath(norm);
     else opts.onSavePath(norm);
   };
@@ -288,8 +288,24 @@ export function openEditorDiskDialog(opts: {
     };
   }
 
+  const closeDialog = (): void => {
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('keydown', onDialogEsc, true);
+    }
+    dialog.remove();
+  };
+  const onDialogEsc = (ev: KeyboardEvent): void => {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeDialog();
+    }
+  };
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', onDialogEsc, true);
+  }
   const closeBtn = dialog.querySelector('#ed-dlg-close') as HTMLElement | null;
-  if (closeBtn) closeBtn.onclick = () => dialog.remove();
+  if (closeBtn) closeBtn.onclick = closeDialog;
   const okBtn = dialog.querySelector('#ed-dlg-ok') as HTMLElement | null;
   if (okBtn) okBtn.onclick = submitDialog;
 
@@ -336,7 +352,7 @@ export function openEditorDiskDialog(opts: {
       submitDialog();
     } else if (ev.key === 'Escape') {
       ev.preventDefault();
-      dialog.remove();
+      closeDialog();
     }
   };
   container.appendChild(dialog);

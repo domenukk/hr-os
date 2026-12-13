@@ -400,6 +400,8 @@ def _stage_disk_files(
     *,
     include_servo_elf: bool = True,
     servo_elf_override: str | os.PathLike[str] | None = None,
+    with_flm: bool = False,
+    flm_model_dir: str | os.PathLike[str] | None = None,
 ) -> list[pathlib.Path]:
     """Populate the staging directory with HR-OS ExFAT assets and return sorted paths."""
     if include_servo_elf:
@@ -475,6 +477,22 @@ def _stage_disk_files(
         doom_src = PROJECT_ROOT / "boot" / "src" / "apps" / doom_hr
         if doom_src.is_file():
             shutil.copyfile(doom_src, staging_dir / doom_hr)
+    if with_flm or os.environ.get("HROS_FLM", "").strip() == "1":
+        hrapp_pkg = PROJECT_ROOT / "boot" / "flm_port" / "flm-chat.hrapp"
+        if not hrapp_pkg.is_file():
+            subprocess.run(
+                [sys.executable, "-B", str(PROJECT_ROOT / "boot" / "flm_port" / "package_flm_chat.py")],
+                cwd=PROJECT_ROOT, check=True,
+            )
+        shutil.copyfile(hrapp_pkg, staging_dir / "flm-chat.hrapp")
+        model_src_raw = flm_model_dir or os.environ.get("HROS_FLM_MODEL_DIR", "").strip() or None
+        if model_src_raw is not None:
+            model_src = pathlib.Path(model_src_raw)
+            if not model_src.is_dir():
+                raise FileNotFoundError(f"FLM model directory not found: {model_src}")
+            for entry in sorted(model_src.iterdir()):
+                if entry.is_file():
+                    shutil.copyfile(entry, staging_dir / entry.name)
     staged = sorted(p for p in staging_dir.iterdir() if p.is_file())
     import json as _json
     index_entries = [{"name": p.name, "size": p.stat().st_size} for p in staged]
@@ -498,6 +516,8 @@ def build_exfat_disk_image(
     servo_elf_path: str | None = None,
     disk_size_mb: int = DISK_SIZE_MB,
     copy_to_default: bool = True,
+    with_flm: bool = False,
+    flm_model_dir: str | None = None,
 ) -> int:
     """Build the standalone Servo ExFAT disk image and optionally copy to boot/disk.img."""
     os.chdir(PROJECT_ROOT)
@@ -518,6 +538,8 @@ def build_exfat_disk_image(
             fonts,
             include_servo_elf=True,
             servo_elf_override=servo_elf,
+            with_flm=with_flm,
+            flm_model_dir=flm_model_dir,
         )
         disk_img_path.unlink(missing_ok=True)
         _create_sparse_image(disk_img_path, disk_size_mb * 1024 * 1024)
@@ -1105,6 +1127,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--arch", choices=("x86_64", "aarch64"), default="x86_64", help="Target arch for --gpt-uefi.")
     parser.add_argument("--include-servo", action="store_true", help="Include boot/servo_user.elf in --gpt-uefi ExFAT.")
     parser.add_argument("--servo-elf", default=None, help="Override Servo ELF path staged as /servo.")
+    parser.add_argument("--with-flm", action="store_true", help="Stage optional flm-chat.hrapp onto ExFAT.")
+    parser.add_argument("--flm-model-dir", default=None, help="Optional local model directory staged onto ExFAT.")
     parser.add_argument("--no-copy-default", action="store_true", help="Do not overwrite boot/disk.img.")
     parser.add_argument("output_img", nargs="?", default=None, help="Output disk image path.")
     args = parser.parse_args(argv)
@@ -1122,6 +1146,8 @@ def main(argv: list[str] | None = None) -> int:
         servo_elf_path=args.servo_elf,
         disk_size_mb=args.size_mb or DISK_SIZE_MB,
         copy_to_default=not args.no_copy_default,
+        with_flm=args.with_flm,
+        flm_model_dir=args.flm_model_dir,
     )
 
 

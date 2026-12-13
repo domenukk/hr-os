@@ -105,8 +105,20 @@ export class EditorCursor2DController {
     return lines.join('\n');
   }
 
+  private cachedLinesSrc: string | null = null;
+  private cachedLinesArr: readonly string[] = [''];
+
+  private splitLinesReadonly(source: string): readonly string[] {
+    const s = source || '';
+    if (this.cachedLinesSrc !== s) {
+      this.cachedLinesSrc = s;
+      this.cachedLinesArr = s.split('\n');
+    }
+    return this.cachedLinesArr;
+  }
+
   public clampToSource(source: string): void {
-    const lines = (source || '').split('\n');
+    const lines = this.splitLinesReadonly(source);
     this.line = Math.max(1, Math.min(lines.length, this.line));
     const lineLen = (lines[this.line - 1] || '').length;
     this.col = Math.max(1, Math.min(lineLen + 1, this.col));
@@ -188,16 +200,11 @@ export class EditorCursor2DController {
     key: string,
     source: string
   ): { handled: boolean; updatedText: string; mutated: boolean } {
-    if (
-      key !== 'Enter' &&
-      key !== 'Backspace' &&
-      key !== ' '
-    ) {
-      this.smartEdit.clear();
-    }
-    const lines = (source || '').split('\n');
-    this.clampToSource(source);
-    const cur = lines[this.line - 1] || '';
+    if (key !== 'Enter' && key !== 'Backspace' && key !== ' ') this.smartEdit.clear();
+    const roLines = this.splitLinesReadonly(source);
+    this.line = Math.max(1, Math.min(roLines.length, this.line));
+    const cur = roLines[this.line - 1] || '';
+    this.col = Math.max(1, Math.min(cur.length + 1, this.col));
     const idx = this.col - 1;
 
     if (key === 'ArrowLeft') {
@@ -205,14 +212,14 @@ export class EditorCursor2DController {
         this.col--;
       } else if (this.line > 1) {
         this.line--;
-        this.col = (lines[this.line - 1] || '').length + 1;
+        this.col = (roLines[this.line - 1] || '').length + 1;
       }
       return { handled: true, updatedText: source, mutated: false };
     }
     if (key === 'ArrowRight') {
       if (this.col <= cur.length) {
         this.col++;
-      } else if (this.line < lines.length) {
+      } else if (this.line < roLines.length) {
         this.line++;
         this.col = 1;
       }
@@ -220,22 +227,22 @@ export class EditorCursor2DController {
     }
     if (key === 'ArrowUp') {
       this.line = Math.max(1, this.line - 1);
-      this.col = Math.min(this.col, (lines[this.line - 1] || '').length + 1);
+      this.col = Math.min(this.col, (roLines[this.line - 1] || '').length + 1);
       return { handled: true, updatedText: source, mutated: false };
     }
     if (key === 'ArrowDown') {
-      this.line = Math.min(lines.length, this.line + 1);
-      this.col = Math.min(this.col, (lines[this.line - 1] || '').length + 1);
+      this.line = Math.min(roLines.length, this.line + 1);
+      this.col = Math.min(this.col, (roLines[this.line - 1] || '').length + 1);
       return { handled: true, updatedText: source, mutated: false };
     }
     if (key === 'PageUp') {
       this.line = Math.max(1, this.line - 12);
-      this.col = Math.min(this.col, (lines[this.line - 1] || '').length + 1);
+      this.col = Math.min(this.col, (roLines[this.line - 1] || '').length + 1);
       return { handled: true, updatedText: source, mutated: false };
     }
     if (key === 'PageDown') {
-      this.line = Math.min(lines.length, this.line + 12);
-      this.col = Math.min(this.col, (lines[this.line - 1] || '').length + 1);
+      this.line = Math.min(roLines.length, this.line + 12);
+      this.col = Math.min(this.col, (roLines[this.line - 1] || '').length + 1);
       return { handled: true, updatedText: source, mutated: false };
     }
     if (key === 'Home') {
@@ -255,6 +262,7 @@ export class EditorCursor2DController {
       this.smartEdit.clear();
       return { handled: true, updatedText: this.insertText(source, '  '), mutated: true };
     }
+    const lines = roLines.slice();
     if (key === 'Enter') {
       const smartEnter = this.smartEdit.trySmartEnter(source, this.line, this.col, this.filePath);
       if (smartEnter) {
@@ -354,16 +362,17 @@ export function renderEditorHtml(initCode: string = SAMPLE_HR_APPS.counter): str
   const formModel = createDefaultVsFormModel();
   const bkptSet = new Set<number>(HR_DEBUG_ENGINE.getBreakpoints());
   const pausedLine = HR_DEBUG_ENGINE.getCurrentLine();
-  const highlightedHtml = renderNumberedCodeHtml(initCode, 1, bkptSet, pausedLine, undefined, 1);
+  const linkedIds = new Set<string>(formModel.controls.map(c => c.id));
+  const highlightedHtml = renderNumberedCodeHtml(initCode, 1, bkptSet, pausedLine, undefined, 1, '', null, linkedIds);
   const outline = extractHrOutline(initCode);
-  const formDesignerHtml = renderVs6FormDesignerHtml(formModel);
-  const propsHtml = renderVs6PropertiesHtml(formModel);
+  const formDesignerHtml = renderVs6FormDesignerHtml(formModel, initCode);
+  const propsHtml = renderVs6PropertiesHtml(formModel, initCode);
   const bevelBtn =
     'background-color:#d4d0c8;border-top:1px solid #ffffff;border-left:1px solid #ffffff;border-right:1px solid #808080;border-bottom:1px solid #808080;padding:1px 3px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:2px;font-size:10px;color:#000000;flex-shrink:0;';
 
   return `
     <div class="editor-container" style="position:relative;width:100%;height:100%;display:flex;flex-direction:column;background-color:#ece9d8;border:1px solid #7f9db9;border-radius:0;box-shadow:none;box-sizing:border-box;color:#000000;font-family:DejaVu Sans,sans-serif;font-size:11px;">
-      <style>#ed-syntax-view{scrollbar-width:none;-ms-overflow-style:none;}#ed-syntax-view::-webkit-scrollbar{width:0;height:6px;}</style>
+      <style>#ed-syntax-view{scrollbar-width:thin;}#ed-syntax-view::-webkit-scrollbar{width:0;height:7px;}#ed-syntax-view::-webkit-scrollbar-thumb{background:#94a3b8;border-radius:3px;}#vs6-right-dock{width:158px;flex:0 0 158px;display:flex;}#ed-dock-splitter{width:4px;flex:0 0 4px;display:block;}#vs6-toolbox{width:44px;flex:0 0 44px;}.editor-toolbar{overflow:hidden;}</style>
       
       <!-- HR-Code 6.0 Menu Bar -->
       <div class="xp-menubar" style="width:100%;flex:0 0 20px;height:20px;background-color:#ece9d8;border-bottom:1px solid #aca899;padding:2px 6px;display:flex;justify-content:space-between;align-items:center;color:#000000;font-size:10.5px;box-sizing:border-box;user-select:none;">
@@ -386,7 +395,7 @@ export function renderEditorHtml(initCode: string = SAMPLE_HR_APPS.counter): str
       <div id="ed-menubar-dropdown" style="display:none;position:absolute;top:20px;left:18px;min-width:168px;background-color:#ffffff;border:1px solid #808080;padding:2px;z-index:80;font-size:10.5px;color:#000000;"></div>
 
       <!-- HR-Code 6.0 Standard & Debug SVG Toolbar -->
-      <div class="editor-toolbar" style="width:100%;flex:0 0 26px;height:26px;background-color:#d4d0c8;border-top:1px solid #ffffff;border-bottom:1px solid #808080;padding:2px 3px;display:flex;align-items:center;gap:1px;flex-wrap:nowrap;box-sizing:border-box;overflow:hidden;">
+      <div class="editor-toolbar" style="width:100%;flex:0 0 26px;height:26px;background-color:#d4d0c8;border-top:1px solid #ffffff;border-bottom:1px solid #808080;padding:2px 3px;display:flex;align-items:center;gap:1px;flex-wrap:nowrap;box-sizing:border-box;">
         <button class="ed-btn" id="ed-new" title="New HR Project (Ctrl+N)" style="${bevelBtn}width:20px;height:20px;padding:0;">${VS6_SVG_ICONS.newForm}</button>
         <button class="ed-btn" id="ed-open" title="Open File from Disk (C: / E: / Home) (Ctrl+O)" aria-label="Open" style="${bevelBtn}width:20px;height:20px;padding:0;">${VS6_SVG_ICONS.openFile}</button>
         <button class="ed-btn" id="ed-save" title="Save File to ExFAT Disk (Ctrl+S)" style="${bevelBtn}width:20px;height:20px;padding:0;">${VS6_SVG_ICONS.saveDisk}</button>
@@ -413,7 +422,7 @@ export function renderEditorHtml(initCode: string = SAMPLE_HR_APPS.counter): str
           <option value="typescript">TypeScript</option>
         </select>
         <button class="ed-btn" id="ed-compile-btn" title="Verify Types, Consent, Borrows &amp; Emit .wasm (Ctrl+B)" aria-label="Compile" style="${bevelBtn}height:20px;padding:0 4px;color:#003399;font-weight:bold;">${VS6_SVG_ICONS.compileCheck}<span>Build</span></button>
-        <button class="ed-btn" id="ed-deploy-btn" title="Build &amp; Deploy .hrapp to Desktop, ExFAT (C:) &amp; USB (E:) (Ctrl+D)" style="${bevelBtn}padding:1px 4px;background-color:#000080;color:#ffffff;font-weight:bold;">${VS6_SVG_ICONS.exportPackage}<span>Deploy</span></button>
+        <button class="ed-btn" id="ed-deploy-btn" title="Build &amp; Deploy .hrapp to Desktop, ExFAT (C:) &amp; USB (E:)" style="${bevelBtn}padding:1px 4px;background-color:#000080;color:#ffffff;font-weight:bold;">${VS6_SVG_ICONS.exportPackage}<span>Deploy</span></button>
       </div>
 
       <!-- Code-Behind Navigation & Syntax Bar (shown in Code view) -->
@@ -433,6 +442,7 @@ export function renderEditorHtml(initCode: string = SAMPLE_HR_APPS.counter): str
             <option value="DblClick">DblClick</option>
             <option value="Load">Load</option>
           </select>
+          <button id="ed-jump-to-form-btn" title="Jump to linked control in Form Designer" style="${bevelBtn}height:17px;padding:0 5px;color:#003c74;font-weight:bold;font-size:9px;">&#8644; Form</button>
         </div>
         <div style="display:flex;align-items:center;gap:2px;">
           <select id="ed-exfat-select" style="display:none;">
@@ -468,7 +478,7 @@ export function renderEditorHtml(initCode: string = SAMPLE_HR_APPS.counter): str
 
       <!-- HR-Code 6.0 3-Column Docked Workbench (Toolbox | MDI Form/Code | Project & Properties) -->
       <div style="flex:1 1 0px;min-height:0;display:flex;width:100%;overflow:hidden;background-color:#d4d0c8;">
-        <div id="vs6-toolbox" style="width:44px;flex:0 0 44px;background-color:#d4d0c8;border-right:1px solid #808080;padding:2px;display:flex;flex-direction:column;gap:2px;box-sizing:border-box;overflow-y:auto;">
+        <div id="vs6-toolbox" style="background-color:#d4d0c8;border-right:1px solid #808080;padding:2px;display:flex;flex-direction:column;gap:2px;box-sizing:border-box;overflow-y:auto;">
           <div style="background-color:#000080;color:#ffffff;font-size:8.5px;font-weight:bold;text-align:center;padding:1px 0;">Tools</div>
           <div style="display:flex;flex-wrap:wrap;gap:2px;justify-content:center;">
             <button class="vs6-tool-btn" data-tool="pointer" title="Pointer Select" style="${bevelBtn}width:17px;height:17px;padding:0;background-color:#ffffff;">${VS6_SVG_ICONS.toolPointer}</button>
@@ -488,8 +498,8 @@ export function renderEditorHtml(initCode: string = SAMPLE_HR_APPS.counter): str
         </div>
 
         <div style="position:relative;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden;background-color:#ffffff;border:1px solid #808080;">
-          <div id="ed-form-designer" style="position:absolute;left:0px;top:0px;display:block;visibility:visible;width:calc(100% - 15px);height:100%;overflow:auto;z-index:2;">${formDesignerHtml}</div>
-          <div id="ed-syntax-view" class="editor-syntax-view" style="position:absolute;left:-3000px;top:-3000px;bottom:0px;display:block;visibility:visible;width:calc(100% - 15px);height:100%;background-color:#ffffff;box-sizing:border-box;font-family:DejaVu Sans Mono,monospace;font-size:11px;overflow-y:auto;overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none;cursor:text;z-index:1;">${highlightedHtml}</div>
+          <div id="ed-form-designer" style="position:absolute;left:0px;top:0px;display:block;visibility:visible;width:100%;height:100%;overflow:auto;z-index:2;">${formDesignerHtml}</div>
+          <div id="ed-syntax-view" tabindex="0" class="editor-syntax-view" style="position:absolute;left:-3000px;top:-3000px;bottom:0px;display:block;visibility:visible;width:calc(100% - 15px);height:100%;background-color:#ffffff;box-sizing:border-box;font-family:DejaVu Sans Mono,monospace;font-size:11px;overflow-y:auto;overflow-x:auto;cursor:text;outline:none;z-index:1;">${highlightedHtml}</div>
           <div id="ed-vscroll-rail" class="ed-vscroll" style="position:absolute;right:0px;top:0px;bottom:0px;width:15px;background-color:#ece9d8;border-left:1px solid #d4d0c8;display:flex;flex-direction:column;justify-content:space-between;user-select:none;z-index:4;box-sizing:border-box;">
             <div id="ed-scroll-up" title="Scroll Up" style="height:15px;background-color:#d4d0c8;border-top:1px solid #ffffff;border-left:1px solid #ffffff;border-right:1px solid #707070;border-bottom:1px solid #707070;display:flex;align-items:center;justify-content:center;font-size:8px;color:#000000;cursor:pointer;">&#9650;</div>
             <div id="ed-scroll-track" style="flex:1;position:relative;background-color:#f3f1e6;padding:1px;cursor:pointer;">
@@ -497,16 +507,16 @@ export function renderEditorHtml(initCode: string = SAMPLE_HR_APPS.counter): str
             </div>
             <div id="ed-scroll-dn" title="Scroll Down" style="height:15px;background-color:#d4d0c8;border-top:1px solid #ffffff;border-left:1px solid #ffffff;border-right:1px solid #707070;border-bottom:1px solid #707070;display:flex;align-items:center;justify-content:center;font-size:8px;color:#000000;cursor:pointer;">&#9660;</div>
           </div>
-          <pre id="ed-raw-backdrop" aria-hidden="true" style="position:absolute;left:-3000px;top:-3000px;display:block;visibility:visible;width:calc(100% - 15px);height:100%;margin:0;background-color:#ffffff;border:none;box-sizing:border-box;color:#0f172a;padding:6px 8px;font-family:DejaVu Sans Mono,monospace;font-size:11.5px;line-height:17px;white-space:pre;overflow:hidden;pointer-events:none;z-index:1;"></pre>
-          <textarea class="editor-textarea" id="ed-code" spellcheck="false" style="position:absolute;left:-3000px;top:-3000px;display:block;visibility:visible;width:calc(100% - 15px);height:100%;background-color:#ffffff;border:none;box-sizing:border-box;color:#000000;padding:6px 8px;font-family:DejaVu Sans Mono,monospace;font-size:11.5px;line-height:17px;resize:none;outline:none;white-space:pre;overflow-wrap:normal;overflow:auto;scrollbar-width:none;-ms-overflow-style:none;z-index:1;">${escapeHtmlFast(initCode)}</textarea>
+          <pre id="ed-raw-backdrop" aria-hidden="true" style="position:absolute;left:-3000px;top:-3000px;display:block;visibility:visible;width:100%;height:100%;margin:0;background-color:#ffffff;border:none;box-sizing:border-box;color:#0f172a;padding:6px 8px;font-family:DejaVu Sans Mono,monospace;font-size:11.5px;line-height:17px;white-space:pre;overflow:hidden;pointer-events:none;z-index:1;"></pre>
+          <textarea class="editor-textarea" id="ed-code" spellcheck="false" style="position:absolute;left:-3000px;top:-3000px;display:block;visibility:visible;width:100%;height:100%;background-color:#ffffff;border:none;box-sizing:border-box;color:#000000;padding:6px 8px;font-family:DejaVu Sans Mono,monospace;font-size:11.5px;line-height:17px;resize:none;outline:none;white-space:pre;overflow-wrap:normal;overflow:auto;scrollbar-width:none;-ms-overflow-style:none;z-index:1;">${escapeHtmlFast(initCode)}</textarea>
         </div>
 
-        <div id="ed-dock-splitter" class="hros-splitter-ew" title="Drag to resize Project / Properties pane" style="width:4px;flex:0 0 4px;background-color:#d4d0c8;border-left:1px solid #808080;border-right:1px solid #ffffff;cursor:ew-resize;user-select:none;"></div>
-        <div id="vs6-right-dock" style="width:154px;flex:0 0 154px;background-color:#d4d0c8;padding:2px;display:flex;flex-direction:column;gap:3px;box-sizing:border-box;overflow-y:auto;">
-          <div style="background-color:#000080;color:#ffffff;font-size:9px;font-weight:bold;padding:1px 4px;">Project - ${VS6_THEME_CONSTANTS.PROJECT_NAME}</div>
+        <div id="ed-dock-splitter" class="hros-splitter-ew" title="Drag to resize Project / Properties pane" style="background-color:#d4d0c8;border-left:1px solid #808080;border-right:1px solid #ffffff;cursor:ew-resize;user-select:none;"></div>
+        <div id="vs6-right-dock" style="background-color:#d4d0c8;padding:2px;flex-direction:column;gap:3px;box-sizing:border-box;overflow-y:auto;">
+          <div id="vs6-project-header" style="background-color:#000080;color:#ffffff;font-size:9px;font-weight:bold;padding:1px 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Project - ${VS6_THEME_CONSTANTS.PROJECT_NAME}</div>
           <div style="background-color:#ffffff;border:1px solid #808080;padding:2px 3px;font-size:9.5px;display:flex;flex-direction:column;gap:2px;">
-            <div id="vs6-tree-form" class="vs6-icon-host" style="display:flex;align-items:center;gap:3px;cursor:pointer;color:#000080;font-weight:bold;background-color:#ffffff;">${VS6_SVG_ICONS.viewForm}<span>Form1.frm (UI)</span></div>
-            <div id="vs6-tree-code" class="vs6-icon-host" style="display:flex;align-items:center;gap:3px;cursor:pointer;color:#334155;font-weight:bold;background-color:#ffffff;">${VS6_SVG_ICONS.viewCode}<span>Form1.hr (Code)</span></div>
+            <div id="vs6-tree-form" class="vs6-icon-host" style="display:flex;align-items:center;gap:3px;padding:1px 2px;cursor:pointer;color:#000080;font-weight:bold;background-color:#dbeafe;">${VS6_SVG_ICONS.viewForm}<span>Form1.frm (UI)</span></div>
+            <div id="vs6-tree-code" class="vs6-icon-host" style="display:flex;align-items:center;gap:3px;padding:1px 2px;cursor:pointer;color:#334155;font-weight:normal;background-color:#ffffff;">${VS6_SVG_ICONS.viewCode}<span>Form1.hr (Code)</span></div>
             <div id="vs6-tree-usb" class="vs6-icon-host" style="display:flex;align-items:center;gap:3px;cursor:pointer;color:#475569;background-color:#ffffff;">${VS6_SVG_ICONS.usbStick}<span>USB Drive (E:)</span></div>
           </div>
           <div style="background-color:#000080;color:#ffffff;font-size:9px;font-weight:bold;padding:1px 4px;">Properties</div>
@@ -585,7 +595,7 @@ export function bindEditorScrollbar(
   body: HTMLElement,
   syntaxView: HTMLElement | null,
   getTotalLines: () => number
-): { rail: HTMLElement | null; updateThumb: (totalLines: number) => void } {
+): { rail: HTMLElement | null; updateThumb: (totalLines: number, knownClientH?: number, knownScrollTop?: number) => void } {
   const rail = body.querySelector('#ed-vscroll-rail') as HTMLElement | null;
   const upBtn = body.querySelector('#ed-scroll-up') as HTMLElement | null;
   const dnBtn = body.querySelector('#ed-scroll-dn') as HTMLElement | null;
@@ -593,24 +603,33 @@ export function bindEditorScrollbar(
     (rail?.children && rail.children[1] ? rail.children[1] : null)) as HTMLElement | null;
   const thumb = body.querySelector('#ed-scroll-thumb') as HTMLElement | null;
 
-  const getVisibleLines = (): number => {
-    const clientH = syntaxView?.clientHeight || 272;
+  let lastPctH = -1;
+  let lastTopPct = -1;
+  const getVisibleLines = (knownClientH?: number): number => {
+    const clientH = knownClientH && knownClientH > 0 ? knownClientH : syntaxView?.clientHeight || 272;
     return Math.max(8, Math.floor(clientH / 17));
   };
-  const getMaxScroll = (totalLines: number): number => {
-    return Math.max(0, (totalLines - getVisibleLines()) * 17);
+  const getMaxScroll = (totalLines: number, knownClientH?: number): number => {
+    return Math.max(0, (totalLines - getVisibleLines(knownClientH)) * 17);
   };
-  const updateThumb = (totalLines: number): void => {
+  const updateThumb = (totalLines: number, knownClientH?: number, knownScrollTop?: number): void => {
     if (!syntaxView || !thumb) return;
-    const visibleLines = getVisibleLines();
+    const visibleLines = getVisibleLines(knownClientH);
     const pctH = Math.min(100, Math.max(12, Math.round((visibleLines / Math.max(1, totalLines)) * 100)));
-    const maxScroll = Math.max(1, getMaxScroll(totalLines));
+    const maxScroll = Math.max(1, (totalLines - visibleLines) * 17);
+    const scrollTop = typeof knownScrollTop === 'number' ? knownScrollTop : syntaxView.scrollTop;
     const curTopPct =
       totalLines <= visibleLines
         ? 0
-        : Math.min(100 - pctH, Math.round((syntaxView.scrollTop / maxScroll) * (100 - pctH)));
-    thumb.style.height = `${pctH}%`;
-    thumb.style.top = `${curTopPct}%`;
+        : Math.min(100 - pctH, Math.round((scrollTop / maxScroll) * (100 - pctH)));
+    if (pctH !== lastPctH) {
+      lastPctH = pctH;
+      thumb.style.height = `${pctH}%`;
+    }
+    if (curTopPct !== lastTopPct) {
+      lastTopPct = curTopPct;
+      thumb.style.top = `${curTopPct}%`;
+    }
   };
   if (syntaxView) {
     syntaxView.onscroll = () => updateThumb(getTotalLines());
@@ -663,100 +682,6 @@ export function bindEditorScrollbar(
     };
   }
   return { rail, updateThumb };
-}
-
-export function updateEditorWindowTitle(
-  body: HTMLElement,
-  wm: WindowManagerInterface | undefined,
-  nextWinTitle: string
-): void {
-  const winEl =
-    typeof body.closest === 'function' ? (body.closest('.window-frame') as HTMLElement | null) : null;
-  const titleSpan = winEl
-    ? winEl.querySelector('.window-title > span:last-child') || winEl.querySelector('.window-title span')
-    : null;
-  if (titleSpan) titleSpan.textContent = nextWinTitle;
-  const edWin = wm?.getWindow(AppId.Editor);
-  if (edWin) {
-    edWin.title = nextWinTitle;
-    const tbSpan = edWin.taskbarButton?.querySelector('span:last-child');
-    if (tbSpan) {
-      tbSpan.textContent =
-        nextWinTitle.length > 18 ? `${nextWinTitle.slice(0, 17).trimEnd()}\u2026` : nextWinTitle;
-    }
-  }
-}
-
-export function syncEditorWindowIdentity(
-  body: HTMLElement,
-  wm: WindowManagerInterface | undefined,
-  outline: HrOutlineInfo,
-  activeFileEl: HTMLElement | null,
-  templateSelect: HTMLSelectElement | null,
-  dirPrefix: string = '/mnt/exfat'
-): string {
-  const derivedFile = `${outline.appId}.hr`;
-  const cleanDir = dirPrefix.replace(/\/+$/, '') || '/mnt/exfat';
-  const nextPath = `${cleanDir}/${derivedFile}`;
-  if (activeFileEl) activeFileEl.textContent = nextPath;
-  updateEditorWindowTitle(body, wm, `${derivedFile} - ${VS6_THEME_CONSTANTS.IDE_TITLE_BASE}`);
-  if (templateSelect) {
-    const knownKey = outline.appId.replace(/^hr_/, '');
-    const existingOpt = Array.from(templateSelect.options || []).find(o => o.value === knownKey);
-    if (existingOpt) {
-      templateSelect.value = knownKey;
-    } else {
-      let customOpt = templateSelect.querySelector('option[data-custom="1"]') as HTMLOptionElement | null;
-      if (!customOpt && typeof document !== 'undefined') {
-        customOpt = document.createElement('option');
-        customOpt.setAttribute('data-custom', '1');
-        customOpt.value = '__custom__';
-        templateSelect.appendChild(customOpt);
-      }
-      if (customOpt) {
-        customOpt.textContent = outline.appName || derivedFile;
-        templateSelect.value = '__custom__';
-      }
-    }
-  }
-  return nextPath;
-}
-
-export function triggerBrowserDownload(filename: string, dataUri: string): void {
-  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return;
-  try {
-    const a = document.createElement('a');
-    a.href = dataUri;
-    a.download = filename;
-    a.style.display = 'none';
-    if (document.body && typeof document.body.appendChild === 'function') {
-      document.body.appendChild(a);
-      if (typeof a.click === 'function') a.click();
-      if (typeof a.remove === 'function') a.remove();
-    }
-  } catch (err) {
-    console.debug('[HR-Code 6.0] Download trigger notice:', err);
-  }
-}
-
-export function renderExportLinksHtml(
-  pkg: HrAppPackage,
-  srcText: string
-): { cleanId: string; hrappUri: string; html: string } {
-  const cleanId = pkg.manifest.id.replace(/^app-/, '');
-  const hrappUri = `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(pkg, null, 2))}`;
-  const hrSrcUri = `data:text/plain;charset=utf-8,${encodeURIComponent(srcText)}`;
-  const wasmUri = pkg.wasmBase64 ? `data:application/wasm;base64,${pkg.wasmBase64}` : '';
-  return {
-    cleanId,
-    hrappUri,
-    html:
-      `<div style="margin-top:3px;display:flex;gap:6px;align-items:center;"><a id="ed-dl-hrapp-link" href="${hrappUri}" download="${escapeHtmlFast(cleanId)}.hrapp" style="background-color:#16a34a;color:#ffffff;padding:1px 6px;text-decoration:none;font-weight:bold;">Download ${escapeHtmlFast(cleanId)}.hrapp</a>` +
-      (wasmUri
-        ? `<a id="ed-dl-wasm-link" href="${wasmUri}" download="${escapeHtmlFast(cleanId)}.wasm" style="background-color:#0369a1;color:#ffffff;padding:1px 6px;text-decoration:none;font-weight:bold;">Download ${escapeHtmlFast(cleanId)}.wasm</a>`
-        : '') +
-      `<a id="ed-dl-hr-link" href="${hrSrcUri}" download="${escapeHtmlFast(cleanId)}.hr" style="background-color:#0284c7;color:#ffffff;padding:1px 6px;text-decoration:none;font-weight:bold;">Download ${escapeHtmlFast(cleanId)}.hr</a></div>`,
-  };
 }
 
 export function bindEditorFindAndOperatorControls(
@@ -913,10 +838,13 @@ export interface EditorHotkeyCallbacks {
   clearDiagnosticAtLine: (line: number) => void;
   isFormDesignerActive?: () => boolean;
   deleteSelectedFormControl?: () => void;
+  handleFormDesignerKey?: (e: KeyboardEvent) => boolean;
   toggleAutocomplete?: () => void;
   openAutocomplete?: () => void;
   handleAutocompleteKey?: (e: KeyboardEvent) => boolean;
   refreshAutocomplete?: () => void;
+  autoTriggerAutocomplete?: (typedKey?: string) => void;
+  closeAutocomplete?: () => void;
   onStatusHint?: (msg: string) => void;
 }
 
@@ -931,9 +859,16 @@ export function bindUnfocusedEditorKeydown(
   }
   let syntaxAllSelected = false;
   const onKeyDown = (e: KeyboardEvent): void => {
-    if (e.defaultPrevented || e.altKey) return;
+    if (e.defaultPrevented) return;
     const winEl = body.closest('.window-frame');
     if (!winEl || !winEl.classList.contains('active')) return;
+    if (e.altKey) {
+      if (!e.ctrlKey && !e.metaKey && e.key === '/') {
+        e.preventDefault();
+        cb.toggleAutocomplete?.();
+      }
+      return;
+    }
     const targetEl = e.target as HTMLElement | null;
     const targetTag = targetEl?.tagName || '';
     const isRawTextarea = targetEl === textarea;
@@ -966,6 +901,9 @@ export function bindUnfocusedEditorKeydown(
       return;
     }
     if ((e.ctrlKey || e.metaKey) && (e.key === 'd' || e.key === 'D')) {
+      if (cb.isFormDesignerActive?.() && targetTag !== 'INPUT' && targetTag !== 'TEXTAREA' && targetTag !== 'SELECT' && cb.handleFormDesignerKey?.(e)) {
+        return;
+      }
       e.preventDefault();
       cb.runCompilation(true, false);
       return;
@@ -1004,7 +942,7 @@ export function bindUnfocusedEditorKeydown(
 
     if (targetTag === 'INPUT' || targetTag === 'TEXTAREA' || targetTag === 'SELECT') return;
     if (cb.handleUnfocusedFindKey?.(e)) return;
-
+    if (cb.isFormDesignerActive?.() && cb.handleFormDesignerKey?.(e)) return;
     if (e.key === 'Delete' && cb.isFormDesignerActive?.()) {
       e.preventDefault();
       cb.deleteSelectedFormControl?.();
@@ -1162,14 +1100,13 @@ export function bindUnfocusedEditorKeydown(
         cb.clearDiagnosticAtLine(cursor.line);
       }
       cb.syncSyntaxView();
-      if (e.key === '.' && editRes.mutated) {
-        const curLine = (textarea.value.split('\n')[cursor.line - 1] || '').slice(0, cursor.col - 1);
-        if (/\b(?:hrOs|api|bus|apps|vfs|clipboard|shared|ui|audio|ipc|system)\.$/.test(curLine)) {
-          cb.openAutocomplete?.();
-          return;
-        }
+      if (editRes.mutated) {
+        cb.autoTriggerAutocomplete?.(e.key);
+      } else if (isNavKey) {
+        cb.closeAutocomplete?.();
+      } else {
+        cb.refreshAutocomplete?.();
       }
-      cb.refreshAutocomplete?.();
     }
   };
   window.addEventListener('keydown', onKeyDown);

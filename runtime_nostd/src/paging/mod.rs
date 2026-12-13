@@ -73,6 +73,8 @@ pub use proc_slot::{
 pub(crate) use user_exec::ring3_blob_exit_unwind;
 #[cfg(test)]
 use user_exec::stage_and_teardown_ring3_blob_for_test;
+#[cfg(all(target_os = "none", target_arch = "aarch64", not(test)))]
+pub(crate) use user_exec::sync_aarch64_icache_range;
 pub use user_exec::{hr_copy_from_user, hr_copy_to_user, hr_ring3_run_blob, hr_strnlen_user};
 pub use vma::{
     hr_protect_pages, hr_set_page_wx, hr_vma_commit_pages, hr_vma_commit_pages_ext,

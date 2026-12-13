@@ -649,5 +649,6 @@ fn parse_u32_ascii(bytes: &[u8]) -> u32 {
 }
 
 pub mod exfat_and_wasm_api;
+pub mod flm_api;
 mod telemetry;
 pub use telemetry::*;

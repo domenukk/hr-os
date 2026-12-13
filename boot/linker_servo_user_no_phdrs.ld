@@ -16,7 +16,9 @@ SECTIONS
     {
         *(.rodata .rodata.*)
         *(.eh_frame .eh_frame.*)
+        *(.eh_frame_hdr)
         *(.gcc_except_table .gcc_except_table.*)
+        *(.stapsdt.base)
     }
 
     . = ALIGN(4K);
@@ -45,6 +47,11 @@ SECTIONS
         __init_array_start = .;
         KEEP(*(.init_array .init_array.* .ctors .ctors.*))
         __init_array_end = .;
+    }
+
+    .fini_array : ALIGN(8)
+    {
+        KEEP(*(.fini_array .fini_array.* .dtors .dtors.*))
     }
 
     .data.rel.ro : ALIGN(4K)
