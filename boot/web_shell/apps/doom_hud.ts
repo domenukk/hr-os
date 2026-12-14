@@ -262,55 +262,55 @@ export function decodeBase64WasmBytes(b64: string): Uint8Array {
   return new Uint8Array(0);
 }
 
+const DOOM_CODE_MAP: Readonly<Record<string, number>> = {
+  KeyW: DoomInputBit.Forward,
+  ArrowUp: DoomInputBit.Forward,
+  KeyS: DoomInputBit.Back,
+  ArrowDown: DoomInputBit.Back,
+  KeyA: DoomInputBit.StrafeLeft,
+  KeyD: DoomInputBit.StrafeRight,
+  ArrowLeft: DoomInputBit.TurnLeft,
+  KeyQ: DoomInputBit.TurnLeft,
+  ArrowRight: DoomInputBit.TurnRight,
+  KeyZ: DoomInputBit.TurnRight,
+  Space: DoomInputBit.Fire,
+  KeyF: DoomInputBit.Fire,
+  ControlLeft: DoomInputBit.Fire,
+  ControlRight: DoomInputBit.Fire,
+  KeyE: DoomInputBit.Use,
+  Digit1: DoomInputBit.Weapon1,
+  Digit2: DoomInputBit.Weapon2,
+  Digit3: DoomInputBit.Weapon3,
+  ShiftLeft: DoomInputBit.Sprint,
+  ShiftRight: DoomInputBit.Sprint,
+};
+
+const DOOM_KEY_MAP: Readonly<Record<string, number>> = {
+  w: DoomInputBit.Forward,
+  arrowup: DoomInputBit.Forward,
+  s: DoomInputBit.Back,
+  arrowdown: DoomInputBit.Back,
+  a: DoomInputBit.StrafeLeft,
+  d: DoomInputBit.StrafeRight,
+  arrowleft: DoomInputBit.TurnLeft,
+  q: DoomInputBit.TurnLeft,
+  arrowright: DoomInputBit.TurnRight,
+  z: DoomInputBit.TurnRight,
+  ' ': DoomInputBit.Fire,
+  f: DoomInputBit.Fire,
+  control: DoomInputBit.Fire,
+  e: DoomInputBit.Use,
+  '1': DoomInputBit.Weapon1,
+  '!': DoomInputBit.Weapon1,
+  '2': DoomInputBit.Weapon2,
+  '@': DoomInputBit.Weapon2,
+  '3': DoomInputBit.Weapon3,
+  '#': DoomInputBit.Weapon3,
+  shift: DoomInputBit.Sprint,
+};
+
 export function doomKeyEventToInputBit(e: KeyboardEvent): number {
-  const codeMap: Readonly<Record<string, number>> = {
-    KeyW: DoomInputBit.Forward,
-    ArrowUp: DoomInputBit.Forward,
-    KeyS: DoomInputBit.Back,
-    ArrowDown: DoomInputBit.Back,
-    KeyA: DoomInputBit.StrafeLeft,
-    KeyD: DoomInputBit.StrafeRight,
-    ArrowLeft: DoomInputBit.TurnLeft,
-    KeyQ: DoomInputBit.TurnLeft,
-    ArrowRight: DoomInputBit.TurnRight,
-    KeyZ: DoomInputBit.TurnRight,
-    Space: DoomInputBit.Fire,
-    KeyF: DoomInputBit.Fire,
-    ControlLeft: DoomInputBit.Fire,
-    ControlRight: DoomInputBit.Fire,
-    KeyE: DoomInputBit.Use,
-    Digit1: DoomInputBit.Weapon1,
-    Digit2: DoomInputBit.Weapon2,
-    Digit3: DoomInputBit.Weapon3,
-    ShiftLeft: DoomInputBit.Sprint,
-    ShiftRight: DoomInputBit.Sprint,
-  };
-  const fromCode = codeMap[e.code];
-  if (fromCode) return fromCode;
-  const keyMap: Readonly<Record<string, number>> = {
-    w: DoomInputBit.Forward,
-    arrowup: DoomInputBit.Forward,
-    s: DoomInputBit.Back,
-    arrowdown: DoomInputBit.Back,
-    a: DoomInputBit.StrafeLeft,
-    d: DoomInputBit.StrafeRight,
-    arrowleft: DoomInputBit.TurnLeft,
-    q: DoomInputBit.TurnLeft,
-    arrowright: DoomInputBit.TurnRight,
-    z: DoomInputBit.TurnRight,
-    ' ': DoomInputBit.Fire,
-    f: DoomInputBit.Fire,
-    control: DoomInputBit.Fire,
-    e: DoomInputBit.Use,
-    '1': DoomInputBit.Weapon1,
-    '!': DoomInputBit.Weapon1,
-    '2': DoomInputBit.Weapon2,
-    '@': DoomInputBit.Weapon2,
-    '3': DoomInputBit.Weapon3,
-    '#': DoomInputBit.Weapon3,
-    shift: DoomInputBit.Sprint,
-  };
-  return keyMap[e.key.toLowerCase()] || 0;
+  return DOOM_CODE_MAP[e.code] || DOOM_KEY_MAP[e.key.toLowerCase()] || 0;
 }
 
 export function renderDomPausedOverlayHtml(level: number): string {

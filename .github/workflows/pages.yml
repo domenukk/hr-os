@@ -44,6 +44,8 @@ jobs:
           workspaces: |
             hr-lang -> target
             hr-lang/hr-frontend -> target
+      - name: Install Binaryen wasm-opt
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binaryen
       - name: Build sibling hr_frontend.wasm, Cobalt Web Shell, hros_kernel.wasm, and static site
         run: |
           (cd boot/web_shell && npm ci --ignore-scripts --no-audit --no-fund)

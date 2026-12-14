@@ -148,15 +148,17 @@ def run_qemu_capture(
     cmd: list[str],
     timeout_sec: float = LIVE_QEMU_TIMEOUT_SEC,
     stop_markers: tuple[str, ...] = (),
+    prompt_commands: tuple[str, ...] = (),
 ) -> str:
-    """Streams QEMU serial output, terminating cleanly once all `stop_markers` arrive."""
+    """Streams QEMU serial output, optionally sending `prompt_commands` after `HR> `, terminating once `stop_markers` arrive."""
     proc = subprocess.Popen(
         cmd,
         cwd=PROJECT_ROOT,
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.PIPE if prompt_commands else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
+    sent_commands = False
     chunks = bytearray()
     try:
         assert proc.stdout is not None
@@ -176,11 +178,22 @@ def run_qemu_capture(
                         break
                     chunks.extend(data)
                     decoded = chunks.decode("utf-8", errors="replace")
+                    if prompt_commands and not sent_commands and SHELL_READY_PROMPT in decoded:
+                        sent_commands = True
+                        if proc.stdin is not None:
+                            payload = "".join(f"{line}\n" for line in prompt_commands).encode("utf-8")
+                            proc.stdin.write(payload)
+                            proc.stdin.flush()
                     if _all_stop_markers_seen(decoded, stop_markers):
                         break
                 elif proc.poll() is not None:
                     break
     finally:
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except OSError as exc:
+                sys.stderr.write(f"[HROS-MK-TEST] stdin close note: {exc}\n")
         _terminate_qemu(proc)
         if proc.stdout is not None:
             try:
@@ -539,6 +552,82 @@ class TestLiveMicrokernelSecurity(unittest.TestCase):
             f"AArch64 EL0t isolation failed under SMP-4:\n{out}",
         )
         self.assertIn(SHELL_READY_PROMPT, out, f"Missing AArch64 SMP-4 HR> prompt:\n{out}")
+
+    def test_07_live_qemu_cit_wx_decommit_and_compile_x86_64_and_aarch64(self) -> None:
+        cit_cmds = (
+            "cit",
+            "cit cook main || ~> d-_-b {uwu} cooked 19 *_* 70 +_+ 7 >_< {owo}",
+        )
+        cit_markers = ("[CIT] Selftest result: 42", "[CIT] Result: 1337")
+
+        qemu_x86 = shutil.which("qemu-system-x86_64")
+        self.assertIsNotNone(qemu_x86, "qemu-system-x86_64 not installed")
+        assert qemu_x86 is not None
+        out_x86 = run_qemu_capture(
+            [
+                qemu_x86,
+                "-M",
+                "pc",
+                *_x86_64_security_accel_args(),
+                "-smp",
+                "2",
+                "-kernel",
+                str(X86_MB_ELF),
+                "-m",
+                "4G",
+                "-display",
+                "none",
+                "-monitor",
+                "none",
+                "-serial",
+                "stdio",
+                "-no-reboot",
+                "-no-shutdown",
+            ],
+            timeout_sec=LIVE_QEMU_TIMEOUT_SEC,
+            stop_markers=cit_markers,
+            prompt_commands=cit_cmds,
+        )
+        self.assertNotIn("DOUBLE FAULT", out_x86, f"x86_64 fault during CIT selftest:\n{out_x86}")
+        self.assertNotIn("EXCEPTION", out_x86, f"x86_64 exception during CIT selftest:\n{out_x86}")
+        for marker in cit_markers:
+            self.assertIn(marker, out_x86, f"Missing {marker!r} on x86_64 QEMU:\n{out_x86}")
+
+        qemu_aa64 = shutil.which("qemu-system-aarch64")
+        self.assertIsNotNone(qemu_aa64, "qemu-system-aarch64 not installed")
+        assert qemu_aa64 is not None
+        aarch64_elf = _resolve_aarch64_elf()
+        out_aa64 = run_qemu_capture(
+            [
+                qemu_aa64,
+                "-M",
+                "virt,highmem-ecam=off",
+                *package_os_release.qemu_accel_args("aarch64"),
+                "-smp",
+                "2",
+                "-m",
+                "2G",
+                "-kernel",
+                str(aarch64_elf),
+                "-display",
+                "none",
+                "-monitor",
+                "none",
+                "-serial",
+                "stdio",
+                "-no-reboot",
+            ],
+            timeout_sec=LIVE_QEMU_TIMEOUT_SEC,
+            stop_markers=cit_markers,
+            prompt_commands=cit_cmds,
+        )
+        self.assertNotIn(
+            "[AARCH64-TRAP] EL1 fault",
+            out_aa64,
+            f"AArch64 EL1 trap during CIT selftest:\n{out_aa64}",
+        )
+        for marker in cit_markers:
+            self.assertIn(marker, out_aa64, f"Missing {marker!r} on AArch64 QEMU:\n{out_aa64}")
 
 
 if __name__ == "__main__":

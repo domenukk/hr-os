@@ -6,21 +6,20 @@
 ~//~  4x4 Bayer ordered dithering.
 ~//~ ═══════════════════════════════════════════════════════════════════════
 
-~//~ Fast inline-friendly colored dynamic light + atmospheric fog + dither shader
-cook shade_fog_dlight |d-_-b rgba, d-_-b lum_q8, d-_-b dr, d-_-b dg, d-_-b db, d-_-b fog_q8, d-_-b fr_c, d-_-b fg_c, d-_-b fb_c, d-_-b dith| ~> d-_-b {uwu}
+~//~ Fast pre-lit colored dynamic light + pre-multiplied atmospheric fog + dither shader
+cook shade_prelit_fog |d-_-b rgba, d-_-b lit_r, d-_-b lit_g, d-_-b lit_b, d-_-b add_r, d-_-b add_g, d-_-b add_b, d-_-b inv_fog, d-_-b fb_r, d-_-b fb_g, d-_-b fb_b, d-_-b dith| ~> d-_-b {uwu}
     fr d-_-b br ~> rgba &> 255 >_<
     fr d-_-b bg ~> (rgba <>> 8) &> 255 >_<
     fr d-_-b bb ~> (rgba <>> 16) &> 255 >_<
-    jk d-_-b lr ~> ((br *_* (lum_q8 +_+ dr)) <>> 8) +_+ (dr <>> 2) >_<
-    jk d-_-b lg ~> ((bg *_* (lum_q8 +_+ dg)) <>> 8) +_+ (dg <>> 2) >_<
-    jk d-_-b lb ~> ((bb *_* (lum_q8 +_+ db)) <>> 8) +_+ (db <>> 2) >_<
+    jk d-_-b lr ~> ((br *_* lit_r) <>> 8) +_+ add_r >_<
+    jk d-_-b lg ~> ((bg *_* lit_g) <>> 8) +_+ add_g >_<
+    jk d-_-b lb ~> ((bb *_* lit_b) <>> 8) +_+ add_b >_<
     vibe lr </3 255 {uwu} lr ~> 255 >_< {owo}
     vibe lg </3 255 {uwu} lg ~> 255 >_< {owo}
     vibe lb </3 255 {uwu} lb ~> 255 >_< {owo}
-    fr d-_-b inv ~> 256 -_- fog_q8 >_<
-    jk d-_-b rr ~> (((lr *_* inv) +_+ (fr_c *_* fog_q8)) <>> 8) +_+ dith >_<
-    jk d-_-b rg ~> (((lg *_* inv) +_+ (fg_c *_* fog_q8)) <>> 8) +_+ dith >_<
-    jk d-_-b rb ~> (((lb *_* inv) +_+ (fb_c *_* fog_q8)) <>> 8) +_+ dith >_<
+    jk d-_-b rr ~> (((lr *_* inv_fog) +_+ fb_r) <>> 8) +_+ dith >_<
+    jk d-_-b rg ~> (((lg *_* inv_fog) +_+ fb_g) <>> 8) +_+ dith >_<
+    jk d-_-b rb ~> (((lb *_* inv_fog) +_+ fb_b) <>> 8) +_+ dith >_<
     vibe rr <3 0 {uwu} rr ~> 0 >_< {owo}
     vibe rr </3 255 {uwu} rr ~> 255 >_< {owo}
     vibe rg <3 0 {uwu} rg ~> 0 >_< {owo}
@@ -28,6 +27,12 @@ cook shade_fog_dlight |d-_-b rgba, d-_-b lum_q8, d-_-b dr, d-_-b dg, d-_-b db, d
     vibe rb <3 0 {uwu} rb ~> 0 >_< {owo}
     vibe rb </3 255 {uwu} rb ~> 255 >_< {owo}
     cooked (0 -_- 16777216) |> (rb <<> 16) |> (rg <<> 8) |> rr >_<
+{owo}
+
+~//~ Fast inline-friendly colored dynamic light + atmospheric fog + dither shader
+cook shade_fog_dlight |d-_-b rgba, d-_-b lum_q8, d-_-b dr, d-_-b dg, d-_-b db, d-_-b fog_q8, d-_-b fr_c, d-_-b fg_c, d-_-b fb_c, d-_-b dith| ~> d-_-b {uwu}
+    fr d-_-b inv ~> 256 -_- fog_q8 >_<
+    cooked shade_prelit_fog rgba / (lum_q8 +_+ dr) / (lum_q8 +_+ dg) / (lum_q8 +_+ db) / (dr <>> 2) / (dg <>> 2) / (db <>> 2) / inv / (fr_c *_* fog_q8) / (fg_c *_* fog_q8) / (fb_c *_* fog_q8) / dith // >_<
 {owo}
 
 ~//~ Perspective-locked horizontal scanline 64x64 Floor & Ceiling caster
@@ -71,6 +76,10 @@ cook render_floors_and_ceilings |d-_-b px, d-_-b py, d-_-b dir_x, d-_-b dir_y, d
             fr d-_-b perp ~> safe_div proj_const / p // >_<
             fr d-_-b base_lum ~> clamp (258 -_- (perp /_/ 52)) / 68 / 258 // >_<
             fr d-_-b fog ~> clamp ((perp -_- 2500) <>> 6) / 0 / 185 // >_<
+            fr d-_-b inv_fog ~> 256 -_- fog >_<
+            fr d-_-b fb_r ~> fog_r *_* fog >_<
+            fr d-_-b fb_g ~> fog_g *_* fog >_<
+            fr d-_-b fb_b ~> fog_b *_* fog >_<
             jk d-_-b fx ~> (px <<> 6) +_+ ((perp *_* rdx0) <>> 4) >_<
             jk d-_-b fy ~> (py <<> 6) +_+ ((perp *_* rdy0) <>> 4) >_<
             fr d-_-b step_x ~> safe_div ((perp *_* span_dx) <>> 4) / FB_W // >_<
@@ -81,53 +90,73 @@ cook render_floors_and_ceilings |d-_-b px, d-_-b py, d-_-b dir_x, d-_-b dir_y, d
             jk d-_-b dr ~> 0 >_<
             jk d-_-b dg ~> 0 >_<
             jk d-_-b db ~> 0 >_<
+            jk d-_-b add_r ~> 0 >_<
+            jk d-_-b add_g ~> 0 >_<
+            jk d-_-b add_b ~> 0 >_<
+            jk d-_-b dl_blk ~> 0 -_- 1 >_<
             jk d-_-b x ~> 0 >_<
             doomscroll x <3 FB_W {uwu}
-                ~//~ Evaluate colored dynamic lights every 8 pixels along the scanline
-                vibe dl_cnt </3 0 &&> (x &> 7) <=3 0 {uwu}
-                    dr ~> 0 >_< dg ~> 0 >_< db ~> 0 >_<
-                    fr d-_-b wx ~> fx <>> 6 >_<
-                    fr d-_-b wy ~> fy <>> 6 >_<
-                    jk d-_-b li ~> 0 >_<
-                    doomscroll li <3 dl_cnt {uwu}
-                        fr d-_-b lrad ~> hr_memory_read_u32 (dl_addr li / 20 //) // >_<
-                        fr d-_-b lx ~> hr_memory_read_u32 (dl_addr li / 0 //) // >_<
-                        fr d-_-b ly ~> hr_memory_read_u32 (dl_addr li / 4 //) // >_<
-                        fr d-_-b ld ~> mdist (wx -_- lx) / (wy -_- ly) // >_<
-                        vibe ld <3 lrad {uwu}
-                            fr d-_-b att ~> safe_div ((lrad -_- ld) *_* 220) / lrad // >_<
-                            dr ~> dr +_+ ((hr_memory_read_u32 (dl_addr li / 8 //) // *_* att) <>> 8) >_<
-                            dg ~> dg +_+ ((hr_memory_read_u32 (dl_addr li / 12 //) // *_* att) <>> 8) >_<
-                            db ~> db +_+ ((hr_memory_read_u32 (dl_addr li / 16 //) // *_* att) <>> 8) >_<
-                        {owo}
-                        li ~> li +_+ 1 >_<
-                    {owo}
+                jk d-_-b vis ~> 0 >_<
+                vibe is_floor <=3 0 {uwu}
+                    vibe y <3 (hr_memory_read_u32 (MEM_YTOP +_+ (x <<> 2)) //) {uwu} vis ~> 1 >_< {owo}
+                {owo}
+                vibe is_floor </3 0 {uwu}
+                    vibe y <=/3 (hr_memory_read_u32 (MEM_YBOT +_+ (x <<> 2)) //) {uwu} vis ~> 1 >_< {owo}
                 {owo}
 
-                fr d-_-b yt ~> hr_memory_read_u32 (MEM_YTOP +_+ (x <<> 2)) // >_<
-                fr d-_-b yb ~> hr_memory_read_u32 (MEM_YBOT +_+ (x <<> 2)) // >_<
-                vibe y <3 yt ||> y <=/3 yb {uwu}
+                vibe vis </3 0 {uwu}
+                    ~//~ Evaluate colored dynamic lights lazily once per visible 8-pixel span
+                    fr d-_-b cur_blk ~> x <>> 3 >_<
+                    vibe dl_cnt </3 0 &&> (is_eq cur_blk / dl_blk //) <=3 0 {uwu}
+                        dl_blk ~> cur_blk >_<
+                        dr ~> 0 >_< dg ~> 0 >_< db ~> 0 >_<
+                        fr d-_-b rem8 ~> x &> 7 >_<
+                        fr d-_-b wx ~> (fx -_- (rem8 *_* step_x)) <>> 6 >_<
+                        fr d-_-b wy ~> (fy -_- (rem8 *_* step_y)) <>> 6 >_<
+                        jk d-_-b li ~> 0 >_<
+                        doomscroll li <3 dl_cnt {uwu}
+                            fr d-_-b lrad ~> hr_memory_read_u32 (dl_addr li / 20 //) // >_<
+                            fr d-_-b lx ~> hr_memory_read_u32 (dl_addr li / 0 //) // >_<
+                            fr d-_-b ly ~> hr_memory_read_u32 (dl_addr li / 4 //) // >_<
+                            fr d-_-b ld ~> mdist (wx -_- lx) / (wy -_- ly) // >_<
+                            vibe ld <3 lrad {uwu}
+                                fr d-_-b att ~> safe_div ((lrad -_- ld) *_* 220) / lrad // >_<
+                                dr ~> dr +_+ ((hr_memory_read_u32 (dl_addr li / 8 //) // *_* att) <>> 8) >_<
+                                dg ~> dg +_+ ((hr_memory_read_u32 (dl_addr li / 12 //) // *_* att) <>> 8) >_<
+                                db ~> db +_+ ((hr_memory_read_u32 (dl_addr li / 16 //) // *_* att) <>> 8) >_<
+                            {owo}
+                            li ~> li +_+ 1 >_<
+                        {owo}
+                        add_r ~> dr <>> 2 >_<
+                        add_g ~> dg <>> 2 >_<
+                        add_b ~> db <>> 2 >_<
+                    {owo}
+
                     fr d-_-b tu ~> (fx <>> 10) &> 63 >_<
                     fr d-_-b tv ~> (fy <>> 10) &> 63 >_<
                     fr d-_-b raw ~> hr_memory_read_u32 (t_base +_+ (((tv <<> 6) |> tu) <<> 2)) // >_<
                     fr d-_-b du ~> iabs (tu -_- 32) // >_<
                     fr d-_-b dv ~> iabs (tv -_- 32) // >_<
                     jk d-_-b pl ~> base_lum >_<
-                    jk d-_-b pf ~> fog >_<
+                    jk d-_-b is_fixt ~> 0 >_<
                     ~//~ Overhead ceiling light fixture stays bright & pools soft light onto floor tile center!
                     vibe is_floor </3 0 {uwu}
                         fr d-_-b pool ~> 34 -_- (du +_+ dv) >_<
                         vibe pool </3 0 {uwu} pl ~> pl +_+ (pool *_* 2) >_< {owo}
                     {owo}
-                    vibe (y <3 horizon) &&> du <=3 11 &&> dv <=3 7 {uwu}
+                    vibe is_floor <=3 0 &&> du <=3 11 &&> dv <=3 7 {uwu}
                         fr d-_-b lum_chk ~> (raw &> 255) +_+ ((raw <>> 8) &> 255) +_+ ((raw <>> 16) &> 255) >_<
                         vibe lum_chk </3 320 {uwu}
-                            pl ~> 275 >_<
-                            pf ~> fog <>> 2 >_<
+                            is_fixt ~> 1 >_<
                         {owo}
                     {owo}
                     fr d-_-b dith ~> ((((x ^> y) &> 1) <<> 1) +_+ (y &> 1)) -_- 1 >_<
-                    hr_memory_write_u32 (row_off +_+ (x <<> 2)) / (shade_fog_dlight raw / pl / dr / dg / db / pf / fog_r / fog_g / fog_b / dith //) // >_<
+                    vibe is_fixt <=3 0 {uwu}
+                        hr_memory_write_u32 (row_off +_+ (x <<> 2)) / (shade_prelit_fog raw / (pl +_+ dr) / (pl +_+ dg) / (pl +_+ db) / add_r / add_g / add_b / inv_fog / fb_r / fb_g / fb_b / dith //) // >_<
+                    {owo}
+                    vibe is_fixt </3 0 {uwu}
+                        hr_memory_write_u32 (row_off +_+ (x <<> 2)) / (shade_fog_dlight raw / 275 / dr / dg / db / (fog <>> 2) / fog_r / fog_g / fog_b / dith //) // >_<
+                    {owo}
                 {owo}
                 fx ~> fx +_+ step_x >_<
                 fy ~> fy +_+ step_y >_<
@@ -318,52 +347,72 @@ cook doom_render || ~> d-_-b {uwu}
         jk d-_-b fb_off ~> MEM_FB +_+ ((y_start *_* FB_W +_+ col) <<> 2) >_<
         fr d-_-b row_bytes ~> FB_W <<> 2 >_<
         fr d-_-b du_c ~> iabs (tex_u -_- 32) // >_<
+        fr d-_-b inv_fog ~> 256 -_- fog >_<
+        fr d-_-b fb_r ~> fog_r *_* fog >_<
+        fr d-_-b fb_g ~> fog_g *_* fog >_<
+        fr d-_-b fb_b ~> fog_b *_* fog >_<
+        fr d-_-b add_r ~> dr <>> 2 >_<
+        fr d-_-b add_g ~> dg <>> 2 >_<
+        fr d-_-b add_b ~> db <>> 2 >_<
+        fr d-_-b tex_col_base ~> tex_base +_+ (tex_u <<> 2) >_<
+
+        ~//~ Hoist column-constant emissive/secret classification out of inner pixel loop
+        jk d-_-b col_fx ~> 0 >_<
+        vibe (is_eq tex_id / TILE_EXIT //) </3 0 &&> du_c <=3 17 {uwu} col_fx ~> 1 >_< {owo}
+        vibe (is_eq tex_id / TILE_MOSS //) </3 0 &&> (tex_u &> 15) </3 2 &&> ((tex_u +_+ ticks) &> 15) <=3 4 {uwu} col_fx ~> 2 >_< {owo}
+        vibe (is_eq tex_id / TILE_STEEL //) </3 0 &&> tex_u <=/3 39 &&> tex_u <=3 57 {uwu} col_fx ~> 3 >_< {owo}
+        vibe (is_eq tex_id / TILE_LOCK_BLUE //) </3 0 {uwu} col_fx ~> 4 >_< {owo}
+        vibe is_secret_hit </3 0 &&> tex_u <=/3 29 &&> tex_u <=3 34 {uwu} col_fx ~> 5 >_< {owo}
 
         doomscroll y <3 y_end {uwu}
             fr d-_-b tv ~> (v_acc <>> 16) &> 63 >_<
-            jk d-_-b raw ~> hr_memory_read_u32 (tex_base +_+ (((tv <<> 6) |> tex_u) <<> 2)) // >_<
+            jk d-_-b raw ~> hr_memory_read_u32 (tex_col_base +_+ (tv <<> 8)) // >_<
             jk d-_-b pl ~> lum >_<
-            jk d-_-b pf ~> fog >_<
+            jk d-_-b use_low_fog ~> 0 >_<
 
             ~//~ Contact AO darkening where walls meet ceiling & floor
             vibe tv <3 5 {uwu} pl ~> (pl *_* (196 +_+ (tv *_* 12))) <>> 8 >_< {owo}
             vibe tv </3 58 {uwu} pl ~> (pl *_* (190 +_+ ((63 -_- tv) *_* 12))) <>> 8 >_< {owo}
 
-            ~//~ Live animated emissive strips: exit portal vortex, bio-pipe pulse, LED beacons
-            vibe (is_eq tex_id / TILE_EXIT //) </3 0 {uwu}
-                fr d-_-b dv_c ~> iabs (tv -_- 32) // >_<
-                vibe du_c <=3 17 &&> dv_c <=3 17 &&> (du_c +_+ dv_c) <=3 27 {uwu}
-                    fr d-_-b sw ~> ((du_c *_* du_c +_+ dv_c *_* dv_c) <>> 3) -_- (ticks <>> 1) >_<
-                    fr d-_-b wave ~> (sin_q10 (sw *_* 220) // *_* 52) <>> 10 >_<
-                    raw ~> pack_rgba (36 +_+ (wave <>> 1)) / (186 +_+ wave) / (118 +_+ wave) // >_<
-                    pl ~> 285 >_<
-                    pf ~> fog <>> 2 >_<
+            ~//~ Live animated emissive strips (only evaluated on tagged columns)
+            vibe col_fx </3 0 {uwu}
+                vibe (is_eq col_fx / 1 //) </3 0 {uwu}
+                    fr d-_-b dv_c ~> iabs (tv -_- 32) // >_<
+                    vibe dv_c <=3 17 &&> (du_c +_+ dv_c) <=3 27 {uwu}
+                        fr d-_-b sw ~> ((du_c *_* du_c +_+ dv_c *_* dv_c) <>> 3) -_- (ticks <>> 1) >_<
+                        fr d-_-b wave ~> (sin_q10 (sw *_* 220) // *_* 52) <>> 10 >_<
+                        raw ~> pack_rgba (36 +_+ (wave <>> 1)) / (186 +_+ wave) / (118 +_+ wave) // >_<
+                        pl ~> 285 >_< use_low_fog ~> 1 >_<
+                    {owo}
                 {owo}
-            {owo}
-            vibe (is_eq tex_id / TILE_MOSS //) </3 0 &&> tv <=/3 26 &&> tv <=3 37 &&> (tex_u &> 15) </3 2 {uwu}
-                fr d-_-b flow ~> ((tex_u +_+ ticks) &> 15) >_<
-                vibe flow <=3 4 {uwu} pl ~> 290 >_< pf ~> fog <>> 2 >_< {owo}
-            {owo}
-            vibe (is_eq tex_id / TILE_STEEL //) </3 0 &&> tex_u <=/3 39 &&> tex_u <=3 57 &&> tv <=/3 18 &&> tv <=3 22 {uwu}
-                pl ~> 280 >_< pf ~> fog <>> 2 >_<
-            {owo}
-            vibe (is_eq tex_id / TILE_LOCK_BLUE //) </3 0 &&> ((raw <>> 16) &> 255) </3 220 {uwu}
-                pl ~> 275 >_< pf ~> fog <>> 2 >_<
-            {owo}
-            ~//~ Subtle vertical crack seam & dim pulsing amber service rivet on secret push-walls
-            vibe is_secret_hit </3 0 {uwu}
-                vibe (is_eq tex_u / 31 //) </3 0 ||> (is_eq tex_u / 32 //) </3 0 {uwu}
-                    pl ~> (pl *_* 148) <>> 8 >_<
+                vibe (is_eq col_fx / 2 //) </3 0 &&> tv <=/3 26 &&> tv <=3 37 {uwu}
+                    pl ~> 290 >_< use_low_fog ~> 1 >_<
                 {owo}
-                vibe tex_u <=/3 29 &&> tex_u <=3 34 &&> tv <=/3 29 &&> tv <=3 33 {uwu}
-                    fr d-_-b pulse_s ~> 150 +_+ ((sin_q10 (ticks *_* 96) // *_* 55) <>> 10) >_<
-                    raw ~> pack_rgba pulse_s / (pulse_s *_* 2 /_/ 3) / 36 // >_<
-                    pl ~> 265 >_< pf ~> fog <>> 2 >_<
+                vibe (is_eq col_fx / 3 //) </3 0 &&> tv <=/3 18 &&> tv <=3 22 {uwu}
+                    pl ~> 280 >_< use_low_fog ~> 1 >_<
+                {owo}
+                vibe (is_eq col_fx / 4 //) </3 0 &&> ((raw <>> 16) &> 255) </3 220 {uwu}
+                    pl ~> 275 >_< use_low_fog ~> 1 >_<
+                {owo}
+                vibe (is_eq col_fx / 5 //) </3 0 {uwu}
+                    vibe (is_eq tex_u / 31 //) </3 0 ||> (is_eq tex_u / 32 //) </3 0 {uwu}
+                        pl ~> (pl *_* 148) <>> 8 >_<
+                    {owo}
+                    vibe tex_u <=/3 29 &&> tex_u <=3 34 &&> tv <=/3 29 &&> tv <=3 33 {uwu}
+                        fr d-_-b pulse_s ~> 150 +_+ ((sin_q10 (ticks *_* 96) // *_* 55) <>> 10) >_<
+                        raw ~> pack_rgba pulse_s / (pulse_s *_* 2 /_/ 3) / 36 // >_<
+                        pl ~> 265 >_< use_low_fog ~> 1 >_<
+                    {owo}
                 {owo}
             {owo}
 
             fr d-_-b dith ~> ((((col ^> y) &> 1) <<> 1) +_+ (y &> 1)) -_- 1 >_<
-            hr_memory_write_u32 fb_off / (shade_fog_dlight raw / pl / dr / dg / db / pf / fog_r / fog_g / fog_b / dith //) // >_<
+            vibe use_low_fog <=3 0 {uwu}
+                hr_memory_write_u32 fb_off / (shade_prelit_fog raw / (pl +_+ dr) / (pl +_+ dg) / (pl +_+ db) / add_r / add_g / add_b / inv_fog / fb_r / fb_g / fb_b / dith //) // >_<
+            {owo}
+            vibe use_low_fog </3 0 {uwu}
+                hr_memory_write_u32 fb_off / (shade_fog_dlight raw / pl / dr / dg / db / (fog <>> 2) / fog_r / fog_g / fog_b / dith //) // >_<
+            {owo}
             fb_off ~> fb_off +_+ row_bytes >_<
             v_acc ~> v_acc +_+ v_step >_<
             y ~> y +_+ 1 >_<

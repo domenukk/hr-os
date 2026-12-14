@@ -26,6 +26,7 @@ const HROS_PAGE_SIZE: usize = 4096;
 const MAP_PRIVATE: i32 = 0x02;
 const MAP_ANONYMOUS: i32 = 0x20;
 const MAP_NORESERVE: i32 = 0x4000;
+const MADV_DONTNEED: i32 = 4;
 const MAP_FAILED: *mut u8 = usize::MAX as *mut u8;
 
 const NS_PER_PIT_TICK: u64 = 10_000_000;
@@ -57,6 +58,7 @@ extern "C" {
     fn mmap(addr: *mut u8, length: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut u8;
     fn mprotect(addr: *mut u8, len: usize, prot: i32) -> i32;
     fn munmap(addr: *mut u8, len: usize) -> i32;
+    fn madvise(addr: *mut u8, length: usize, advice: i32) -> i32;
 }
 
 static LAST_MONOTONIC_NS: AtomicU64 = AtomicU64::new(0);
@@ -87,6 +89,10 @@ unsafe fn hros_protect_pages(ptr: *mut c_void, len: usize, prot: PageProt) -> i3
 
 unsafe fn hros_free_pages(ptr: *mut c_void, len: usize) -> i32 {
     munmap(ptr.cast::<u8>(), len)
+}
+
+unsafe fn hros_decommit_pages(ptr: *mut c_void, len: usize) -> i32 {
+    madvise(ptr.cast::<u8>(), len, MADV_DONTNEED)
 }
 
 unsafe fn hros_flush_icache(rw_ptr: *const u8, rx_ptr: *const u8, len: usize) {
@@ -236,6 +242,7 @@ static HROS_CIT_OPS: BareMetalExecOps = BareMetalExecOps::minimal(
     hros_protect_pages,
     hros_free_pages,
 )
+.with_decommit_pages(hros_decommit_pages)
 .with_flush_icache(hros_flush_icache)
 .with_smp_hooks(
     hros_sync_core,
@@ -418,6 +425,25 @@ pub extern "C" fn hr_cit_selftest() -> i64 {
     if arena.stats().live_slabs != 0 {
         return CIT_ERR_ALLOC;
     }
+
+    // Verify post-decommit (`madvise(..., MADV_DONTNEED)`) slab re-commit and execution on the
+    // same `VaWindow` so bare-metal page-table reclamation + re-protection are exercised live.
+    let Ok(reused_slot) = arena.alloc_exec(SELFTEST_RET_42) else {
+        return CIT_ERR_ALLOC;
+    };
+    let Some(reused_verified) = reused_slot.resolve_verified() else {
+        return CIT_ERR_CFI;
+    };
+    // SAFETY: `reused_verified` points to freshly re-committed, W^X-sealed `SELFTEST_RET_42` code.
+    let reused_func: extern "C" fn() -> i64 = unsafe { core::mem::transmute(reused_verified) };
+    if reused_func() != CIT_SELFTEST_EXPECTED {
+        return CIT_ERR_RESULT_MISMATCH;
+    }
+    drop(reused_slot);
+    arena.release_unused_slabs();
+    if arena.stats().live_slabs != 0 {
+        return CIT_ERR_ALLOC;
+    }
     value
 }
 
@@ -501,5 +527,6 @@ mod tests {
             prev = cur;
         }
         assert!(hros_current_thread_tag() >= 1);
+        assert!(HROS_CIT_OPS.decommit_pages.is_some());
     }
 }

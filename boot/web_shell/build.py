@@ -201,7 +201,56 @@ def _resolve_rustup_toolchain_for_target(target_triple: str) -> tuple[bool, str 
     return False, None
 
 
-def compile_kernel_hr_modules_to_wasm_b64(skip_wasm_rebuild: bool = False) -> tuple[str, str, str, str]:
+def _optimize_wasm_b64(raw_b64: str, level: str = "-O3") -> str:
+    """Optimize a base64-encoded Wasm module via `wasm-opt` when installed, verifying WebAssembly.validate."""
+    wasm_opt = shutil.which("wasm-opt")
+    if not wasm_opt or not raw_b64:
+        return raw_b64
+    raw_bytes = base64.b64decode(raw_b64)
+    with tempfile.TemporaryDirectory(prefix="hros_wasm_opt_") as td:
+        in_p = Path(td) / "in.wasm"
+        out_p = Path(td) / "out.wasm"
+        in_p.write_bytes(raw_bytes)
+        res = subprocess.run(
+            [
+                wasm_opt,
+                level,
+                "--enable-bulk-memory",
+                "--enable-sign-ext",
+                "--enable-mutable-globals",
+                "--enable-nontrapping-float-to-int",
+                str(in_p),
+                "-o",
+                str(out_p),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0 or not out_p.is_file():
+            return raw_b64
+        opt_bytes = out_p.read_bytes()
+        if len(opt_bytes) < 8 or opt_bytes[:8] != b"\x00asm\x01\x00\x00\x00":
+            return raw_b64
+        val = subprocess.run(
+            [
+                "node",
+                "-e",
+                "const fs=require('fs'); process.exit(WebAssembly.validate(fs.readFileSync(process.argv[1]))?0:1);",
+                str(out_p),
+            ],
+            capture_output=True,
+            check=False,
+        )
+        if val.returncode != 0:
+            return raw_b64
+        return base64.b64encode(opt_bytes).decode("ascii")
+
+
+def compile_kernel_hr_modules_to_wasm_b64(
+    skip_wasm_rebuild: bool = False,
+    use_wasm_opt: bool = False,
+) -> tuple[str, str, str, str]:
     hr_lang_root = _resolve_hr_lang_root()
     hr_frontend_target = hr_lang_root / "hr-frontend" / "target"
     wasm_compiler_path = hr_frontend_target / "wasm32-unknown-unknown" / "release" / "hr_frontend.wasm"
@@ -292,7 +341,19 @@ def compile_kernel_hr_modules_to_wasm_b64(skip_wasm_rebuild: bool = False) -> tu
         check=True,
     )
     parsed = json.loads(node_res.stdout.strip())
-    return str(parsed["vs6"]), str(parsed["usb"]), str(parsed["doom"]), str(parsed["doomSrc"])
+    vs6_b64 = str(parsed["vs6"])
+    usb_b64 = str(parsed["usb"])
+    doom_b64 = str(parsed["doom"])
+    if use_wasm_opt:
+        vs6_b64 = _optimize_wasm_b64(vs6_b64, "-Oz")
+        usb_b64 = _optimize_wasm_b64(usb_b64, "-Oz")
+        doom_b64 = _optimize_wasm_b64(doom_b64, "-O3")
+    return (
+        vs6_b64,
+        usb_b64,
+        doom_b64,
+        str(parsed["doomSrc"]),
+    )
 
 
 # Topological bundle file list shared by build and verification scripts
@@ -401,6 +462,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Reuse an existing hr_frontend.wasm without triggering a Cargo rebuild.",
     )
+    parser.add_argument(
+        "--wasm-opt",
+        action="store_true",
+        help="Optimize embedded Wasm binaries with wasm-opt for standalone site/release bundles.",
+    )
     return parser.parse_args(argv)
 
 
@@ -414,7 +480,8 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     vs6_wasm_b64, usb_wasm_b64, doom_wasm_b64, doom_hr_src_b64 = compile_kernel_hr_modules_to_wasm_b64(
-        skip_wasm_rebuild=bool(args.skip_wasm_rebuild)
+        skip_wasm_rebuild=bool(args.skip_wasm_rebuild),
+        use_wasm_opt=bool(args.wasm_opt),
     )
     modules = BUNDLE_FILES
 
@@ -632,7 +699,7 @@ export * from './apps/registry';
               fs.writeFileSync(solidHtmlPath, cssSolidifier(preBundle), 'utf-8');
 
               const minified = await terser.minify(jsCode, {
-                compress: true,
+                compress: { passes: 2 },
                 mangle: { toplevel: false },
                 format: { comments: false }
               });

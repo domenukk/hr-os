@@ -27,8 +27,15 @@ use hr_os::{
     x86_nv::{linux_vm::X86LinuxKernelImage, shadow::ShadowEptContext},
 };
 
+fn has_hrapp_manifest_header(source: &str) -> bool {
+    source.lines().any(|line| {
+        let trimmed = line.trim_start();
+        trimmed.starts_with("app ") && trimmed.ends_with('{')
+    })
+}
+
 fn lex_and_parse(source: &str, label: &str) -> Result<(), String> {
-    let normalized = if label.contains("exfat_apps/") {
+    let normalized = if label.contains("exfat_apps/") || has_hrapp_manifest_header(source) {
         hr_lang::wasm_codegen::extract_hr_code_behind(source)
     } else {
         source.to_string()
@@ -142,15 +149,14 @@ run_lex_check // >_<
 #[test]
 fn test_exfat_hr_counter_app_handles_hrapp_ui_manifest() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let exfat_app = root
-        .join("boot/exfat_apps/hr_counter.hr")
-        .to_string_lossy()
-        .into_owned();
-    assert_eq!(
-        cli::cmd_test(Some(&exfat_app)),
-        Ok(()),
-        "hr-lang test must cleanly handle .hrapp UI manifest files"
-    );
+    for rel in ["boot/exfat_apps/hr_counter.hr", "boot/flm_port/flm_chat.hr"] {
+        let app_path = root.join(rel).to_string_lossy().into_owned();
+        assert_eq!(
+            cli::cmd_test(Some(&app_path)),
+            Ok(()),
+            "hr-lang test must cleanly handle .hrapp UI manifest file {rel}"
+        );
+    }
 }
 
 #[test]

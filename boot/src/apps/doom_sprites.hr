@@ -5,6 +5,14 @@
 ~//~  crisp dark silhouettes, contact shadows & raging barrel fireballs.
 ~//~ ═══════════════════════════════════════════════════════════════════════
 
+~//~ Lazy on-first-use sprite sheet atlas inside existing 16-page (1 MiB) Wasm memory
+og d-_-b MEM_SPR_FLAGS   ~> 577536 >_<
+og d-_-b MEM_SPR_PICKUP  ~> 578560 >_<
+og d-_-b MEM_SPR_CORPSE  ~> 607232 >_<
+og d-_-b MEM_SPR_ENEMY   ~> 656384 >_<
+og d-_-b SPR_PICK_BYTES  ~> 4096 >_<
+og d-_-b SPR_CHAR_BYTES  ~> 12288 >_<
+
 ~//~ Pack RGBA with emissive marker in high byte (0xFE vs 0xFF) so glowing eyes,
 ~//~ plasma cores & windup energy punch through dark atmospheric corridor fog!
 cook pack_emissive |d-_-b r, d-_-b g, d-_-b b| ~> d-_-b {uwu}
@@ -541,6 +549,82 @@ cook eval_pickup_texel |d-_-b u, d-_-b v, d-_-b kind| ~> d-_-b {uwu}
     cooked 0 >_<
 {owo}
 
+cook enemy_kind_slot |d-_-b kind| ~> d-_-b {uwu}
+    vibe (is_eq kind / EN_TROOPER //) </3 0 {uwu} cooked 1 >_< {owo}
+    vibe (is_eq kind / EN_BARON //) </3 0 {uwu} cooked 2 >_< {owo}
+    vibe (is_eq kind / EN_BOSS //) </3 0 {uwu} cooked 3 >_< {owo}
+    cooked 0 >_<
+{owo}
+
+cook ensure_pickup_sheet |d-_-b kind| ~> d-_-b {uwu}
+    fr d-_-b idx ~> clamp (kind -_- 1) / 0 / 6 // >_<
+    fr d-_-b flag_addr ~> MEM_SPR_FLAGS +_+ (idx <<> 2) >_<
+    fr d-_-b base ~> MEM_SPR_PICKUP +_+ (idx *_* SPR_PICK_BYTES) >_<
+    vibe hr_memory_read_u32 flag_addr // <=3 0 {uwu}
+        jk d-_-b v ~> 0 >_<
+        doomscroll v <3 32 {uwu}
+            fr d-_-b row ~> base +_+ (v <<> 7) >_<
+            jk d-_-b u ~> 0 >_<
+            doomscroll u <3 32 {uwu}
+                hr_memory_write_u32 (row +_+ (u <<> 2)) / (eval_pickup_texel u / v / kind //) // >_<
+                u ~> u +_+ 1 >_<
+            {owo}
+            v ~> v +_+ 1 >_<
+        {owo}
+        hr_memory_write_u32 flag_addr / 1 // >_<
+    {owo}
+    cooked base >_<
+{owo}
+
+cook ensure_corpse_sheet |d-_-b kind| ~> d-_-b {uwu}
+    fr d-_-b cls ~> enemy_kind_slot kind // >_<
+    fr d-_-b flag_addr ~> MEM_SPR_FLAGS +_+ ((7 +_+ cls) <<> 2) >_<
+    fr d-_-b base ~> MEM_SPR_CORPSE +_+ (cls *_* SPR_CHAR_BYTES) >_<
+    vibe hr_memory_read_u32 flag_addr // <=3 0 {uwu}
+        jk d-_-b v ~> 0 >_<
+        doomscroll v <3 64 {uwu}
+            fr d-_-b row ~> base +_+ (v *_* 192) >_<
+            jk d-_-b u ~> 0 >_<
+            doomscroll u <3 48 {uwu}
+                hr_memory_write_u32 (row +_+ (u <<> 2)) / (eval_corpse_texel u / v / kind //) // >_<
+                u ~> u +_+ 1 >_<
+            {owo}
+            v ~> v +_+ 1 >_<
+        {owo}
+        hr_memory_write_u32 flag_addr / 1 // >_<
+    {owo}
+    cooked base >_<
+{owo}
+
+cook ensure_enemy_sheet |d-_-b kind, d-_-b state, d-_-b anim| ~> d-_-b {uwu}
+    fr d-_-b cls ~> enemy_kind_slot kind // >_<
+    fr d-_-b is_wind ~> is_eq state / AI_WINDUP // >_<
+    fr d-_-b phase ~> (anim <>> 3) &> 3 >_<
+    jk d-_-b s_idx ~> 0 >_<
+    jk d-_-b canon_anim ~> 0 >_<
+    vibe (is_eq phase / 1 //) </3 0 {uwu} s_idx ~> 1 >_< canon_anim ~> 8 >_< {owo}
+    vibe (is_eq phase / 3 //) </3 0 {uwu} s_idx ~> 2 >_< canon_anim ~> 24 >_< {owo}
+    jk d-_-b canon_state ~> AI_CHASE >_<
+    vibe is_wind </3 0 {uwu} canon_state ~> AI_WINDUP >_< {owo}
+    fr d-_-b slot ~> (cls *_* 6) +_+ (is_wind *_* 3) +_+ s_idx >_<
+    fr d-_-b flag_addr ~> MEM_SPR_FLAGS +_+ ((11 +_+ slot) <<> 2) >_<
+    fr d-_-b base ~> MEM_SPR_ENEMY +_+ (slot *_* SPR_CHAR_BYTES) >_<
+    vibe hr_memory_read_u32 flag_addr // <=3 0 {uwu}
+        jk d-_-b v ~> 0 >_<
+        doomscroll v <3 64 {uwu}
+            fr d-_-b row ~> base +_+ (v *_* 192) >_<
+            jk d-_-b u ~> 0 >_<
+            doomscroll u <3 48 {uwu}
+                hr_memory_write_u32 (row +_+ (u <<> 2)) / (eval_enemy_texel u / v / kind / canon_state / canon_anim //) // >_<
+                u ~> u +_+ 1 >_<
+            {owo}
+            v ~> v +_+ 1 >_<
+        {owo}
+        hr_memory_write_u32 flag_addr / 1 // >_<
+    {owo}
+    cooked base >_<
+{owo}
+
 ~//~ Z-Buffered Billboard Renderer with Q16 stepping, shadows & dynamic lights
 cook draw_billboard |d-_-b wx, d-_-b wy, d-_-b cat, d-_-b kind, d-_-b state, d-_-b anim, d-_-b tmr, d-_-b hp_pct, d-_-b shake_y, d-_-b dl_cnt, d-_-b fog_r, d-_-b fog_g, d-_-b fog_b| ~> d-_-b {uwu}
     fr d-_-b px ~> st_get ST_PX // >_<
@@ -633,11 +717,38 @@ cook draw_billboard |d-_-b wx, d-_-b wy, d-_-b cat, d-_-b kind, d-_-b state, d-_
     fr d-_-b u_step ~> safe_div (tex_w <<> 16) / spr_w // >_<
     fr d-_-b v_step ~> safe_div (tex_h <<> 16) / spr_h // >_<
     jk d-_-b u_acc ~> (cx0 -_- x0) *_* u_step >_<
+    fr d-_-b inv_fog ~> 256 -_- fog >_<
+    fr d-_-b fb_r ~> fog_r *_* fog >_<
+    fr d-_-b fb_g ~> fog_g *_* fog >_<
+    fr d-_-b fb_b ~> fog_b *_* fog >_<
+    fr d-_-b lit_r ~> lum +_+ dr >_<
+    fr d-_-b lit_g ~> lum +_+ dg >_<
+    fr d-_-b lit_b ~> lum +_+ db >_<
+    fr d-_-b add_r ~> dr <>> 2 >_<
+    fr d-_-b add_g ~> dg <>> 2 >_<
+    fr d-_-b add_b ~> db <>> 2 >_<
+
+    ~//~ Resolve pre-baked sprite sheet base once per billboard (0 = procedural barrel/pain/projectile)
+    jk d-_-b sheet_base ~> 0 >_<
+    jk d-_-b sheet_row_bytes ~> 192 >_<
+    vibe (is_eq cat / 1 //) </3 0 {uwu}
+        sheet_base ~> ensure_pickup_sheet kind // >_<
+        sheet_row_bytes ~> 128 >_<
+    {owo}
+    vibe (is_eq cat / 0 //) </3 0 &&> (is_eq kind / EN_BARREL //) <=3 0 {uwu}
+        vibe (is_eq state / AI_DEAD //) </3 0 {uwu}
+            sheet_base ~> ensure_corpse_sheet kind // >_<
+        {owo}
+        vibe (is_eq state / AI_DEAD //) <=3 0 &&> (is_eq state / AI_PAIN //) <=3 0 {uwu}
+            sheet_base ~> ensure_enemy_sheet kind / state / anim // >_<
+        {owo}
+    {owo}
 
     jk d-_-b x ~> cx0 >_<
     doomscroll x <3 cx1 {uwu}
         vibe tz <3 (hr_memory_read_u32 (MEM_ZBUF +_+ (x <<> 2)) //) {uwu}
             fr d-_-b u ~> clamp (u_acc <>> 16) / 0 / (tex_w -_- 1) // >_<
+            fr d-_-b sheet_col_base ~> sheet_base +_+ (u <<> 2) >_<
             jk d-_-b v_acc ~> (cy0 -_- y0) *_* v_step >_<
             jk d-_-b y ~> cy0 >_<
             doomscroll y <3 cy1 {uwu}
@@ -661,26 +772,23 @@ cook draw_billboard |d-_-b wx, d-_-b wy, d-_-b cat, d-_-b kind, d-_-b state, d-_
                 {owo}
                 vibe (is_eq cat / 2 //) <=3 0 {uwu}
                     jk d-_-b raw ~> 0 >_<
-                    vibe (is_eq cat / 0 //) </3 0 {uwu}
+                    vibe sheet_base </3 0 {uwu}
+                        raw ~> hr_memory_read_u32 (sheet_col_base +_+ (v *_* sheet_row_bytes)) // >_<
+                    {owo}
+                    vibe sheet_base <=3 0 {uwu}
                         vibe (is_eq kind / EN_BARREL //) </3 0 {uwu}
                             raw ~> eval_barrel_texel u / v / (is_eq state / AI_DEAD //) / tmr / ticks // >_<
                         {owo}
-                        vibe (is_eq kind / EN_BARREL //) <=3 0 &&> (is_eq state / AI_DEAD //) </3 0 {uwu}
-                            raw ~> eval_corpse_texel u / v / kind // >_<
-                        {owo}
-                        vibe (is_eq kind / EN_BARREL //) <=3 0 &&> (is_eq state / AI_DEAD //) <=3 0 {uwu}
+                        vibe (is_eq kind / EN_BARREL //) <=3 0 {uwu}
                             raw ~> eval_enemy_texel u / v / kind / state / anim // >_<
                         {owo}
-                    {owo}
-                    vibe (is_eq cat / 1 //) </3 0 {uwu}
-                        raw ~> eval_pickup_texel u / v / kind // >_<
                     {owo}
                     vibe (is_eq raw / 0 //) <=3 0 {uwu}
                         vibe (is_emissive_px raw //) </3 0 {uwu}
                             put_px x / y / (to_opaque_px raw //) // >_<
                         {owo}
                         vibe (is_emissive_px raw //) <=3 0 {uwu}
-                            put_px x / y / (shade_fog_dlight raw / lum / dr / dg / db / fog / fog_r / fog_g / fog_b / 0 //) // >_<
+                            put_px x / y / (shade_prelit_fog raw / lit_r / lit_g / lit_b / add_r / add_g / add_b / inv_fog / fb_r / fb_g / fb_b / 0 //) // >_<
                         {owo}
                     {owo}
                 {owo}

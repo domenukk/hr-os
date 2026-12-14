@@ -126,7 +126,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             llvm-21 llvm-21-dev libpolly-21-dev lld-21 libzstd-dev zlib1g-dev zstd \
             binutils-aarch64-linux-gnu qemu-system-x86 qemu-system-arm \
-            ovmf grub-efi-amd64-bin mtools exfatprogs fonts-dejavu-core
+            ovmf grub-efi-amd64-bin mtools exfatprogs fonts-dejavu-core binaryen
       - name: Build sibling hr-lang, HR-OS x86_64/AArch64 kernels, Cobalt WebShell, and OVMF GPT/UEFI disk
         run: |
           (cd "${HR_LANG_ROOT}" && cargo +stable build --locked --release --features codegen --bin hr-lang)

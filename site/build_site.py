@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 
 ASSET_REF_RE = re.compile(r"""["'](assets/[A-Za-z0-9_./-]+)["']""")
@@ -111,6 +112,54 @@ def _resolve_wasm_toolchain() -> str | None:
         if res.returncode == 0 and "wasm32-unknown-unknown" in res.stdout.splitlines():
             return candidate
     return None
+
+
+def _optimize_wasm_file(wasm_path: pathlib.Path, level: str = "-Oz") -> tuple[int, int]:
+    """Optimize `wasm_path` in place via `wasm-opt` when installed and verified by `WebAssembly.validate`."""
+    before = wasm_path.stat().st_size
+    wasm_opt = shutil.which("wasm-opt")
+    if not wasm_opt:
+        return before, before
+    with tempfile.NamedTemporaryFile(suffix=".wasm", dir=str(wasm_path.parent), delete=False) as tf:
+        tmp_out = pathlib.Path(tf.name)
+    try:
+        res = subprocess.run(
+            [
+                wasm_opt,
+                level,
+                "--enable-bulk-memory",
+                "--enable-sign-ext",
+                "--enable-mutable-globals",
+                "--enable-nontrapping-float-to-int",
+                str(wasm_path),
+                "-o",
+                str(tmp_out),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0 and tmp_out.is_file():
+            data = tmp_out.read_bytes()
+            if len(data) >= 8 and data[:8] == b"\x00asm\x01\x00\x00\x00" and len(data) <= before:
+                val = subprocess.run(
+                    [
+                        "node",
+                        "-e",
+                        "const fs=require('fs'); process.exit(WebAssembly.validate(fs.readFileSync(process.argv[1]))?0:1);",
+                        str(tmp_out),
+                    ],
+                    capture_output=True,
+                    check=False,
+                )
+                if val.returncode == 0:
+                    tmp_out.replace(wasm_path)
+                    os.chmod(wasm_path, 0o644)
+                    return before, len(data)
+    finally:
+        if tmp_out.exists():
+            tmp_out.unlink()
+    return before, before
 
 
 def ensure_hr_frontend_wasm(skip_rebuild: bool = False) -> pathlib.Path:
@@ -267,10 +316,14 @@ def build_site(
         shutil.copytree(assets_src, out_dir / "assets")
 
     wasm_src = ensure_hr_frontend_wasm(skip_rebuild=skip_wasm_rebuild)
-    shutil.copy2(wasm_src, out_dir / "hr_frontend.wasm")
+    out_fe_wasm = out_dir / "hr_frontend.wasm"
+    shutil.copy2(wasm_src, out_fe_wasm)
+    _, fe_bytes = _optimize_wasm_file(out_fe_wasm, "-Oz")
 
     kernel_wasm_src = ensure_hros_kernel_wasm(skip_rebuild=skip_wasm_rebuild)
-    shutil.copy2(kernel_wasm_src, out_dir / "hros_kernel.wasm")
+    out_kern_wasm = out_dir / "hros_kernel.wasm"
+    shutil.copy2(kernel_wasm_src, out_kern_wasm)
+    _, kern_bytes = _optimize_wasm_file(out_kern_wasm, "-Oz")
 
     test_pages_src = PROJECT_ROOT / "boot/test_pages"
     if test_pages_src.is_dir():
@@ -284,7 +337,26 @@ def build_site(
         skip_rebuild=skip_webshell_rebuild,
         skip_wasm_rebuild=skip_wasm_rebuild,
     )
-    shutil.copy2(desktop_html, out_dir / "desktop_shell.html")
+    if shutil.which("wasm-opt"):
+        with tempfile.TemporaryDirectory(prefix="hros_site_webshell_") as tmp_ws_dir:
+            tmp_js = pathlib.Path(tmp_ws_dir) / "desktop.js"
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(PROJECT_ROOT / "boot/web_shell/build.py"),
+                    "--skip-wasm-rebuild",
+                    "--wasm-opt",
+                    "--out-js",
+                    str(tmp_js),
+                    "--out-html",
+                    str(out_dir / "desktop_shell.html"),
+                ],
+                cwd=PROJECT_ROOT,
+                check=True,
+            )
+    else:
+        shutil.copy2(desktop_html, out_dir / "desktop_shell.html")
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
 
     for text_file in ("index.html", "styles.css", "site.js", "catalog.js", "desktop_shell.html"):
@@ -315,7 +387,7 @@ def build_site(
 
     print(
         f"Built verified site bundle in {out_dir} "
-        f"({wasm_src.stat().st_size:,} B hr_frontend.wasm, {kernel_wasm_src.stat().st_size:,} B hros_kernel.wasm, "
+        f"({fe_bytes:,} B hr_frontend.wasm, {kern_bytes:,} B hros_kernel.wasm, "
         f"{len(asset_refs)} verified assets)"
     )
 
