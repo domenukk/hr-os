@@ -38,6 +38,7 @@ const EMBEDDED_DOOM_ENGINE_HR_SRC_B64 = '__HROS_DOOM_ENGINE_HR_SRC_B64__';
 import {
   DOM_CAMPAIGN_SECTORS,
   DOM_DIFFICULTY_LABELS,
+  DOM_HUD_SVGS,
   DOM_MESSAGES,
   DOOM_FB_HEIGHT,
   DOOM_FB_WIDTH,
@@ -65,6 +66,8 @@ import {
   renderDomDeadOverlayHtml,
   renderDomDesktopBadgeHtml,
   renderDomIntermissionOverlayHtml,
+  renderDomKeyBadgesHtml,
+  renderDomObjectiveSvgStripHtml,
   renderDomPausedOverlayHtml,
   renderDomStoryDossierHtml,
   renderDomTitleOverlayHtml,
@@ -154,7 +157,8 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
   let lastAmmo = Number.NaN;
   let lastHp = Number.NaN;
   let lastArmor = Number.NaN;
-  let lastHasBlue: boolean | null = null;
+  let lastKeysMask = -1;
+  let autoAdvanceTimer: ReturnType<typeof setTimeout> | null = null;
   let lastKills = -1;
   let lastTotalEnemies = -1;
   let lastLevelVal = -1;
@@ -224,11 +228,11 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     if (desktopPads) desktopPads.style.display = isPortraitTouch ? 'none' : 'flex';
     if (keyHint) {
       keyHint.textContent = isPortraitTouch
-        ? 'Drag stage: Turn • Tap: Fire'
-        : 'WASD • Drag/Mouse • Space/LMB: Fire • E/RMB: Use • 1-3';
+        ? 'Drag: Turn • Tap: Fire'
+        : 'WASD • ←/→/Drag • Space • E';
     }
     if (badgeEl) badgeEl.style.display = vw < 430 ? 'none' : 'inline';
-    if (mlookBtn && supportsPointerLock) mlookBtn.style.display = isPortraitTouch ? 'none' : 'inline-block';
+    if (mlookBtn && supportsPointerLock) mlookBtn.style.display = isPortraitTouch ? 'none' : 'inline-flex';
   };
   syncResponsiveDeck();
 
@@ -347,11 +351,10 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
       armorEl.textContent = `${snap.armor}%`;
     }
     if (keyEl) {
-      const hasBlue = (snap.keys & 1) !== 0;
-      if (hasBlue !== lastHasBlue) {
-        lastHasBlue = hasBlue;
-        keyEl.textContent = hasBlue ? 'BLUE' : '--';
-        keyEl.style.color = hasBlue ? '#38bdf8' : '#64748b';
+      const kMask = snap.keys & 7;
+      if (kMask !== lastKeysMask) {
+        lastKeysMask = kMask;
+        keyEl.innerHTML = renderDomKeyBadgesHtml(kMask);
       }
     }
     if (killsEl && (snap.kills !== lastKills || snap.totalEnemies !== lastTotalEnemies)) {
@@ -414,8 +417,20 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
         : DomOverlayKind.None;
 
     if (desiredOverlay !== activeOverlay) {
+      if (autoAdvanceTimer !== null) {
+        clearTimeout(autoAdvanceTimer);
+        autoAdvanceTimer = null;
+      }
       activeOverlay = desiredOverlay;
       syncResponsiveDeck();
+      if (desiredOverlay === DomOverlayKind.Intermission) {
+        autoAdvanceTimer = setTimeout(() => {
+          autoAdvanceTimer = null;
+          if (activeOverlay === DomOverlayKind.Intermission && (readSt(DoomStateOffset.Mode) as DoomGameMode) === DoomGameMode.LevelClear) {
+            triggerNextLevel();
+          }
+        }, 1600);
+      }
     }
     const gameplayHudVisible = activeOverlay === DomOverlayKind.None && snap.mode === DoomGameMode.Playing;
     const wantMinimap = gameplayHudVisible && minimapOpen;
@@ -438,19 +453,22 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
       }
     }
     if (objStripEl) {
-      const hasBlue = (snap.keys & 1) !== 0;
+      const kMask = snap.keys & 7;
       const objKey =
         (gameplayHudVisible ? 1 : 0) |
         ((snap.level & 15) << 1) |
-        ((hasBlue ? 1 : 0) << 5) |
-        ((snap.secretsGot & 31) << 6) |
-        ((snap.secretsTotal & 31) << 11);
+        (kMask << 5) |
+        ((snap.secretsGot & 31) << 8) |
+        ((snap.secretsTotal & 31) << 13);
       if (objKey !== lastObjKey) {
         lastObjKey = objKey;
         if (gameplayHudVisible) {
-          const secSpec = DOM_CAMPAIGN_SECTORS[snap.level] || DOM_CAMPAIGN_SECTORS[0];
-          const objTxt = hasBlue ? secSpec.objectiveHasKey : secSpec.objectiveNoKey;
-          objStripEl.textContent = `${secSpec.code} OBJ: ${objTxt}  •  Secrets ${snap.secretsGot}/${snap.secretsTotal}`;
+          objStripEl.innerHTML = renderDomObjectiveSvgStripHtml(
+            snap.level,
+            kMask,
+            snap.secretsGot,
+            snap.secretsTotal
+          );
           objStripEl.style.display = 'block';
         } else {
           objStripEl.style.display = 'none';
@@ -721,13 +739,13 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
       if (typeof mlookBtn.blur === 'function') mlookBtn.blur();
     };
   }
-  if (sfxBtn) {
-    sfxBtn.onclick = () => {
-      sfxEnabled = !sfxEnabled;
-      sfxBtn.textContent = sfxEnabled ? 'SFX' : 'Mute';
-      if (typeof sfxBtn.blur === 'function') sfxBtn.blur();
-    };
-  }
+    if (sfxBtn) {
+      sfxBtn.onclick = () => {
+        sfxEnabled = !sfxEnabled;
+        sfxBtn.innerHTML = DOM_HUD_SVGS.tbSound(sfxEnabled);
+        if (typeof sfxBtn.blur === 'function') sfxBtn.blur();
+      };
+    }
   if (srcBtn) {
     srcBtn.onclick = () => {
       const readPath = (p: string): string =>
@@ -788,8 +806,21 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
       if (isInteractiveChild(ev.target)) return;
       ev.preventDefault();
     };
+    const releaseControlFocus = (): void => {
+      if (typeof document !== 'undefined') {
+        const ae = document.activeElement as HTMLElement | null;
+        if (ae && ae !== document.body && typeof ae.blur === 'function') {
+          const tag = (ae.tagName || '').toUpperCase();
+          if (tag === 'SELECT' || tag === 'INPUT' || tag === 'BUTTON' || tag === 'TEXTAREA') {
+            ae.blur();
+          }
+        }
+      }
+      if (typeof window !== 'undefined' && typeof window.focus === 'function') window.focus();
+    };
     pointerEl.onmousedown = (ev: MouseEvent) => {
       if (isInteractiveChild(ev.target)) return;
+      releaseControlFocus();
       if (ev.button === 2) {
         ev.preventDefault();
         pulseMask |= DoomInputBit.Use;
@@ -833,7 +864,7 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     const onPointerLockChange = (): void => {
       if (!mlookBtn) return;
       const locked = isPointerLocked();
-      mlookBtn.textContent = locked ? 'Locked' : 'Mouselook';
+      mlookBtn.innerHTML = DOM_HUD_SVGS.tbAim;
       applySolidSurface(mlookBtn, locked ? '#316ac5' : '#f4f2e8');
       mlookBtn.style.color = locked ? '#ffffff' : '#0f172a';
       if (!locked) heldMask &= ~DoomInputBit.Fire;
@@ -880,8 +911,15 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
 
     const onKeyDown = (e: KeyboardEvent): void => {
       if (!isWindowActive() || e.altKey || e.metaKey) return;
-      const tag = ((e.target as HTMLElement | null)?.tagName || '').toUpperCase();
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const tgtEl = e.target as HTMLElement | null;
+      const tag = (tgtEl?.tagName || '').toUpperCase();
+      if (tag === 'SELECT' && tgtEl && body.contains(tgtEl)) {
+        if (typeof tgtEl.blur === 'function') tgtEl.blur();
+      } else if ((tag === 'INPUT' || tag === 'TEXTAREA') && tgtEl && body.contains(tgtEl)) {
+        return;
+      } else if ((tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') && tgtEl && !body.contains(tgtEl)) {
+        if (typeof tgtEl.blur === 'function') tgtEl.blur();
+      }
       if (e.key === 'Tab' || e.key === 'm' || e.key === 'M') {
         e.preventDefault();
         toggleMinimap();
@@ -1076,6 +1114,10 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     if (winEl) {
       WINDOW_CLOSE_HOOKS.set(winEl, () => {
         stopped = true;
+        if (autoAdvanceTimer !== null) {
+          clearTimeout(autoAdvanceTimer);
+          autoAdvanceTimer = null;
+        }
         if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
           window.cancelAnimationFrame(rafId);
         }

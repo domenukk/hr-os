@@ -916,6 +916,8 @@ export function bindBrowserControls(winEl: HTMLElement): void {
       titleEl.style.minWidth = '0';
       titleEl.style.paddingRight = '2px';
     }
+    tab.onmouseenter = () => { if (!tab.classList.contains('active')) { applySolidSurface(tab, '#f7f5ed'); tab.style.borderColor = '#7f9db9'; } };
+    tab.onmouseleave = () => { if (!tab.classList.contains('active')) { applySolidSurface(tab, '#ece9d8'); tab.style.borderColor = '#919b9c'; } };
     tab.onclick = e => {
       const target = e.target as HTMLElement;
       if (target.closest('.b-tab-close')) {

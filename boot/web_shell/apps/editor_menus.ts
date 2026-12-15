@@ -821,48 +821,81 @@ export function bindEditorMenuBarDropdown(ctx: EditorMenuBarContext): {
   };
 
   let openMenuKey = '';
+  const edTriggers: HTMLElement[] = [];
+  const syncEdTrigger = (el: HTMLElement, hovered: boolean): void => {
+    const k = (el.getAttribute('data-ed-menu') || '').toLowerCase();
+    const active = openMenuKey !== '' && openMenuKey === k;
+    el.classList.toggle('menu-open', active);
+    if (hovered || active) {
+      applySolidSurface(el, '#316ac5');
+      el.style.color = '#ffffff';
+    } else {
+      el.style.backgroundImage = '';
+      el.style.backgroundColor = 'transparent';
+      el.style.color = '#000000';
+    }
+  };
   const closeMenuDropdown = (): void => {
     openMenuKey = '';
     if (ctx.menuDropdown) ctx.menuDropdown.style.display = 'none';
+    edTriggers.forEach(t => syncEdTrigger(t, false));
+  };
+
+  const openEdMenu = (spanEl: HTMLElement, key: string): void => {
+    const items = menuActions[key];
+    if (!items || !ctx.menuDropdown) return;
+    openMenuKey = key;
+    edTriggers.forEach(t => syncEdTrigger(t, t === spanEl));
+    ctx.menuDropdown.style.left = `${Math.max(6, spanEl.offsetLeft || 18)}px`;
+    ctx.menuDropdown.style.display = 'block';
+    applySolidSurface(ctx.menuDropdown, '#ffffff');
+    ctx.menuDropdown.innerHTML = items
+      .map(
+        (item, idx) =>
+          `<div data-ed-menu-idx="${idx}" style="padding:3px 10px;cursor:pointer;white-space:nowrap;border-bottom:1px solid #f1f5f9;color:#000000;background-color:#ffffff;">${escapeHtmlFast(item.label)}</div>`
+      )
+      .join('');
+    ctx.menuDropdown.querySelectorAll('[data-ed-menu-idx]').forEach(rowEl => {
+      const r = rowEl as HTMLElement;
+      applySolidSurface(r, '#ffffff');
+      r.onmouseenter = () => {
+        applySolidSurface(r, '#316ac5');
+        r.style.color = '#ffffff';
+      };
+      r.onmouseleave = () => {
+        applySolidSurface(r, '#ffffff');
+        r.style.color = '#000000';
+      };
+      r.onclick = (ev: MouseEvent) => {
+        ev.stopPropagation();
+        const idx = parseInt(r.getAttribute('data-ed-menu-idx') || '0', 10);
+        closeMenuDropdown();
+        items[idx]?.run();
+      };
+    });
   };
 
   ctx.body.querySelectorAll('[data-ed-menu]').forEach(el => {
     const spanEl = el as HTMLElement;
     const key = (spanEl.getAttribute('data-ed-menu') || '').toLowerCase();
+    edTriggers.push(spanEl);
+    spanEl.style.padding = '1px 5px';
+    spanEl.onmouseenter = () => {
+      if (openMenuKey && openMenuKey !== key && ctx.menuDropdown?.style.display !== 'none') {
+        openEdMenu(spanEl, key);
+      } else {
+        syncEdTrigger(spanEl, true);
+      }
+    };
+    spanEl.onmouseleave = () => syncEdTrigger(spanEl, false);
     spanEl.onclick = (e: MouseEvent) => {
       e.stopPropagation();
-      const items = menuActions[key];
-      if (!items || !ctx.menuDropdown) return;
-      if (openMenuKey === key && ctx.menuDropdown.style.display !== 'none') {
+      if (openMenuKey === key && ctx.menuDropdown && ctx.menuDropdown.style.display !== 'none') {
         closeMenuDropdown();
+        syncEdTrigger(spanEl, true);
         return;
       }
-      openMenuKey = key;
-      ctx.menuDropdown.style.left = `${Math.max(6, spanEl.offsetLeft || 18)}px`;
-      ctx.menuDropdown.style.display = 'block';
-      ctx.menuDropdown.innerHTML = items
-        .map(
-          (item, idx) =>
-            `<div data-ed-menu-idx="${idx}" style="padding:3px 10px;cursor:pointer;white-space:nowrap;border-bottom:1px solid #f1f5f9;color:#000000;">${escapeHtmlFast(item.label)}</div>`
-        )
-        .join('');
-      ctx.menuDropdown.querySelectorAll('[data-ed-menu-idx]').forEach(rowEl => {
-        const r = rowEl as HTMLElement;
-        r.onmouseenter = () => {
-          applySolidSurface(r, '#316ac5');
-          r.style.color = '#ffffff';
-        };
-        r.onmouseleave = () => {
-          applySolidSurface(r, '#ffffff');
-          r.style.color = '#000000';
-        };
-        r.onclick = (ev: MouseEvent) => {
-          ev.stopPropagation();
-          const idx = parseInt(r.getAttribute('data-ed-menu-idx') || '0', 10);
-          closeMenuDropdown();
-          items[idx]?.run();
-        };
-      });
+      openEdMenu(spanEl, key);
     };
   });
 

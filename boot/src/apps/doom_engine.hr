@@ -85,6 +85,10 @@ og d-_-b ST_ITEMS_TOTAL  ~> 164 >_<
 og d-_-b ST_SECRETS_GOT  ~> 168 >_<
 og d-_-b ST_SECRETS_TOTAL ~> 172 >_<
 og d-_-b ST_DIFFICULTY   ~> 176 >_<
+og d-_-b ST_LOCK_HINT_CD ~> 180 >_<
+
+og d-_-b MEM_TEX_EXT        ~> 952320 >_<
+og d-_-b MEM_SPR_PICKUP_EXT ~> 1017856 >_<
 
 ~//~ ── Tile Codes ──────────────────────────────────────────────────────────
 og d-_-b TILE_EMPTY      ~> 0 >_<
@@ -96,6 +100,9 @@ og d-_-b TILE_EXIT       ~> 5 >_<
 og d-_-b TILE_LOCK_BLUE  ~> 6 >_<
 og d-_-b TILE_HAZARD     ~> 7 >_<
 og d-_-b TILE_SECRET     ~> 8 >_<
+og d-_-b TILE_LOCK_GOLD  ~> 9 >_<
+og d-_-b TILE_SWITCH     ~> 10 >_<
+og d-_-b TILE_GATE       ~> 11 >_<
 
 ~//~ ── Game Modes ──────────────────────────────────────────────────────────
 og d-_-b MODE_TITLE      ~> 0 >_<
@@ -124,6 +131,7 @@ og d-_-b IT_ARMOR        ~> 4 >_<
 og d-_-b IT_BLUE_KEY     ~> 5 >_<
 og d-_-b IT_SHOTGUN      ~> 6 >_<
 og d-_-b IT_PLASMA       ~> 7 >_<
+og d-_-b IT_GOLD_KEY     ~> 8 >_<
 
 ~//~ ── SFX Event Bits ──────────────────────────────────────────────────────
 og d-_-b SFX_PISTOL      ~> 1 >_<
@@ -310,12 +318,19 @@ cook door_set |d-_-b tx, d-_-b ty, d-_-b open_q8, d-_-b dstate, d-_-b hold_t| ~>
     cooked 0 >_<
 {owo}
 
+cook tile_is_slidable |d-_-b t| ~> d-_-b {uwu}
+    vibe (is_eq t / TILE_DOOR //) </3 0 ||> (is_eq t / TILE_LOCK_BLUE //) </3 0 ||> (is_eq t / TILE_SECRET //) </3 0 ||> (is_eq t / TILE_LOCK_GOLD //) </3 0 ||> (is_eq t / TILE_GATE //) </3 0 {uwu}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
 cook tile_is_solid |d-_-b tx, d-_-b ty| ~> d-_-b {uwu}
     fr d-_-b t ~> map_get tx / ty // >_<
     vibe (is_eq t / TILE_EMPTY //) </3 0 {uwu}
         cooked 0 >_<
     {owo}
-    vibe (is_eq t / TILE_DOOR //) </3 0 ||> (is_eq t / TILE_LOCK_BLUE //) </3 0 ||> (is_eq t / TILE_SECRET //) </3 0 {uwu}
+    vibe tile_is_slidable t // </3 0 {uwu}
         vibe door_get_open tx / ty // <=/3 200 {uwu} cooked 0 >_< {owo}
     {owo}
     cooked 1 >_<
@@ -468,6 +483,7 @@ cook clear_entities || ~> d-_-b {uwu}
     st_set ST_ITEMS_TOTAL / 0 // >_<
     st_set ST_SECRETS_GOT / 0 // >_<
     st_set ST_SECRETS_TOTAL / 0 // >_<
+    st_set ST_LOCK_HINT_CD / 0 // >_<
     cooked 0 >_<
 {owo}
 
@@ -726,6 +742,10 @@ cook fire_hitscan_ray |d-_-b ray_ang, d-_-b dmg, d-_-b kb, d-_-b max_range| ~> d
     vibe wall_d <3 max_range {uwu}
         fr d-_-b hit_d ~> clamp (wall_d -_- 96) / 64 / max_range // >_<
         spawn_wall_spark (px +_+ ((dir_x *_* hit_d) <>> 10)) / (py +_+ ((dir_y *_* hit_d) <>> 10)) // >_<
+        fr d-_-b probe_d ~> wall_d +_+ 48 >_<
+        fr d-_-b htx ~> (px +_+ ((dir_x *_* probe_d) <>> 10)) <>> 10 >_<
+        fr d-_-b hty ~> (py +_+ ((dir_y *_* probe_d) <>> 10)) <>> 10 >_<
+        on_weapon_hit_tile htx / hty // >_<
     {owo}
     cooked 0 >_<
 {owo}
@@ -793,230 +813,7 @@ cook try_fire_weapon || ~> d-_-b {uwu}
     cooked 1 >_<
 {owo}
 
-~//~ ── Multi-Point [E] Use, Safe Auto-Closing Doors & Pickups ───────────────
-cook try_use_tile |d-_-b tx, d-_-b ty| ~> d-_-b {uwu}
-    fr d-_-b t ~> map_get tx / ty // >_<
-    vibe (is_eq t / TILE_EXIT //) </3 0 {uwu}
-        sfx_emit SFX_EXIT // >_<
-        st_set ST_SCORE / (st_get ST_SCORE // +_+ 500) // >_<
-        set_msg 11 / 90 // >_<
-        vibe st_get ST_LEVEL // +_+ 1 <=/3 MAX_LEVELS {uwu}
-            st_set ST_MODE / MODE_VICTORY // >_<
-        {owo}
-        vibe st_get ST_LEVEL // +_+ 1 <3 MAX_LEVELS {uwu}
-            st_set ST_MODE / MODE_CLEAR // >_<
-        {owo}
-        cooked 1 >_<
-    {owo}
-    vibe (is_eq t / TILE_DOOR //) </3 0 {uwu}
-        fr d-_-b ds0 ~> door_get_state tx / ty // >_<
-        vibe (is_eq ds0 / 0 //) </3 0 ||> (is_eq ds0 / 3 //) </3 0 {uwu}
-            fr d-_-b cur_o ~> door_get_open tx / ty // >_<
-            jk d-_-b start_o ~> cur_o >_<
-            vibe start_o <3 4 {uwu} start_o ~> 4 >_< {owo}
-            door_set tx / ty / start_o / 1 / 0 // >_<
-            sfx_emit SFX_DOOR // >_<
-            set_msg 9 / 40 // >_<
-        {owo}
-        cooked 1 >_<
-    {owo}
-    vibe (is_eq t / TILE_LOCK_BLUE //) </3 0 {uwu}
-        vibe (st_get ST_KEYS // &> 1) </3 0 {uwu}
-            fr d-_-b ds0 ~> door_get_state tx / ty // >_<
-            vibe (is_eq ds0 / 0 //) </3 0 ||> (is_eq ds0 / 3 //) </3 0 {uwu}
-                fr d-_-b cur_o ~> door_get_open tx / ty // >_<
-                jk d-_-b start_o ~> cur_o >_<
-                vibe start_o <3 4 {uwu} start_o ~> 4 >_< {owo}
-                door_set tx / ty / start_o / 1 / 0 // >_<
-                sfx_emit SFX_DOOR // >_<
-                set_msg 9 / 40 // >_<
-            {owo}
-            cooked 1 >_<
-        {owo}
-        sfx_emit SFX_LOCKED // >_<
-        set_msg 8 / 60 // >_<
-        cooked 1 >_<
-    {owo}
-    vibe (is_eq t / TILE_SECRET //) </3 0 {uwu}
-        vibe (is_eq (door_get_state tx / ty //) / 0 //) </3 0 {uwu}
-            door_set tx / ty / 4 / 4 / 0 // >_<
-            st_set ST_SECRETS_GOT / (st_get ST_SECRETS_GOT // +_+ 1) // >_<
-            st_set ST_SCORE / (st_get ST_SCORE // +_+ 250) // >_<
-            sfx_emit (SFX_DOOR |> SFX_SECRET) // >_<
-            set_msg 14 / 95 // >_<
-        {owo}
-        cooked 1 >_<
-    {owo}
-    cooked 0 >_<
-{owo}
-
-cook try_use_ahead || ~> d-_-b {uwu}
-    fr d-_-b px ~> st_get ST_PX // >_<
-    fr d-_-b py ~> st_get ST_PY // >_<
-    fr d-_-b ang ~> st_get ST_ANGLE // >_<
-    fr d-_-b dx ~> cos_q10 ang // >_<
-    fr d-_-b dy ~> sin_q10 ang // >_<
-    ~//~ Probe 0.50, 0.82, 1.15, and 1.52 tiles ahead so oblique or distant presses register smoothly
-    fr d-_-b tx0 ~> (px +_+ ((dx *_* 512) <>> 10)) <>> 10 >_<
-    fr d-_-b ty0 ~> (py +_+ ((dy *_* 512) <>> 10)) <>> 10 >_<
-    vibe try_use_tile tx0 / ty0 // </3 0 {uwu} cooked 1 >_< {owo}
-    fr d-_-b tx1 ~> (px +_+ ((dx *_* 840) <>> 10)) <>> 10 >_<
-    fr d-_-b ty1 ~> (py +_+ ((dy *_* 840) <>> 10)) <>> 10 >_<
-    vibe try_use_tile tx1 / ty1 // </3 0 {uwu} cooked 1 >_< {owo}
-    fr d-_-b tx2 ~> (px +_+ ((dx *_* 1180) <>> 10)) <>> 10 >_<
-    fr d-_-b ty2 ~> (py +_+ ((dy *_* 1180) <>> 10)) <>> 10 >_<
-    vibe try_use_tile tx2 / ty2 // </3 0 {uwu} cooked 1 >_< {owo}
-    fr d-_-b tx3 ~> (px +_+ ((dx *_* 1560) <>> 10)) <>> 10 >_<
-    fr d-_-b ty3 ~> (py +_+ ((dy *_* 1560) <>> 10)) <>> 10 >_<
-    cooked try_use_tile tx3 / ty3 // >_<
-{owo}
-
-cook doorway_is_clear |d-_-b tx, d-_-b ty| ~> d-_-b {uwu}
-    fr d-_-b cx ~> (tx <<> 10) +_+ Q10_HALF >_<
-    fr d-_-b cy ~> (ty <<> 10) +_+ Q10_HALF >_<
-    fr d-_-b px ~> st_get ST_PX // >_<
-    fr d-_-b py ~> st_get ST_PY // >_<
-    vibe iabs (px -_- cx) // <3 760 &&> iabs (py -_- cy) // <3 760 {uwu}
-        cooked 0 >_<
-    {owo}
-    jk d-_-b i ~> 0 >_<
-    doomscroll i <3 MAX_ENEMIES {uwu}
-        vibe hr_memory_read_u32 (en_addr i / 0 //) // </3 0 {uwu}
-            vibe (is_eq (hr_memory_read_u32 (en_addr i / 24 //) //) / AI_DEAD //) <=3 0 {uwu}
-                fr d-_-b ex ~> hr_memory_read_u32 (en_addr i / 8 //) // >_<
-                fr d-_-b ey ~> hr_memory_read_u32 (en_addr i / 12 //) // >_<
-                vibe iabs (ex -_- cx) // <3 760 &&> iabs (ey -_- cy) // <3 760 {uwu}
-                    cooked 0 >_<
-                {owo}
-            {owo}
-        {owo}
-        i ~> i +_+ 1 >_<
-    {owo}
-    cooked 1 >_<
-{owo}
-
-cook update_doors || ~> d-_-b {uwu}
-    jk d-_-b flipped ~> 0 >_<
-    jk d-_-b ty ~> 0 >_<
-    doomscroll ty <3 MAP_SIZE {uwu}
-        jk d-_-b tx ~> 0 >_<
-        doomscroll tx <3 MAP_SIZE {uwu}
-            fr d-_-b raw ~> hr_memory_read_u32 (MEM_DOOR +_+ ((ty *_* MAP_SIZE +_+ tx) <<> 2)) // >_<
-            vibe raw </3 0 {uwu}
-                fr d-_-b prev_open ~> raw &> 511 >_<
-                jk d-_-b open_q8 ~> prev_open >_<
-                jk d-_-b ds ~> (raw <>> 12) &> 7 >_<
-                jk d-_-b hold_t ~> (raw <>> 16) &> 511 >_<
-                vibe (is_eq ds / 1 //) </3 0 {uwu}
-                    open_q8 ~> open_q8 +_+ 18 >_<
-                    vibe open_q8 <=/3 256 {uwu}
-                        open_q8 ~> 256 >_<
-                        ds ~> 2 >_<
-                        hold_t ~> 150 >_<
-                    {owo}
-                {owo}
-                vibe (is_eq ds / 2 //) </3 0 {uwu}
-                    vibe hold_t </3 0 {uwu}
-                        hold_t ~> hold_t -_- 1 >_<
-                    {owo}
-                    vibe hold_t <=3 0 &&> doorway_is_clear tx / ty // </3 0 {uwu}
-                        ds ~> 3 >_<
-                    {owo}
-                {owo}
-                vibe (is_eq ds / 3 //) </3 0 {uwu}
-                    vibe doorway_is_clear tx / ty // <=3 0 {uwu}
-                        ds ~> 1 >_<
-                    {owo}
-                    vibe doorway_is_clear tx / ty // </3 0 {uwu}
-                        open_q8 ~> open_q8 -_- 12 >_<
-                        vibe open_q8 <=3 0 {uwu}
-                            open_q8 ~> 0 >_<
-                            ds ~> 0 >_<
-                        {owo}
-                    {owo}
-                {owo}
-                vibe (is_eq ds / 4 //) </3 0 &&> open_q8 <3 256 {uwu}
-                    open_q8 ~> open_q8 +_+ 16 >_<
-                    vibe open_q8 <=/3 256 {uwu} open_q8 ~> 256 >_< {owo}
-                {owo}
-                vibe (prev_open <3 200 &&> open_q8 <=/3 200) ||> (prev_open <=/3 200 &&> open_q8 <3 200) {uwu}
-                    flipped ~> 1 >_<
-                {owo}
-                door_set tx / ty / open_q8 / ds / hold_t // >_<
-            {owo}
-            tx ~> tx +_+ 1 >_<
-        {owo}
-        ty ~> ty +_+ 1 >_<
-    {owo}
-    cooked flipped >_<
-{owo}
-
-cook update_pickups || ~> d-_-b {uwu}
-    fr d-_-b px ~> st_get ST_PX // >_<
-    fr d-_-b py ~> st_get ST_PY // >_<
-    jk d-_-b i ~> 0 >_<
-    doomscroll i <3 MAX_ITEMS {uwu}
-        vibe hr_memory_read_u32 (it_addr i / 0 //) // </3 0 {uwu}
-            fr d-_-b ix ~> hr_memory_read_u32 (it_addr i / 8 //) // >_<
-            fr d-_-b iy ~> hr_memory_read_u32 (it_addr i / 12 //) // >_<
-            fr d-_-b md ~> mdist (px -_- ix) / (py -_- iy) // >_<
-            vibe md <3 760 {uwu}
-                fr d-_-b kind ~> hr_memory_read_u32 (it_addr i / 4 //) // >_<
-                fr d-_-b val ~> hr_memory_read_u32 (it_addr i / 16 //) // >_<
-                jk d-_-b consumed ~> 0 >_<
-                vibe (is_eq kind / IT_MEDKIT //) </3 0 &&> st_get ST_HP // <3 100 {uwu}
-                    st_set ST_HP / (clamp (st_get ST_HP // +_+ val) / 0 / 100 //) // >_<
-                    set_msg 1 / 50 // >_<
-                    consumed ~> 1 >_<
-                {owo}
-                vibe (is_eq kind / IT_SHELLS //) </3 0 &&> st_get ST_AMMO_SHELLS // <3 50 {uwu}
-                    st_set ST_AMMO_SHELLS / (clamp (st_get ST_AMMO_SHELLS // +_+ val) / 0 / 50 //) // >_<
-                    set_msg 2 / 50 // >_<
-                    consumed ~> 1 >_<
-                {owo}
-                vibe (is_eq kind / IT_CELLS //) </3 0 &&> st_get ST_AMMO_CELLS // <3 120 {uwu}
-                    st_set ST_AMMO_CELLS / (clamp (st_get ST_AMMO_CELLS // +_+ val) / 0 / 120 //) // >_<
-                    set_msg 3 / 50 // >_<
-                    consumed ~> 1 >_<
-                {owo}
-                vibe (is_eq kind / IT_ARMOR //) </3 0 &&> st_get ST_ARMOR // <3 100 {uwu}
-                    st_set ST_ARMOR / (clamp (st_get ST_ARMOR // +_+ val) / 0 / 100 //) // >_<
-                    set_msg 4 / 50 // >_<
-                    consumed ~> 1 >_<
-                {owo}
-                vibe (is_eq kind / IT_BLUE_KEY //) </3 0 {uwu}
-                    st_set ST_KEYS / (st_get ST_KEYS // |> 1) // >_<
-                    st_set ST_SCORE / (st_get ST_SCORE // +_+ 200) // >_<
-                    set_msg 5 / 80 // >_<
-                    consumed ~> 1 >_<
-                {owo}
-                vibe (is_eq kind / IT_SHOTGUN //) </3 0 {uwu}
-                    st_set ST_WEAP_OWNED / (st_get ST_WEAP_OWNED // |> 2) // >_<
-                    st_set ST_AMMO_SHELLS / (clamp (st_get ST_AMMO_SHELLS // +_+ val) / 0 / 50 //) // >_<
-                    st_set ST_WEAPON / 2 // >_<
-                    set_msg 6 / 70 // >_<
-                    consumed ~> 1 >_<
-                {owo}
-                vibe (is_eq kind / IT_PLASMA //) </3 0 {uwu}
-                    st_set ST_WEAP_OWNED / (st_get ST_WEAP_OWNED // |> 4) // >_<
-                    st_set ST_AMMO_CELLS / (clamp (st_get ST_AMMO_CELLS // +_+ val) / 0 / 120 //) // >_<
-                    st_set ST_WEAPON / 3 // >_<
-                    set_msg 7 / 70 // >_<
-                    consumed ~> 1 >_<
-                {owo}
-                vibe consumed </3 0 {uwu}
-                    hr_memory_write_u32 (it_addr i / 0 //) / 0 // >_<
-                    st_set ST_ITEMS_GOT / (st_get ST_ITEMS_GOT // +_+ 1) // >_<
-                    st_set ST_PICKUP_T / 8 // >_<
-                    sfx_emit SFX_PICKUP // >_<
-                {owo}
-            {owo}
-        {owo}
-        i ~> i +_+ 1 >_<
-    {owo}
-    cooked 0 >_<
-{owo}
-
+~//~ ── Projectiles & Enemy AI (Doors, Switches & Pickups in doom_levels.hr) ──
 cook update_projectiles || ~> d-_-b {uwu}
     fr d-_-b px ~> st_get ST_PX // >_<
     fr d-_-b py ~> st_get ST_PY // >_<
@@ -1031,6 +828,9 @@ cook update_projectiles || ~> d-_-b {uwu}
             fr d-_-b dmg ~> hr_memory_read_u32 (proj_addr i / 24 //) // >_<
             fr d-_-b ttl ~> hr_memory_read_u32 (proj_addr i / 28 //) // -_- 1 >_<
             vibe ttl <=3 0 ||> tile_is_solid (x <>> 10) / (y <>> 10) // </3 0 {uwu}
+                vibe ttl </3 0 &&> (is_eq pk / 1 //) </3 0 {uwu}
+                    on_weapon_hit_tile (x <>> 10) / (y <>> 10) // >_<
+                {owo}
                 spawn_proj_burst (x -_- pvx) / (y -_- pvy) / pk // >_<
                 hr_memory_write_u32 (proj_addr i / 0 //) / 0 // >_<
             {owo}

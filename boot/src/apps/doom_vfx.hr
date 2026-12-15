@@ -248,6 +248,27 @@ cook gather_dlights || ~> d-_-b {uwu}
         {owo}
         i ~> i +_+ 1 >_<
     {owo}
+    ~//~ Keycard pickups emit atmospheric cyan/gold beacon light pools onto nearby floors & walls!
+    i ~> 0 >_<
+    doomscroll i <3 MAX_ITEMS &&> cnt <3 MAX_DLIGHTS {uwu}
+        vibe hr_memory_read_u32 (it_addr i / 0 //) // </3 0 {uwu}
+            fr d-_-b ik ~> hr_memory_read_u32 (it_addr i / 4 //) // >_<
+            vibe (is_eq ik / IT_BLUE_KEY //) </3 0 ||> (is_eq ik / IT_GOLD_KEY //) </3 0 {uwu}
+                jk d-_-b kr ~> 24 >_<
+                jk d-_-b kg ~> 138 >_<
+                jk d-_-b kb ~> 220 >_<
+                vibe (is_eq ik / IT_GOLD_KEY //) </3 0 {uwu} kr ~> 218 >_< kg ~> 158 >_< kb ~> 28 >_< {owo}
+                hr_memory_write_u32 (dl_addr cnt / 0 //) / (hr_memory_read_u32 (it_addr i / 8 //) //) // >_<
+                hr_memory_write_u32 (dl_addr cnt / 4 //) / (hr_memory_read_u32 (it_addr i / 12 //) //) // >_<
+                hr_memory_write_u32 (dl_addr cnt / 8 //) / kr // >_<
+                hr_memory_write_u32 (dl_addr cnt / 12 //) / kg // >_<
+                hr_memory_write_u32 (dl_addr cnt / 16 //) / kb // >_<
+                hr_memory_write_u32 (dl_addr cnt / 20 //) / 2600 // >_<
+                cnt ~> cnt +_+ 1 >_<
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
     cooked cnt >_<
 {owo}
 

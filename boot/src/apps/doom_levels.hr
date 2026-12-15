@@ -1,184 +1,529 @@
 ~//~ ═══════════════════════════════════════════════════════════════════════
-~//~  boot/src/apps/doom_levels.hr — DOM Episode I Campaign Maps (E1M1..E1M5)
-~//~  5 distinct non-box looping sectors with secret push-walls (TILE_SECRET),
-~//~  tactical cover, barrel traps, keycard gates & entry story dispatches.
+~//~  boot/src/apps/doom_levels.hr — Ongoing 5-Sector Puzzle World & Doors
+~//~  Seamless proximity auto-doors, multi-keycard & shootable breaker-switch
+~//~  laser-gate puzzles, disguised secret armories & 5 interconnected sectors.
 ~//~ ═══════════════════════════════════════════════════════════════════════
+
+cook trigger_exit_portal || ~> d-_-b {uwu}
+    vibe (is_eq (st_get ST_MODE //) / MODE_PLAYING //) <=3 0 {uwu} cooked 0 >_< {owo}
+    sfx_emit SFX_EXIT // >_<
+    st_set ST_SCORE / (st_get ST_SCORE // +_+ 500) // >_<
+    set_msg 11 / 90 // >_<
+    vibe st_get ST_LEVEL // +_+ 1 <=/3 MAX_LEVELS {uwu}
+        st_set ST_MODE / MODE_VICTORY // >_<
+    {owo}
+    vibe st_get ST_LEVEL // +_+ 1 <3 MAX_LEVELS {uwu}
+        st_set ST_MODE / MODE_CLEAR // >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+cook open_slidable_door |d-_-b tx, d-_-b ty| ~> d-_-b {uwu}
+    fr d-_-b ds0 ~> door_get_state tx / ty // >_<
+    vibe (is_eq ds0 / 0 //) </3 0 ||> (is_eq ds0 / 3 //) </3 0 {uwu}
+        fr d-_-b cur_o ~> door_get_open tx / ty // >_<
+        jk d-_-b start_o ~> cur_o >_<
+        vibe start_o <3 8 {uwu} start_o ~> 8 >_< {owo}
+        door_set tx / ty / start_o / 1 / 0 // >_<
+        sfx_emit SFX_DOOR // >_<
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook flip_sector_switch || ~> d-_-b {uwu}
+    vibe (st_get ST_KEYS // &> 4) </3 0 {uwu} cooked 0 >_< {owo}
+    st_set ST_KEYS / (st_get ST_KEYS // |> 4) // >_<
+    st_set ST_SCORE / (st_get ST_SCORE // +_+ 150) // >_<
+    st_set ST_SHAKE_T / 7 // >_<
+    st_set ST_PICKUP_T / 8 // >_<
+    sfx_emit (SFX_DOOR |> SFX_PICKUP) // >_<
+    set_msg 22 / 75 // >_<
+    jk d-_-b gy ~> 0 >_<
+    doomscroll gy <3 MAP_SIZE {uwu}
+        jk d-_-b gx ~> 0 >_<
+        doomscroll gx <3 MAP_SIZE {uwu}
+            vibe (is_eq (map_get gx / gy //) / TILE_GATE //) </3 0 {uwu}
+                door_set gx / gy / 8 / 4 / 0 // >_<
+            {owo}
+            gx ~> gx +_+ 1 >_<
+        {owo}
+        gy ~> gy +_+ 1 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+cook emit_lock_hint |d-_-b msg_id| ~> d-_-b {uwu}
+    vibe st_get ST_LOCK_HINT_CD // <=3 0 {uwu}
+        sfx_emit SFX_LOCKED // >_<
+        set_msg msg_id / 50 // >_<
+        st_set ST_LOCK_HINT_CD / 34 // >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+cook on_weapon_hit_tile |d-_-b tx, d-_-b ty| ~> d-_-b {uwu}
+    fr d-_-b t ~> map_get tx / ty // >_<
+    vibe (is_eq t / TILE_SWITCH //) </3 0 {uwu}
+        cooked flip_sector_switch // >_<
+    {owo}
+    vibe (is_eq t / TILE_DOOR //) </3 0 {uwu}
+        cooked open_slidable_door tx / ty // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook try_use_tile |d-_-b tx, d-_-b ty| ~> d-_-b {uwu}
+    fr d-_-b t ~> map_get tx / ty // >_<
+    vibe (is_eq t / TILE_EXIT //) </3 0 {uwu}
+        cooked trigger_exit_portal // >_<
+    {owo}
+    vibe (is_eq t / TILE_SWITCH //) </3 0 {uwu}
+        flip_sector_switch // >_<
+        cooked 1 >_<
+    {owo}
+    vibe (is_eq t / TILE_DOOR //) </3 0 {uwu}
+        open_slidable_door tx / ty // >_<
+        cooked 1 >_<
+    {owo}
+    vibe (is_eq t / TILE_LOCK_BLUE //) </3 0 {uwu}
+        vibe (st_get ST_KEYS // &> 1) </3 0 {uwu}
+            open_slidable_door tx / ty // >_<
+            cooked 1 >_<
+        {owo}
+        cooked emit_lock_hint 8 // >_<
+    {owo}
+    vibe (is_eq t / TILE_LOCK_GOLD //) </3 0 {uwu}
+        vibe (st_get ST_KEYS // &> 2) </3 0 {uwu}
+            open_slidable_door tx / ty // >_<
+            cooked 1 >_<
+        {owo}
+        cooked emit_lock_hint 21 // >_<
+    {owo}
+    vibe (is_eq t / TILE_GATE //) </3 0 {uwu}
+        vibe (st_get ST_KEYS // &> 4) <=3 0 {uwu}
+            cooked emit_lock_hint 23 // >_<
+        {owo}
+        cooked 1 >_<
+    {owo}
+    vibe (is_eq t / TILE_SECRET //) </3 0 {uwu}
+        vibe (is_eq (door_get_state tx / ty //) / 0 //) </3 0 {uwu}
+            door_set tx / ty / 8 / 4 / 0 // >_<
+            st_set ST_SECRETS_GOT / (st_get ST_SECRETS_GOT // +_+ 1) // >_<
+            st_set ST_SCORE / (st_get ST_SCORE // +_+ 250) // >_<
+            sfx_emit (SFX_DOOR |> SFX_SECRET) // >_<
+            set_msg 14 / 80 // >_<
+        {owo}
+        cooked 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+cook try_use_ahead || ~> d-_-b {uwu}
+    fr d-_-b px ~> st_get ST_PX // >_<
+    fr d-_-b py ~> st_get ST_PY // >_<
+    fr d-_-b ang ~> st_get ST_ANGLE // >_<
+    fr d-_-b dx ~> cos_q10 ang // >_<
+    fr d-_-b dy ~> sin_q10 ang // >_<
+    fr d-_-b tx0 ~> (px +_+ ((dx *_* 512) <>> 10)) <>> 10 >_<
+    fr d-_-b ty0 ~> (py +_+ ((dy *_* 512) <>> 10)) <>> 10 >_<
+    vibe try_use_tile tx0 / ty0 // </3 0 {uwu} cooked 1 >_< {owo}
+    fr d-_-b tx1 ~> (px +_+ ((dx *_* 840) <>> 10)) <>> 10 >_<
+    fr d-_-b ty1 ~> (py +_+ ((dy *_* 840) <>> 10)) <>> 10 >_<
+    vibe try_use_tile tx1 / ty1 // </3 0 {uwu} cooked 1 >_< {owo}
+    fr d-_-b tx2 ~> (px +_+ ((dx *_* 1180) <>> 10)) <>> 10 >_<
+    fr d-_-b ty2 ~> (py +_+ ((dy *_* 1180) <>> 10)) <>> 10 >_<
+    vibe try_use_tile tx2 / ty2 // </3 0 {uwu} cooked 1 >_< {owo}
+    fr d-_-b tx3 ~> (px +_+ ((dx *_* 1560) <>> 10)) <>> 10 >_<
+    fr d-_-b ty3 ~> (py +_+ ((dy *_* 1560) <>> 10)) <>> 10 >_<
+    cooked try_use_tile tx3 / ty3 // >_<
+{owo}
+
+cook probe_proximity_tile |d-_-b tx, d-_-b ty, d-_-b is_pushing| ~> d-_-b {uwu}
+    fr d-_-b t ~> map_get tx / ty // >_<
+    vibe (is_eq t / TILE_DOOR //) </3 0 {uwu}
+        cooked open_slidable_door tx / ty // >_<
+    {owo}
+    vibe (is_eq t / TILE_LOCK_BLUE //) </3 0 {uwu}
+        vibe (st_get ST_KEYS // &> 1) </3 0 {uwu}
+            cooked open_slidable_door tx / ty // >_<
+        {owo}
+        vibe is_pushing </3 0 {uwu} emit_lock_hint 8 // >_< {owo}
+        cooked 0 >_<
+    {owo}
+    vibe (is_eq t / TILE_LOCK_GOLD //) </3 0 {uwu}
+        vibe (st_get ST_KEYS // &> 2) </3 0 {uwu}
+            cooked open_slidable_door tx / ty // >_<
+        {owo}
+        vibe is_pushing </3 0 {uwu} emit_lock_hint 21 // >_< {owo}
+        cooked 0 >_<
+    {owo}
+    vibe (is_eq t / TILE_SWITCH //) </3 0 &&> is_pushing </3 0 {uwu}
+        cooked flip_sector_switch // >_<
+    {owo}
+    vibe (is_eq t / TILE_GATE //) </3 0 &&> is_pushing </3 0 &&> (st_get ST_KEYS // &> 4) <=3 0 {uwu}
+        emit_lock_hint 23 // >_<
+        cooked 0 >_<
+    {owo}
+    vibe (is_eq t / TILE_EXIT //) </3 0 &&> is_pushing </3 0 {uwu}
+        cooked trigger_exit_portal // >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
+~//~ Seamless room-to-room & portal proximity triggers (no hidden [E] wall-trap!)
+cook update_proximity_triggers |d-_-b mx, d-_-b my| ~> d-_-b {uwu}
+    fr d-_-b px ~> st_get ST_PX // >_<
+    fr d-_-b py ~> st_get ST_PY // >_<
+    fr d-_-b ang ~> st_get ST_ANGLE // >_<
+    fr d-_-b fwd_x ~> (px +_+ ((cos_q10 ang // *_* 860) <>> 10)) <>> 10 >_<
+    fr d-_-b fwd_y ~> (py +_+ ((sin_q10 ang // *_* 860) <>> 10)) <>> 10 >_<
+    jk d-_-b push_e ~> 0 >_<
+    vibe mx </3 0 {uwu} push_e ~> 1 >_< {owo}
+    jk d-_-b push_w ~> 0 >_<
+    vibe mx <3 0 {uwu} push_w ~> 1 >_< {owo}
+    jk d-_-b push_s ~> 0 >_<
+    vibe my </3 0 {uwu} push_s ~> 1 >_< {owo}
+    jk d-_-b push_n ~> 0 >_<
+    vibe my <3 0 {uwu} push_n ~> 1 >_< {owo}
+    fr d-_-b moving ~> push_e +_+ push_w +_+ push_s +_+ push_n >_<
+    probe_proximity_tile fwd_x / fwd_y / moving // >_<
+    probe_proximity_tile ((px +_+ 760) <>> 10) / (py <>> 10) / push_e // >_<
+    probe_proximity_tile ((px -_- 760) <>> 10) / (py <>> 10) / push_w // >_<
+    probe_proximity_tile (px <>> 10) / ((py +_+ 760) <>> 10) / push_s // >_<
+    probe_proximity_tile (px <>> 10) / ((py -_- 760) <>> 10) / push_n // >_<
+    cooked 0 >_<
+{owo}
+
+cook doorway_is_clear |d-_-b tx, d-_-b ty| ~> d-_-b {uwu}
+    fr d-_-b cx ~> (tx <<> 10) +_+ Q10_HALF >_<
+    fr d-_-b cy ~> (ty <<> 10) +_+ Q10_HALF >_<
+    fr d-_-b px ~> st_get ST_PX // >_<
+    fr d-_-b py ~> st_get ST_PY // >_<
+    vibe iabs (px -_- cx) // <3 900 &&> iabs (py -_- cy) // <3 900 {uwu}
+        cooked 0 >_<
+    {owo}
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_ENEMIES {uwu}
+        vibe hr_memory_read_u32 (en_addr i / 0 //) // </3 0 {uwu}
+            vibe (is_eq (hr_memory_read_u32 (en_addr i / 24 //) //) / AI_DEAD //) <=3 0 {uwu}
+                fr d-_-b ex ~> hr_memory_read_u32 (en_addr i / 8 //) // >_<
+                fr d-_-b ey ~> hr_memory_read_u32 (en_addr i / 12 //) // >_<
+                vibe iabs (ex -_- cx) // <3 760 &&> iabs (ey -_- cy) // <3 760 {uwu}
+                    cooked 0 >_<
+                {owo}
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 1 >_<
+{owo}
+
+cook update_doors || ~> d-_-b {uwu}
+    jk d-_-b flipped ~> 0 >_<
+    jk d-_-b ty ~> 0 >_<
+    doomscroll ty <3 MAP_SIZE {uwu}
+        jk d-_-b tx ~> 0 >_<
+        doomscroll tx <3 MAP_SIZE {uwu}
+            fr d-_-b raw ~> hr_memory_read_u32 (MEM_DOOR +_+ ((ty *_* MAP_SIZE +_+ tx) <<> 2)) // >_<
+            vibe raw </3 0 {uwu}
+                fr d-_-b prev_open ~> raw &> 511 >_<
+                jk d-_-b open_q8 ~> prev_open >_<
+                jk d-_-b ds ~> (raw <>> 12) &> 7 >_<
+                jk d-_-b hold_t ~> (raw <>> 16) &> 511 >_<
+                vibe (is_eq ds / 1 //) </3 0 {uwu}
+                    open_q8 ~> open_q8 +_+ 24 >_<
+                    vibe open_q8 <=/3 256 {uwu}
+                        open_q8 ~> 256 >_<
+                        ds ~> 2 >_<
+                        hold_t ~> 180 >_<
+                    {owo}
+                {owo}
+                vibe (is_eq ds / 2 //) </3 0 {uwu}
+                    vibe hold_t </3 0 {uwu}
+                        hold_t ~> hold_t -_- 1 >_<
+                    {owo}
+                    vibe hold_t <=3 0 &&> doorway_is_clear tx / ty // </3 0 {uwu}
+                        ds ~> 3 >_<
+                    {owo}
+                {owo}
+                vibe (is_eq ds / 3 //) </3 0 {uwu}
+                    vibe doorway_is_clear tx / ty // <=3 0 {uwu}
+                        ds ~> 1 >_<
+                    {owo}
+                    vibe doorway_is_clear tx / ty // </3 0 {uwu}
+                        open_q8 ~> open_q8 -_- 12 >_<
+                        vibe open_q8 <=3 0 {uwu}
+                            open_q8 ~> 0 >_<
+                            ds ~> 0 >_<
+                        {owo}
+                    {owo}
+                {owo}
+                vibe (is_eq ds / 4 //) </3 0 &&> open_q8 <3 256 {uwu}
+                    open_q8 ~> open_q8 +_+ 22 >_<
+                    vibe open_q8 <=/3 256 {uwu} open_q8 ~> 256 >_< {owo}
+                {owo}
+                vibe (prev_open <3 200 &&> open_q8 <=/3 200) ||> (prev_open <=/3 200 &&> open_q8 <3 200) {uwu}
+                    flipped ~> 1 >_<
+                {owo}
+                door_set tx / ty / open_q8 / ds / hold_t // >_<
+            {owo}
+            tx ~> tx +_+ 1 >_<
+        {owo}
+        ty ~> ty +_+ 1 >_<
+    {owo}
+    cooked flipped >_<
+{owo}
+
+cook update_pickups || ~> d-_-b {uwu}
+    fr d-_-b px ~> st_get ST_PX // >_<
+    fr d-_-b py ~> st_get ST_PY // >_<
+    jk d-_-b i ~> 0 >_<
+    doomscroll i <3 MAX_ITEMS {uwu}
+        vibe hr_memory_read_u32 (it_addr i / 0 //) // </3 0 {uwu}
+            fr d-_-b ix ~> hr_memory_read_u32 (it_addr i / 8 //) // >_<
+            fr d-_-b iy ~> hr_memory_read_u32 (it_addr i / 12 //) // >_<
+            fr d-_-b md ~> mdist (px -_- ix) / (py -_- iy) // >_<
+            vibe md <3 760 {uwu}
+                fr d-_-b kind ~> hr_memory_read_u32 (it_addr i / 4 //) // >_<
+                fr d-_-b val ~> hr_memory_read_u32 (it_addr i / 16 //) // >_<
+                jk d-_-b consumed ~> 0 >_<
+                vibe (is_eq kind / IT_MEDKIT //) </3 0 &&> st_get ST_HP // <3 100 {uwu}
+                    st_set ST_HP / (clamp (st_get ST_HP // +_+ val) / 0 / 100 //) // >_<
+                    set_msg 1 / 45 // >_<
+                    consumed ~> 1 >_<
+                {owo}
+                vibe (is_eq kind / IT_SHELLS //) </3 0 &&> st_get ST_AMMO_SHELLS // <3 50 {uwu}
+                    st_set ST_AMMO_SHELLS / (clamp (st_get ST_AMMO_SHELLS // +_+ val) / 0 / 50 //) // >_<
+                    set_msg 2 / 45 // >_<
+                    consumed ~> 1 >_<
+                {owo}
+                vibe (is_eq kind / IT_CELLS //) </3 0 &&> st_get ST_AMMO_CELLS // <3 120 {uwu}
+                    st_set ST_AMMO_CELLS / (clamp (st_get ST_AMMO_CELLS // +_+ val) / 0 / 120 //) // >_<
+                    set_msg 3 / 45 // >_<
+                    consumed ~> 1 >_<
+                {owo}
+                vibe (is_eq kind / IT_ARMOR //) </3 0 &&> st_get ST_ARMOR // <3 100 {uwu}
+                    st_set ST_ARMOR / (clamp (st_get ST_ARMOR // +_+ val) / 0 / 100 //) // >_<
+                    set_msg 4 / 45 // >_<
+                    consumed ~> 1 >_<
+                {owo}
+                vibe (is_eq kind / IT_BLUE_KEY //) </3 0 {uwu}
+                    st_set ST_KEYS / (st_get ST_KEYS // |> 1) // >_<
+                    st_set ST_SCORE / (st_get ST_SCORE // +_+ 200) // >_<
+                    set_msg 5 / 70 // >_<
+                    consumed ~> 1 >_<
+                {owo}
+                vibe (is_eq kind / IT_GOLD_KEY //) </3 0 {uwu}
+                    st_set ST_KEYS / (st_get ST_KEYS // |> 2) // >_<
+                    st_set ST_SCORE / (st_get ST_SCORE // +_+ 300) // >_<
+                    set_msg 20 / 70 // >_<
+                    consumed ~> 1 >_<
+                {owo}
+                vibe (is_eq kind / IT_SHOTGUN //) </3 0 {uwu}
+                    st_set ST_WEAP_OWNED / (st_get ST_WEAP_OWNED // |> 2) // >_<
+                    st_set ST_AMMO_SHELLS / (clamp (st_get ST_AMMO_SHELLS // +_+ val) / 0 / 50 //) // >_<
+                    st_set ST_WEAPON / 2 // >_<
+                    set_msg 6 / 65 // >_<
+                    consumed ~> 1 >_<
+                {owo}
+                vibe (is_eq kind / IT_PLASMA //) </3 0 {uwu}
+                    st_set ST_WEAP_OWNED / (st_get ST_WEAP_OWNED // |> 4) // >_<
+                    st_set ST_AMMO_CELLS / (clamp (st_get ST_AMMO_CELLS // +_+ val) / 0 / 120 //) // >_<
+                    st_set ST_WEAPON / 3 // >_<
+                    set_msg 7 / 65 // >_<
+                    consumed ~> 1 >_<
+                {owo}
+                vibe consumed </3 0 {uwu}
+                    hr_memory_write_u32 (it_addr i / 0 //) / 0 // >_<
+                    st_set ST_ITEMS_GOT / (st_get ST_ITEMS_GOT // +_+ 1) // >_<
+                    st_set ST_PICKUP_T / 8 // >_<
+                    sfx_emit SFX_PICKUP // >_<
+                {owo}
+            {owo}
+        {owo}
+        i ~> i +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
 
 cook load_level_map |d-_-b lvl| ~> d-_-b {uwu}
     clear_entities // >_<
     clear_fx // >_<
     jk d-_-b lv ~> lvl %_% MAX_LEVELS >_<
     st_set ST_LEVEL / lv // >_<
-    set_msg (15 +_+ lv) / 105 // >_<
+    set_msg (15 +_+ lv) / 65 // >_<
 
     vibe (is_eq lv / 0 //) </3 0 {uwu}
-        ~//~ E1M1: Cobalt Hangar — Orbital Airlock + Dual-Flank Gallery + Secret Armory
+        ~//~ E1M1: Cobalt Hangar — Puzzle: Breaker Switch (1,6) -> Laser Gate -> Blue Key (13,2) -> Blue Airlock -> Exit
         set_row  0 /  17 /  17 /  17 /  17 /  17 /  17 /  17 /  17 // >_<
         set_row  1 /   1 /   0 /   0 /   1 /   0 /   0 /   0 /  16 // >_<
-        set_row  2 /   1 /   7 /   0 /   4 /   0 /   7 /   0 /  16 // >_<
+        set_row  2 /   1 / 112 /   0 /  11 /   0 /   7 /   0 /  16 // >_<
         set_row  3 /   1 /   0 /   0 /   1 /   0 /   0 /   0 /  16 // >_<
-        set_row  4 /   1 /  16 /  20 /  17 /  20 /  17 /  17 /  17 // >_<
-        set_row  5 /   1 /  16 /   0 /   0 /   0 /   0 /   0 /  32 // >_<
-        set_row  6 /   1 /  16 / 112 /   0 / 112 /   0 /   0 /  32 // >_<
-        set_row  7 /   1 /  64 /   0 /   0 /   0 /  32 /  34 /  34 // >_<
-        set_row  8 /   1 /  16 /   0 /  16 /   1 /  32 /   0 /  32 // >_<
-        set_row  9 /  17 /  20 /  20 /  17 /   1 /  32 /   0 /  39 // >_<
-        set_row 10 /   1 /   0 /   0 /   0 /   0 /  32 /   0 /  32 // >_<
-        set_row 11 /   1 /   0 / 112 /   0 /   0 /  96 /   0 /  32 // >_<
-        set_row 12 /   1 /   0 /   0 /   0 /   0 /  32 /   0 /  32 // >_<
-        set_row 13 / 129 /   1 /   0 /   0 /   0 /  32 /   0 /  80 // >_<
-        set_row 14 /   1 /   1 /   0 /   0 /   0 /  32 /   0 /  32 // >_<
+        set_row  4 /  17 /  65 /  17 /  17 /  27 /  17 /  17 /  17 // >_<
+        set_row  5 /   1 /   0 /   1 /   0 /   0 /   0 /   0 /  32 // >_<
+        set_row  6 / 161 /   0 /   1 /   7 /   0 /   7 /   0 /  32 // >_<
+        set_row  7 /   1 /   0 /   4 /   0 /   0 /   0 /   0 /  32 // >_<
+        set_row  8 /   1 /   0 /   1 /   0 /  17 /   0 /  34 /  34 // >_<
+        set_row  9 /  17 /  65 /  17 /  20 /  17 /   0 /   2 /  32 // >_<
+        set_row 10 /   1 /   0 /   0 /   0 /   0 /   0 /   2 /  32 // >_<
+        set_row 11 /   1 /   0 / 112 /   0 /   0 /   0 /   2 /  32 // >_<
+        set_row 12 /   1 /   0 /   0 /   0 /   0 /   0 /   6 /  37 // >_<
+        set_row 13 / 129 /   0 /   0 /   0 /   0 /   0 /   2 /  32 // >_<
+        set_row 14 /   1 /   1 /   0 /   0 /   0 /   0 /   2 /  32 // >_<
         set_row 15 /  17 /  17 /  17 /  17 /  17 /  33 /  34 /  34 // >_<
         st_set ST_SECRETS_TOTAL / 1 // >_<
-        st_set ST_PX / ((2 <<> 10) +_+ Q10_HALF) // >_<
+        st_set ST_PX / ((3 <<> 10) +_+ Q10_HALF) // >_<
         st_set ST_PY / ((12 <<> 10) +_+ Q10_HALF) // >_<
-        st_set ST_ANGLE / 4032 // >_<
+        st_set ST_ANGLE / 3072 // >_<
 
         spawn_enemy  0 / EN_IMP     /  8 / 12 // >_<
         spawn_enemy  1 / EN_BARREL  /  8 / 11 // >_<
-        spawn_enemy  2 / EN_TROOPER /  5 /  5 // >_<
-        spawn_enemy  3 / EN_IMP     /  6 /  7 // >_<
-        spawn_enemy  4 / EN_BARREL  /  7 /  6 // >_<
+        spawn_enemy  2 / EN_TROOPER /  5 /  6 // >_<
+        spawn_enemy  3 / EN_IMP     /  8 /  7 // >_<
+        spawn_enemy  4 / EN_BARREL  /  9 /  6 // >_<
         spawn_enemy  5 / EN_TROOPER / 12 /  6 // >_<
         spawn_enemy  6 / EN_IMP     /  4 /  2 // >_<
-        spawn_enemy  7 / EN_TROOPER / 12 /  2 // >_<
-        spawn_enemy  8 / EN_IMP     / 13 /  1 // >_<
-        spawn_enemy  9 / EN_BARREL  / 12 / 11 // >_<
-        spawn_enemy 10 / EN_BARON   / 13 / 12 // >_<
+        spawn_enemy  7 / EN_TROOPER / 11 /  2 // >_<
+        spawn_enemy  8 / EN_IMP     / 12 /  1 // >_<
+        spawn_enemy  9 / EN_BARREL  / 10 / 11 // >_<
+        spawn_enemy 10 / EN_BARON   / 13 / 11 // >_<
 
-        spawn_item 0 / IT_SHOTGUN  /  2 / 10 /  8 // >_<
-        spawn_item 1 / IT_SHELLS   /  6 /  5 /  8 // >_<
+        spawn_item 0 / IT_SHOTGUN  /  3 / 10 /  8 // >_<
+        spawn_item 1 / IT_SHELLS   /  7 /  5 /  8 // >_<
         spawn_item 2 / IT_MEDKIT   /  1 /  1 / 25 // >_<
-        spawn_item 3 / IT_BLUE_KEY / 14 /  2 /  1 // >_<
-        spawn_item 4 / IT_ARMOR    / 14 /  5 / 20 // >_<
+        spawn_item 3 / IT_BLUE_KEY / 13 /  2 /  1 // >_<
+        spawn_item 4 / IT_ARMOR    / 13 /  5 / 20 // >_<
         spawn_item 5 / IT_SHELLS   /  9 / 13 /  8 // >_<
-        spawn_item 6 / IT_MEDKIT   / 14 / 10 / 25 // >_<
+        spawn_item 6 / IT_MEDKIT   / 13 / 13 / 25 // >_<
         spawn_item 7 / IT_ARMOR    /  1 / 14 / 35 // >_<
         update_fog_of_war // >_<
         cooked 0 >_<
     {owo}
 
     vibe (is_eq lv / 1 //) </3 0 {uwu}
-        ~//~ E1M2: Memory Vault — Corrupted Paging Banks + Twin Flanking Stacks + SE Secret Cache
+        ~//~ E1M2: Memory Vault — Puzzle: Blue Key (2,2) -> Blue Wing -> Switch (9,5) -> Gate -> Gold Key (13,12) -> Gold Vault
         set_row  0 /  17 /  17 /  17 /  17 /  17 /  17 /  17 /  17 // >_<
-        set_row  1 /   1 /  32 /   0 /   0 /   1 /  16 /   0 /  21 // >_<
-        set_row  2 /   1 /  39 /   0 /   0 /   4 /  96 /   0 /  16 // >_<
-        set_row  3 /   1 /  32 /   0 /   0 /   1 /  16 /   0 /  16 // >_<
-        set_row  4 /   1 /  64 /   0 /   0 /   1 /  16 /  17 /  17 // >_<
-        set_row  5 /   1 /  16 /  17 /  20 /   1 /   0 /   0 /  16 // >_<
-        set_row  6 /   1 /   0 /   0 /   0 /  32 /   0 /   7 /  16 // >_<
-        set_row  7 /   1 / 112 /   0 /   2 /  32 /   0 /   0 /  16 // >_<
-        set_row  8 /   1 /   0 /   0 /   4 /  64 /   0 /   0 /  16 // >_<
-        set_row  9 /   1 / 112 /   0 /   2 /  32 /   0 /   7 /  16 // >_<
-        set_row 10 /  17 /  65 /  17 /   2 /  16 /  17 /  20 /  17 // >_<
-        set_row 11 /   1 /   0 /   0 /   1 /   0 /   0 /   0 /  16 // >_<
-        set_row 12 /   1 /   0 /   0 /   4 /   0 /   0 /   7 /  16 // >_<
-        set_row 13 /   1 /   0 /   0 /   1 /   0 /   0 /   0 /  17 // >_<
-        set_row 14 /   1 /   0 /   0 /   1 /   0 /   0 / 128 /  16 // >_<
+        set_row  1 /   1 /   0 /  32 /   0 /  16 /  32 /   0 /  16 // >_<
+        set_row  2 /   1 / 112 /  32 /   0 /  16 / 144 /   0 /  21 // >_<
+        set_row  3 /   1 /   0 /  32 /   0 /  16 /  32 /   0 /  16 // >_<
+        set_row  4 /  17 /  20 /  33 /  17 /  17 /  36 /  17 /  17 // >_<
+        set_row  5 /   1 /   0 /  32 /   0 / 160 /  16 /   0 /  16 // >_<
+        set_row  6 /   1 / 112 /  32 /   0 /   0 /  16 /   0 /  16 // >_<
+        set_row  7 /   1 /   0 /  96 /   0 /   7 /  16 /   0 /  16 // >_<
+        set_row  8 /   1 /   0 /  32 /   0 /   0 /  16 /   0 /  16 // >_<
+        set_row  9 /   1 /   0 /  32 /   0 /   7 /  16 /   0 /  16 // >_<
+        set_row 10 /  17 /  65 /  17 /  34 /  34 /  17 /  20 /  17 // >_<
+        set_row 11 /   1 /   0 /   0 /   0 /  16 /   0 /   0 /  16 // >_<
+        set_row 12 /   1 /   0 /   0 /   0 / 176 /   0 /   7 /  16 // >_<
+        set_row 13 /   1 /   0 / 112 /   0 /  16 /   0 /  16 /  16 // >_<
+        set_row 14 /   1 /   0 /   0 /   0 /  16 /   0 / 128 /  16 // >_<
         set_row 15 /  17 /  17 /  17 /  17 /  17 /  17 /  17 /  17 // >_<
         st_set ST_SECRETS_TOTAL / 1 // >_<
-        st_set ST_PX / ((2 <<> 10) +_+ Q10_HALF) // >_<
-        st_set ST_PY / ((13 <<> 10) +_+ Q10_HALF) // >_<
+        st_set ST_PX / ((3 <<> 10) +_+ Q10_HALF) // >_<
+        st_set ST_PY / ((12 <<> 10) +_+ Q10_HALF) // >_<
         st_set ST_ANGLE / 3072 // >_<
 
-        spawn_enemy  0 / EN_IMP     /  4 /  8 // >_<
-        spawn_enemy  1 / EN_BARREL  /  5 /  8 // >_<
-        spawn_enemy  2 / EN_TROOPER /  2 /  6 // >_<
-        spawn_enemy  3 / EN_IMP     / 11 /  7 // >_<
-        spawn_enemy  4 / EN_BARREL  / 11 /  8 // >_<
-        spawn_enemy  5 / EN_TROOPER /  8 /  6 // >_<
-        spawn_enemy  6 / EN_IMP     /  5 /  2 // >_<
-        spawn_enemy  7 / EN_TROOPER / 10 /  2 // >_<
-        spawn_enemy  8 / EN_BARREL  /  9 /  2 // >_<
+        spawn_enemy  0 / EN_IMP     /  3 /  7 // >_<
+        spawn_enemy  1 / EN_BARREL  /  2 /  7 // >_<
+        spawn_enemy  2 / EN_TROOPER /  3 /  3 // >_<
+        spawn_enemy  3 / EN_IMP     /  7 /  7 // >_<
+        spawn_enemy  4 / EN_BARREL  /  7 /  8 // >_<
+        spawn_enemy  5 / EN_TROOPER / 13 /  7 // >_<
+        spawn_enemy  6 / EN_IMP     /  7 /  2 // >_<
+        spawn_enemy  7 / EN_TROOPER / 13 /  1 // >_<
+        spawn_enemy  8 / EN_BARREL  / 11 / 11 // >_<
         spawn_enemy  9 / EN_BARON   / 11 / 12 // >_<
-        spawn_enemy 10 / EN_IMP     /  8 / 13 // >_<
+        spawn_enemy 10 / EN_IMP     /  7 / 12 // >_<
 
-        spawn_item 0 / IT_SHOTGUN  /  4 / 12 /  8 // >_<
-        spawn_item 1 / IT_SHELLS   /  1 /  9 /  8 // >_<
-        spawn_item 2 / IT_MEDKIT   /  7 /  7 / 25 // >_<
+        spawn_item 0 / IT_SHOTGUN  /  6 / 12 /  8 // >_<
+        spawn_item 1 / IT_SHELLS   /  1 /  8 /  8 // >_<
+        spawn_item 2 / IT_MEDKIT   /  7 /  6 / 25 // >_<
         spawn_item 3 / IT_ARMOR    /  1 /  1 / 25 // >_<
-        spawn_item 4 / IT_BLUE_KEY / 14 /  6 /  1 // >_<
-        spawn_item 5 / IT_SHELLS   / 10 / 11 / 10 // >_<
-        spawn_item 6 / IT_MEDKIT   / 14 / 14 / 30 // >_<
-        spawn_item 7 / IT_PLASMA   / 13 / 13 / 18 // >_<
+        spawn_item 4 / IT_BLUE_KEY /  2 /  2 /  1 // >_<
+        spawn_item 5 / IT_GOLD_KEY / 13 / 12 /  1 // >_<
+        spawn_item 6 / IT_SHELLS   / 13 /  8 / 10 // >_<
+        spawn_item 7 / IT_PLASMA   / 14 / 14 / 20 // >_<
+        spawn_item 8 / IT_MEDKIT   / 13 /  3 / 30 // >_<
         update_fog_of_war // >_<
         cooked 0 >_<
     {owo}
 
     vibe (is_eq lv / 2 //) </3 0 {uwu}
-        ~//~ E1M3: Toxic Reactor — 360-Deg Coolant Ring + Central Plasma Core + Secret Alcove
+        ~//~ E1M3: Toxic Reactor — Puzzle: Core Switch (8,7) -> Sump Gate -> Blue Key (8,13) -> Blue Conduit -> Gold Key (13,13) -> Gold Bulkhead
         set_row  0 /  51 /  51 /  51 /  51 /  51 /  51 /  17 /  17 // >_<
-        set_row  1 /   3 /   0 /   0 /   0 /   0 /   0 /   6 /  16 // >_<
-        set_row  2 /   3 /   0 /   7 /   0 / 112 /   0 /   1 /  80 // >_<
-        set_row  3 /   3 /   0 /   0 /   0 /   0 /   0 /   1 /  16 // >_<
-        set_row  4 /   3 /  48 /  51 /  67 /  51 /   0 /  17 /  17 // >_<
+        set_row  1 /   3 /   0 /   0 /   0 /   0 /  16 /   0 /  16 // >_<
+        set_row  2 /   3 /   0 / 112 /   0 / 112 /  16 /   0 /  21 // >_<
+        set_row  3 /   3 /   0 /   0 /   0 /   0 /  16 /   0 /  16 // >_<
+        set_row  4 /   3 /  48 /  51 /  52 /  51 /  19 / 145 /  17 // >_<
         set_row  5 /   3 /  48 /   0 /   0 /  48 /   0 /   0 /  48 // >_<
-        set_row  6 /   3 /  48 / 112 /   0 /  55 /   0 /   7 /  48 // >_<
-        set_row  7 /   3 /  64 /   0 /   0 /  64 /   0 /   0 /  48 // >_<
-        set_row  8 /   3 /  48 / 112 /   0 /  55 /   0 /   0 /  48 // >_<
+        set_row  6 /   3 /  48 / 112 /   0 /  48 /   0 /   7 /  48 // >_<
+        set_row  7 /   3 /  16 /   0 / 160 /  16 /   0 /   0 /  48 // >_<
+        set_row  8 /   3 /  48 / 112 /   0 /  48 /   0 /   0 /  48 // >_<
         set_row  9 /   3 /  48 /   0 /   0 /  48 /   0 /   7 /  48 // >_<
-        set_row 10 /   3 /  48 /  51 /  67 /  51 /   0 /   0 /  48 // >_<
-        set_row 11 /   3 /   0 /   0 /   0 /   0 /  48 /  64 /  51 // >_<
-        set_row 12 /   3 /   0 /   7 /   0 /   0 /  48 /   0 /  48 // >_<
-        set_row 13 / 131 /   1 /   0 /   0 / 112 /  48 /   0 /  48 // >_<
+        set_row 10 / 179 /  59 /  51 /  51 /  51 /  49 /  67 /  51 // >_<
+        set_row 11 /   3 /   0 /   0 /   0 /   0 /  48 /   0 /  48 // >_<
+        set_row 12 /   3 /   0 / 112 /   0 /   0 /  48 /   0 /  48 // >_<
+        set_row 13 / 131 /   1 /   0 /   0 /   0 /  96 /   0 /  48 // >_<
         set_row 14 /   3 /   1 /   0 /   0 /   0 /  48 /   0 /  48 // >_<
         set_row 15 /  51 /  51 /  51 /  51 /  51 /  51 /  51 /  51 // >_<
         st_set ST_SECRETS_TOTAL / 1 // >_<
-        st_set ST_PX / ((2 <<> 10) +_+ Q10_HALF) // >_<
+        st_set ST_PX / ((3 <<> 10) +_+ Q10_HALF) // >_<
         st_set ST_PY / ((2 <<> 10) +_+ Q10_HALF) // >_<
-        st_set ST_ANGLE / 1024 // >_<
+        st_set ST_ANGLE / 0 // >_<
 
-        spawn_enemy  0 / EN_IMP     /  2 /  9 // >_<
+        spawn_enemy  0 / EN_IMP     /  2 /  7 // >_<
         spawn_enemy  1 / EN_TROOPER /  6 /  2 // >_<
         spawn_enemy  2 / EN_BARREL  /  7 /  2 // >_<
         spawn_enemy  3 / EN_IMP     / 10 /  2 // >_<
-        spawn_enemy  4 / EN_BARON   /  7 /  7 // >_<
-        spawn_enemy  5 / EN_TROOPER /  4 / 13 // >_<
-        spawn_enemy  6 / EN_BARREL  /  6 / 13 // >_<
-        spawn_enemy  7 / EN_IMP     /  7 / 13 // >_<
-        spawn_enemy  8 / EN_TROOPER / 13 /  7 // >_<
-        spawn_enemy  9 / EN_BARON   / 13 / 13 // >_<
-        spawn_enemy 10 / EN_BARREL  / 12 / 13 // >_<
-        spawn_enemy 11 / EN_TROOPER / 13 /  2 // >_<
+        spawn_enemy  4 / EN_BARON   /  6 /  6 // >_<
+        spawn_enemy  5 / EN_TROOPER /  4 / 12 // >_<
+        spawn_enemy  6 / EN_BARREL  /  6 / 12 // >_<
+        spawn_enemy  7 / EN_IMP     /  7 / 12 // >_<
+        spawn_enemy  8 / EN_TROOPER / 11 /  7 // >_<
+        spawn_enemy  9 / EN_BARON   / 13 / 12 // >_<
+        spawn_enemy 10 / EN_BARREL  / 12 / 12 // >_<
+        spawn_enemy 11 / EN_TROOPER / 13 /  1 // >_<
 
         spawn_item 0 / IT_SHOTGUN  /  1 /  5 /  8 // >_<
-        spawn_item 1 / IT_PLASMA   /  7 /  5 / 24 // >_<
-        spawn_item 2 / IT_ARMOR    /  7 /  9 / 25 // >_<
-        spawn_item 3 / IT_SHELLS   /  3 / 14 / 10 // >_<
-        spawn_item 4 / IT_BLUE_KEY / 14 / 14 /  1 // >_<
-        spawn_item 5 / IT_MEDKIT   / 10 / 12 / 25 // >_<
-        spawn_item 6 / IT_CELLS    / 14 /  5 / 22 // >_<
-        spawn_item 7 / IT_CELLS    /  1 / 14 / 30 // >_<
+        spawn_item 1 / IT_PLASMA   /  6 /  5 / 24 // >_<
+        spawn_item 2 / IT_ARMOR    /  6 /  8 / 25 // >_<
+        spawn_item 3 / IT_SHELLS   /  4 / 14 / 10 // >_<
+        spawn_item 4 / IT_BLUE_KEY /  8 / 13 /  1 // >_<
+        spawn_item 5 / IT_GOLD_KEY / 13 / 13 /  1 // >_<
+        spawn_item 6 / IT_MEDKIT   /  9 / 12 / 25 // >_<
+        spawn_item 7 / IT_CELLS    / 14 /  6 / 22 // >_<
+        spawn_item 8 / IT_CELLS    /  1 / 14 / 30 // >_<
         update_fog_of_war // >_<
         cooked 0 >_<
     {owo}
 
     vibe (is_eq lv / 3 //) </3 0 {uwu}
-        ~//~ E1M4: Ring-0 Foundry — Molten Smelter Catwalks + Twin Secret Armories
+        ~//~ E1M4: Ring-0 Foundry — Puzzle: West Breaker (1,6) -> Catwalk Gate -> Blue Key (14,6) -> North Smelter -> Gold Key (13,2) -> Freight Lift
         set_row  0 /  34 /  34 /  34 /  34 /  34 /  34 /  34 /  34 // >_<
         set_row  1 /   2 /   0 /   0 /   2 /   0 /   0 /   0 /  32 // >_<
-        set_row  2 /   2 /   7 /   0 /   4 /   0 /   7 / 112 /  32 // >_<
+        set_row  2 /   2 / 112 /   0 /   4 /   0 /   7 /   0 /  32 // >_<
         set_row  3 /   2 /   0 /   0 /   2 /   0 /   0 /   0 /  32 // >_<
-        set_row  4 /  34 /  66 /  34 /  17 /  33 /  17 /  36 /  34 // >_<
+        set_row  4 /  34 /  34 /  34 /  98 /  17 /  17 /  17 /  17 // >_<
         set_row  5 /   2 /   0 /   2 /   0 /   0 /  32 /   0 /  32 // >_<
-        set_row  6 /   2 /   7 /   4 / 112 /   0 /  64 / 112 /  32 // >_<
+        set_row  6 / 162 /   0 /   1 / 112 /   0 /  64 /   0 /  32 // >_<
         set_row  7 /   2 /   0 /   2 /   0 /   0 /  32 /   0 /  32 // >_<
-        set_row  8 /   2 /   0 /   2 / 112 /   0 /  32 /   0 /  32 // >_<
-        set_row  9 / 130 /   2 /  34 /  34 /  36 /  34 /  32 /  40 // >_<
-        set_row 10 /   2 /   2 /   0 /   0 /   0 /   0 /  32 /  32 // >_<
-        set_row 11 /  34 /   2 / 112 /   0 /   0 /   7 /  32 /  34 // >_<
-        set_row 12 /   2 /   0 /   0 /   0 /   0 /   0 /  96 /  32 // >_<
-        set_row 13 /   2 /   0 / 112 /   0 /   0 /   0 /  32 /  80 // >_<
-        set_row 14 /   2 /   0 /   0 /   0 /   0 /   0 /  32 /  32 // >_<
+        set_row  8 /   2 /   4 /   2 /   7 /   0 /  32 /   0 /  32 // >_<
+        set_row  9 / 130 /   2 /  34 / 178 /  34 /  34 /  34 /  34 // >_<
+        set_row 10 /   2 /   2 /   1 /   0 /   0 /   0 / 128 /  32 // >_<
+        set_row 11 /  34 /  66 /  17 /  65 /  17 /  33 /  34 /  34 // >_<
+        set_row 12 /   2 /   0 /   0 /   0 /   0 /  32 /   0 /  32 // >_<
+        set_row 13 /   2 /   0 / 112 /   0 /   0 / 144 /   0 /  37 // >_<
+        set_row 14 /   2 /   0 /   0 /   0 /   0 /  32 /   0 /  32 // >_<
         set_row 15 /  34 /  34 /  34 /  34 /  34 /  34 /  34 /  34 // >_<
         st_set ST_SECRETS_TOTAL / 2 // >_<
-        st_set ST_PX / ((2 <<> 10) +_+ Q10_HALF) // >_<
+        st_set ST_PX / ((4 <<> 10) +_+ Q10_HALF) // >_<
         st_set ST_PY / ((13 <<> 10) +_+ Q10_HALF) // >_<
         st_set ST_ANGLE / 0 // >_<
 
-        spawn_enemy  0 / EN_IMP     /  7 / 13 // >_<
+        spawn_enemy  0 / EN_IMP     /  8 / 13 // >_<
         spawn_enemy  1 / EN_BARREL  /  8 / 12 // >_<
-        spawn_enemy  2 / EN_TROOPER / 10 / 12 // >_<
+        spawn_enemy  2 / EN_TROOPER /  9 / 12 // >_<
         spawn_enemy  3 / EN_BARON   /  6 /  6 // >_<
         spawn_enemy  4 / EN_BARREL  /  8 /  6 // >_<
         spawn_enemy  5 / EN_IMP     /  9 /  7 // >_<
@@ -187,35 +532,36 @@ cook load_level_map |d-_-b lvl| ~> d-_-b {uwu}
         spawn_enemy  8 / EN_BARON   / 11 /  2 // >_<
         spawn_enemy  9 / EN_BARREL  /  9 /  2 // >_<
         spawn_enemy 10 / EN_IMP     /  4 /  2 // >_<
-        spawn_enemy 11 / EN_BARON   / 14 / 12 // >_<
+        spawn_enemy 11 / EN_BARON   / 13 / 12 // >_<
 
-        spawn_item 0 / IT_SHOTGUN  /  4 / 14 / 10 // >_<
-        spawn_item 1 / IT_PLASMA   /  7 / 10 / 24 // >_<
-        spawn_item 2 / IT_SHELLS   /  3 / 10 / 10 // >_<
+        spawn_item 0 / IT_SHOTGUN  /  2 / 14 / 10 // >_<
+        spawn_item 1 / IT_PLASMA   /  8 / 10 / 24 // >_<
+        spawn_item 2 / IT_SHELLS   /  6 / 10 / 10 // >_<
         spawn_item 3 / IT_MEDKIT   /  2 /  1 / 25 // >_<
-        spawn_item 4 / IT_BLUE_KEY / 14 /  1 /  1 // >_<
-        spawn_item 5 / IT_ARMOR    /  1 / 10 / 35 // >_<
-        spawn_item 6 / IT_CELLS    / 14 / 10 / 32 // >_<
-        spawn_item 7 / IT_MEDKIT   / 14 / 14 / 30 // >_<
+        spawn_item 4 / IT_BLUE_KEY / 14 /  6 /  1 // >_<
+        spawn_item 5 / IT_GOLD_KEY / 13 /  2 /  1 // >_<
+        spawn_item 6 / IT_ARMOR    /  1 / 10 / 35 // >_<
+        spawn_item 7 / IT_CELLS    / 14 / 10 / 32 // >_<
+        spawn_item 8 / IT_MEDKIT   / 13 / 14 / 30 // >_<
         update_fog_of_war // >_<
         cooked 0 >_<
     {owo}
 
-    ~//~ E1M5: Cyber Sanctum — Cruciform Cathedral + Secret Reliquary + Cyber-Baron Boss!
+    ~//~ E1M5: Cyber Sanctum — Puzzle: West Blue Key (2,7) -> East Blue Wing -> Switch (14,7) -> NW Choir Gate -> Gold Key (2,5) -> Gold Sanctum -> Cyber-Baron Boss!
     set_row  0 /  34 /  34 /  34 /  82 /  34 /  34 /  34 /  34 // >_<
     set_row  1 /   2 /   0 /   0 /   0 /   0 /   0 /   0 /  32 // >_<
     set_row  2 /   2 / 112 /   0 /   0 /   0 /   0 /   7 /  32 // >_<
     set_row  3 /   2 /   0 /   0 /   0 /   0 /   0 /   0 /  32 // >_<
-    set_row  4 /  34 /  34 /  34 /  98 /  34 /  34 /  34 /  34 // >_<
+    set_row  4 /  34 /  34 /  34 / 146 /  17 /  17 /  17 /  17 // >_<
     set_row  5 /   2 /   0 /   2 /   0 /   0 /  32 /   0 /  32 // >_<
-    set_row  6 /   2 /   7 /   2 /   7 / 112 /  32 / 112 /  32 // >_<
-    set_row  7 /   2 /   0 /   4 /   0 /   0 /  64 /   0 /  32 // >_<
-    set_row  8 /   2 /   0 /   2 /   0 /   0 /  32 /   0 /  32 // >_<
+    set_row  6 / 178 / 187 /   2 /   7 / 112 /  32 / 112 /  32 // >_<
+    set_row  7 /   2 /   0 /   2 /   0 /   0 /  96 /   0 /  42 // >_<
+    set_row  8 /   2 /   0 /   1 /   0 /   0 /  32 /   0 /  32 // >_<
     set_row  9 /   2 /   7 /   2 /   7 / 112 /  32 / 112 /  32 // >_<
     set_row 10 /   2 /   0 /   2 /   0 /   0 /  32 /   0 /  32 // >_<
-    set_row 11 /  17 /  65 /  17 /  65 /  17 /  17 /  65 /  17 // >_<
+    set_row 11 /  17 /  65 /  17 /  65 /  17 /  17 /  17 /  33 // >_<
     set_row 12 /   1 /   0 /   0 /   0 /   0 /   0 /   0 /  16 // >_<
-    set_row 13 /   1 / 112 /   0 /   0 /   0 / 112 /   0 /  17 // >_<
+    set_row 13 /   1 / 112 /   0 /   0 /   0 / 112 /  16 /  16 // >_<
     set_row 14 /   1 /   0 /   0 /   0 /   0 /   0 / 128 /  16 // >_<
     set_row 15 /  17 /  17 /  17 /  17 /  17 /  17 /  17 /  17 // >_<
     st_set ST_SECRETS_TOTAL / 1 // >_<
@@ -224,13 +570,13 @@ cook load_level_map |d-_-b lvl| ~> d-_-b {uwu}
     st_set ST_ANGLE / 3072 // >_<
 
     spawn_enemy  0 / EN_IMP     /  2 / 13 // >_<
-    spawn_enemy  1 / EN_IMP     / 12 / 13 // >_<
+    spawn_enemy  1 / EN_IMP     / 10 / 13 // >_<
     spawn_enemy  2 / EN_TROOPER /  6 /  8 // >_<
     spawn_enemy  3 / EN_TROOPER /  9 /  8 // >_<
     spawn_enemy  4 / EN_BARREL  /  7 /  7 // >_<
     spawn_enemy  5 / EN_BARON   /  8 /  6 // >_<
-    spawn_enemy  6 / EN_TROOPER /  2 /  5 // >_<
-    spawn_enemy  7 / EN_BARREL  /  2 /  7 // >_<
+    spawn_enemy  6 / EN_TROOPER /  2 / 10 // >_<
+    spawn_enemy  7 / EN_BARREL  /  2 /  8 // >_<
     spawn_enemy  8 / EN_BARON   / 13 /  5 // >_<
     spawn_enemy  9 / EN_BOSS    /  7 /  2 // >_<
     spawn_enemy 10 / EN_IMP     /  4 /  2 // >_<
@@ -239,12 +585,12 @@ cook load_level_map |d-_-b lvl| ~> d-_-b {uwu}
 
     spawn_item 0 / IT_PLASMA   /  7 / 12 / 26 // >_<
     spawn_item 1 / IT_SHELLS   /  1 / 12 / 10 // >_<
-    spawn_item 2 / IT_CELLS    /  1 /  5 / 26 // >_<
-    spawn_item 3 / IT_MEDKIT   /  2 / 10 / 30 // >_<
-    spawn_item 4 / IT_BLUE_KEY / 14 /  5 /  1 // >_<
-    spawn_item 5 / IT_ARMOR    / 14 / 10 / 25 // >_<
-    spawn_item 6 / IT_CELLS    /  2 /  2 / 24 // >_<
-    spawn_item 7 / IT_MEDKIT   / 13 /  2 / 35 // >_<
+    spawn_item 2 / IT_BLUE_KEY /  2 /  7 /  1 // >_<
+    spawn_item 3 / IT_GOLD_KEY /  2 /  5 /  1 // >_<
+    spawn_item 4 / IT_MEDKIT   /  3 / 10 / 30 // >_<
+    spawn_item 5 / IT_ARMOR    / 13 / 10 / 25 // >_<
+    spawn_item 6 / IT_CELLS    /  2 /  1 / 24 // >_<
+    spawn_item 7 / IT_MEDKIT   / 13 /  1 / 35 // >_<
     spawn_item 8 / IT_CELLS    / 14 / 14 / 36 // >_<
     update_fog_of_war // >_<
     cooked 0 >_<

@@ -196,7 +196,11 @@ export function bindCosmoBuiltinPage(
     const root = viewSurface.querySelector('.cosmo-startpage') as HTMLElement | null;
     if (root) applySolidSurface(root, '#f4f7fc');
     const goBtn = viewSurface.querySelector('#sp-search-btn') as HTMLElement | null;
-    if (goBtn) applySolidSurface(goBtn, '#245edb');
+    if (goBtn) {
+      applySolidSurface(goBtn, '#245edb');
+      goBtn.onmouseenter = () => { applySolidSurface(goBtn, '#1d4ed8'); goBtn.style.borderColor = '#1e3a8a'; };
+      goBtn.onmouseleave = () => { applySolidSurface(goBtn, '#245edb'); goBtn.style.borderColor = '#003c74'; };
+    }
     const nodeBar = viewSurface.querySelector('#sp-live-node-bar') as HTMLElement | null;
     if (nodeBar) applySolidSurface(nodeBar, '#e0ebfa');
     viewSurface.querySelectorAll('.sp-tile').forEach(el => {
@@ -205,6 +209,14 @@ export function bindCosmoBuiltinPage(
       const badge = btn.querySelector('.sp-tile-badge') as HTMLElement | null;
       const bg = badge?.getAttribute('data-bg');
       if (badge && bg) applySolidSurface(badge, bg);
+      btn.onmouseenter = () => {
+        applySolidSurface(btn, '#eef4fc');
+        btn.style.borderColor = '#316ac5';
+      };
+      btn.onmouseleave = () => {
+        applySolidSurface(btn, '#ffffff');
+        btn.style.borderColor = '#b8cbe6';
+      };
       btn.onclick = () => {
         const u = btn.getAttribute('data-url');
         if (u) navigateTo(u);
@@ -213,6 +225,16 @@ export function bindCosmoBuiltinPage(
     viewSurface.querySelectorAll('.sp-fav-chip').forEach(el => {
       const a = el as HTMLElement;
       applySolidSurface(a, '#eef4fc');
+      a.onmouseenter = () => {
+        applySolidSurface(a, '#dbeafe');
+        a.style.borderColor = '#316ac5';
+        a.style.color = '#003399';
+      };
+      a.onmouseleave = () => {
+        applySolidSurface(a, '#eef4fc');
+        a.style.borderColor = '#b8cbe6';
+        a.style.color = '#0f2b5b';
+      };
       a.onclick = ev => {
         ev.preventDefault();
         const u = a.getAttribute('data-url');
@@ -293,6 +315,8 @@ export function bindCosmoBuiltinPage(
     viewSurface.querySelectorAll('.media-tone-btn').forEach(el => {
       const btn = el as HTMLElement;
       applySolidSurface(btn, '#ffffff');
+      btn.onmouseenter = () => { applySolidSurface(btn, '#dbeafe'); btn.style.borderColor = '#316ac5'; };
+      btn.onmouseleave = () => { applySolidSurface(btn, '#ffffff'); btn.style.borderColor = '#5b7ea8'; };
       btn.onclick = () => {
         const hz = parseInt(btn.getAttribute('data-hz') || '440', 10) || 440;
         AUDIO_ENGINE.playTone(hz, 220, 140);
@@ -302,6 +326,8 @@ export function bindCosmoBuiltinPage(
     });
     const ding = viewSurface.querySelector('#media-sfx-ding') as HTMLElement | null;
     if (ding) {
+      ding.onmouseenter = () => { applySolidSurface(ding, '#dbeafe'); ding.style.borderColor = '#316ac5'; };
+      ding.onmouseleave = () => { applySolidSurface(ding, '#ece9d8'); ding.style.borderColor = '#7f9db9'; };
       ding.onclick = () => {
         AUDIO_ENGINE.playDing();
         drawWave(622);
@@ -310,6 +336,8 @@ export function bindCosmoBuiltinPage(
     }
     const chime = viewSurface.querySelector('#media-sfx-chime') as HTMLElement | null;
     if (chime) {
+      chime.onmouseenter = () => { applySolidSurface(chime, '#dbeafe'); chime.style.borderColor = '#316ac5'; };
+      chime.onmouseleave = () => { applySolidSurface(chime, '#ece9d8'); chime.style.borderColor = '#7f9db9'; };
       chime.onclick = () => {
         AUDIO_ENGINE.playStartup();
         drawWave(523);
@@ -318,6 +346,8 @@ export function bindCosmoBuiltinPage(
     }
     viewSurface.querySelectorAll('.media-open-paint').forEach(el => {
       const btn = el as HTMLElement;
+      btn.onmouseenter = () => { applySolidSurface(btn, '#eef4fc'); btn.style.borderColor = '#316ac5'; };
+      btn.onmouseleave = () => { applySolidSurface(btn, '#ffffff'); btn.style.borderColor = '#7f9db9'; };
       btn.onclick = () => {
         const p = btn.getAttribute('data-path');
         if (p && typeof window !== 'undefined') {

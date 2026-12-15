@@ -528,6 +528,17 @@ cook eval_pickup_texel |d-_-b u, d-_-b v, d-_-b kind| ~> d-_-b {uwu}
         vibe (is_eq (u +_+ v) / 24 //) </3 0 {uwu} cooked pack_emissive 164 / 232 / 255 // >_< {owo}
         cooked pack_emissive 38 / 156 / 255 // >_<
     {owo}
+    vibe (is_eq kind / IT_GOLD_KEY //) </3 0 &&> u <=/3 6 &&> u <=3 25 &&> v <=/3 8 &&> v <=3 26 {uwu}
+        vibe (is_eq u / 6 //) </3 0 ||> (is_eq u / 25 //) </3 0 ||> (is_eq v / 8 //) </3 0 ||> (is_eq v / 26 //) </3 0 {uwu}
+            cooked pack_rgba 54 / 32 / 8 // >_<
+        {owo}
+        vibe u <=/3 9 &&> u <=3 14 &&> v <=/3 13 &&> v <=3 18 {uwu} cooked pack_emissive 72 / 242 / 255 // >_< {owo}
+        vibe u <=/3 18 &&> u <=3 22 &&> ((is_eq v / 13 //) </3 0 ||> (is_eq v / 16 //) </3 0 ||> (is_eq v / 19 //) </3 0) {uwu}
+            cooked pack_emissive 255 / 250 / 196 // >_<
+        {owo}
+        vibe (is_eq (u +_+ v) / 24 //) </3 0 {uwu} cooked pack_emissive 255 / 238 / 148 // >_< {owo}
+        cooked pack_emissive 245 / 178 / 28 // >_<
+    {owo}
     vibe (is_eq kind / IT_SHOTGUN //) </3 0 {uwu}
         vibe (v <=/3 16 &&> v <=3 21 &&> u <=/3 2 &&> u <=3 29) ||> (v <=/3 21 &&> v <=3 26 &&> u <=/3 2 &&> u <=3 10) {uwu}
             vibe (is_eq v / 16 //) </3 0 ||> (is_eq u / 2 //) </3 0 ||> (is_eq u / 29 //) </3 0 {uwu} cooked pack_rgba 12 / 14 / 18 // >_< {owo}
@@ -557,9 +568,17 @@ cook enemy_kind_slot |d-_-b kind| ~> d-_-b {uwu}
 {owo}
 
 cook ensure_pickup_sheet |d-_-b kind| ~> d-_-b {uwu}
-    fr d-_-b idx ~> clamp (kind -_- 1) / 0 / 6 // >_<
-    fr d-_-b flag_addr ~> MEM_SPR_FLAGS +_+ (idx <<> 2) >_<
-    fr d-_-b base ~> MEM_SPR_PICKUP +_+ (idx *_* SPR_PICK_BYTES) >_<
+    jk d-_-b flag_addr ~> 0 >_<
+    jk d-_-b base ~> 0 >_<
+    vibe (is_eq kind / IT_GOLD_KEY //) </3 0 {uwu}
+        flag_addr ~> MEM_SPR_FLAGS +_+ (40 <<> 2) >_<
+        base ~> MEM_SPR_PICKUP_EXT >_<
+    {owo}
+    vibe (is_eq kind / IT_GOLD_KEY //) <=3 0 {uwu}
+        fr d-_-b idx ~> clamp (kind -_- 1) / 0 / 6 // >_<
+        flag_addr ~> MEM_SPR_FLAGS +_+ (idx <<> 2) >_<
+        base ~> MEM_SPR_PICKUP +_+ (idx *_* SPR_PICK_BYTES) >_<
+    {owo}
     vibe hr_memory_read_u32 flag_addr // <=3 0 {uwu}
         jk d-_-b v ~> 0 >_<
         doomscroll v <3 32 {uwu}

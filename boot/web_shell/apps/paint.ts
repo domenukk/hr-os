@@ -744,7 +744,11 @@ export const PaintApp: AppDefinition = {
           const isShown = dropdown.style.display === 'block';
           const nextShow = show !== undefined ? show : !isShown;
           dropdown.style.display = nextShow ? 'block' : 'none';
-          if (nextShow && editDropdown) editDropdown.style.display = 'none';
+          menuFile?.classList.toggle('menu-open', nextShow);
+          if (nextShow && editDropdown) {
+            editDropdown.style.display = 'none';
+            menuEdit?.classList.remove('menu-open');
+          }
         };
 
         const toggleEditDropdown = (show?: boolean) => {
@@ -752,10 +756,17 @@ export const PaintApp: AppDefinition = {
           const isShown = editDropdown.style.display === 'block';
           const nextShow = show !== undefined ? show : !isShown;
           editDropdown.style.display = nextShow ? 'block' : 'none';
-          if (nextShow && dropdown) dropdown.style.display = 'none';
+          menuEdit?.classList.toggle('menu-open', nextShow);
+          if (nextShow && dropdown) {
+            dropdown.style.display = 'none';
+            menuFile?.classList.remove('menu-open');
+          }
         };
 
         if (menuFile) {
+          menuFile.onmouseenter = () => {
+            if (editDropdown?.style.display === 'block') toggleDropdown(true);
+          };
           menuFile.onclick = (e) => {
             e.stopPropagation();
             toggleDropdown();
@@ -763,6 +774,9 @@ export const PaintApp: AppDefinition = {
         }
 
         if (menuEdit) {
+          menuEdit.onmouseenter = () => {
+            if (dropdown?.style.display === 'block') toggleEditDropdown(true);
+          };
           menuEdit.onclick = (e) => {
             e.stopPropagation();
             toggleEditDropdown();

@@ -14,6 +14,17 @@ og d-_-b TEX_FLOOR_SANCT  ~> 12 >_<
 og d-_-b TEX_CEIL_SANCT   ~> 13 >_<
 og d-_-b TEX_DOOR_TRACK   ~> 14 >_<
 og d-_-b TEX_FLOOR_FOUNDRY ~> 15 >_<
+og d-_-b TEX_LOCK_GOLD    ~> 16 >_<
+og d-_-b TEX_SWITCH_OFF   ~> 17 >_<
+og d-_-b TEX_SWITCH_ON    ~> 18 >_<
+og d-_-b TEX_GATE         ~> 19 >_<
+
+cook tex_base_for_id |d-_-b id| ~> d-_-b {uwu}
+    vibe id <=/3 16 {uwu}
+        cooked MEM_TEX_EXT +_+ ((id -_- 16) *_* TEX_STRIDE_BYTES) >_<
+    {owo}
+    cooked MEM_TEX +_+ (id *_* TEX_STRIDE_BYTES) >_<
+{owo}
 
 cook tex_hash |d-_-b x, d-_-b y, d-_-b seed| ~> d-_-b {uwu}
     jk d-_-b h ~> (x *_* 374761393) +_+ (y *_* 668265263) +_+ (seed *_* 214748364) >_<
@@ -41,7 +52,7 @@ cook tex_noise_smooth |d-_-b x, d-_-b y, d-_-b shift, d-_-b seed| ~> d-_-b {uwu}
 {owo}
 
 cook tex_put |d-_-b id, d-_-b u, d-_-b v, d-_-b r, d-_-b g, d-_-b b| ~> d-_-b {uwu}
-    fr d-_-b addr ~> MEM_TEX +_+ (id *_* TEX_STRIDE_BYTES) +_+ (((v <<> 6) |> u) <<> 2) >_<
+    fr d-_-b addr ~> (tex_base_for_id id //) +_+ (((v <<> 6) |> u) <<> 2) >_<
     hr_memory_write_u32 addr / (pack_rgba r / g / b //) // >_<
     cooked 0 >_<
 {owo}
@@ -712,6 +723,97 @@ cook bake_floors_and_ceilings || ~> d-_-b {uwu}
     cooked 0 >_<
 {owo}
 
+~//~ TEX 16..19: Gold Vault Door, Breaker Switch (OFF/ON) & Laser Blast Gate
+cook bake_tex_puzzle_tiles || ~> d-_-b {uwu}
+    jk d-_-b v ~> 0 >_<
+    doomscroll v <3 64 {uwu}
+        jk d-_-b u ~> 0 >_<
+        doomscroll u <3 64 {uwu}
+            fr d-_-b n ~> (tex_hash u / v / 241 // -_- 128) <>> 4 >_<
+            fr d-_-b du ~> iabs (u -_- 32) // >_<
+            fr d-_-b dv ~> iabs (v -_- 32) // >_<
+
+            ~//~ TEX 16: Heavy Gold Keycard Vault Door with glowing Amber-Gold stripes & reader
+            jk d-_-b r ~> 74 +_+ n >_<
+            jk d-_-b g ~> 66 +_+ n >_<
+            jk d-_-b b ~> 54 +_+ n >_<
+            vibe v <3 8 ||> v <=/3 56 {uwu}
+                vibe (((u +_+ v) <>> 2) &> 1) </3 0 {uwu} r ~> 238 >_< g ~> 178 >_< b ~> 28 >_< {owo}
+                vibe (((u +_+ v) <>> 2) &> 1) <=3 0 {uwu} r ~> 32 >_< g ~> 28 >_< b ~> 22 >_< {owo}
+            {owo}
+            vibe (is_eq u / 31 //) </3 0 ||> (is_eq u / 32 //) </3 0 {uwu} r ~> 22 >_< g ~> 20 >_< b ~> 18 >_< {owo}
+            vibe u <=/3 8 &&> u <=3 14 &&> v <=/3 12 &&> v <=3 51 {uwu} r ~> 248 >_< g ~> 196 >_< b ~> 42 >_< {owo}
+            vibe u <=/3 49 &&> u <=3 55 &&> v <=/3 12 &&> v <=3 51 {uwu} r ~> 248 >_< g ~> 196 >_< b ~> 42 >_< {owo}
+            vibe u <=/3 24 &&> u <=3 39 &&> v <=/3 22 &&> v <=3 41 {uwu}
+                r ~> 32 >_< g ~> 28 >_< b ~> 22 >_<
+                vibe du <=3 4 &&> dv <=3 6 {uwu} r ~> 255 >_< g ~> 218 >_< b ~> 68 >_< {owo}
+            {owo}
+            tex_put TEX_LOCK_GOLD / u / v / r / g / b // >_<
+
+            ~//~ TEX 17 & 18: Security Breaker Console (OFF = Crimson, ON = Emerald)
+            r ~> 66 +_+ n >_< g ~> 74 +_+ n >_< b ~> 88 +_+ n >_<
+            vibe u <3 6 ||> u </3 57 ||> v <3 6 ||> v </3 57 {uwu} r ~> 44 >_< g ~> 50 >_< b ~> 60 >_< {owo}
+            jk d-_-b r_on ~> r >_<
+            jk d-_-b g_on ~> g >_<
+            jk d-_-b b_on ~> b >_<
+            vibe du <=3 16 &&> dv <=3 18 {uwu}
+                r ~> 18 >_< g ~> 22 >_< b ~> 30 >_<
+                r_on ~> 16 >_< g_on ~> 26 >_< b_on ~> 24 >_<
+                vibe (is_eq du / 16 //) </3 0 ||> (is_eq dv / 18 //) </3 0 {uwu}
+                    r ~> 116 >_< g ~> 126 >_< b ~> 142 >_<
+                    r_on ~> 116 >_< g_on ~> 148 >_< b_on ~> 132 >_<
+                {owo}
+                ~//~ Top status screen (v 17..26)
+                vibe du <=3 12 &&> v <=/3 17 &&> v <=3 26 {uwu}
+                    r ~> 238 >_< g ~> 44 >_< b ~> 48 >_<
+                    r_on ~> 42 >_< g_on ~> 236 >_< b_on ~> 118 >_<
+                    vibe (is_eq (v &> 1) / 0 //) </3 0 {uwu}
+                        r ~> 172 >_< g ~> 24 >_< b ~> 28 >_<
+                        r_on ~> 24 >_< g_on ~> 176 >_< b_on ~> 84 >_<
+                    {owo}
+                {owo}
+                ~//~ Breaker throw track & handle (v 29..45)
+                vibe du <=3 4 &&> v <=/3 29 &&> v <=3 45 {uwu}
+                    r ~> 36 >_< g ~> 40 >_< b ~> 48 >_<
+                    r_on ~> 36 >_< g_on ~> 40 >_< b_on ~> 48 >_<
+                {owo}
+                vibe du <=3 8 &&> v <=/3 39 &&> v <=3 45 {uwu}
+                    r ~> 248 >_< g ~> 64 >_< b ~> 52 >_<
+                {owo}
+                vibe du <=3 8 &&> v <=/3 29 &&> v <=3 35 {uwu}
+                    r_on ~> 74 >_< g_on ~> 250 >_< b_on ~> 142 >_<
+                {owo}
+            {owo}
+            tex_put TEX_SWITCH_OFF / u / v / r / g / b // >_<
+            tex_put TEX_SWITCH_ON / u / v / r_on / g_on / b_on // >_<
+
+            ~//~ TEX 19: Remote Lockdown Laser Blast Gate
+            r ~> 38 +_+ n >_< g ~> 42 +_+ n >_< b ~> 50 +_+ n >_<
+            vibe v <3 9 ||> v <=/3 55 {uwu}
+                vibe (((u +_+ v) <>> 2) &> 1) </3 0 {uwu} r ~> 214 >_< g ~> 52 >_< b ~> 38 >_< {owo}
+                vibe (((u +_+ v) <>> 2) &> 1) <=3 0 {uwu} r ~> 24 >_< g ~> 28 >_< b ~> 34 >_< {owo}
+            {owo}
+            vibe v <=/3 9 &&> v <3 55 {uwu}
+                fr d-_-b bar_x ~> u &> 15 >_<
+                vibe bar_x <=/3 6 &&> bar_x <=3 9 {uwu}
+                    r ~> 112 >_< g ~> 120 >_< b ~> 134 >_<
+                    vibe (is_eq bar_x / 7 //) </3 0 ||> (is_eq bar_x / 8 //) </3 0 {uwu}
+                        r ~> 255 >_< g ~> 68 >_< b ~> 56 >_<
+                    {owo}
+                {owo}
+                vibe (is_eq v / 24 //) </3 0 ||> (is_eq v / 40 //) </3 0 {uwu}
+                    r ~> 248 >_< g ~> 72 >_< b ~> 58 >_<
+                {owo}
+            {owo}
+            tex_put TEX_GATE / u / v / r / g / b // >_<
+
+            u ~> u +_+ 1 >_<
+        {owo}
+        v ~> v +_+ 1 >_<
+    {owo}
+    cooked 0 >_<
+{owo}
+
 cook bake_all_textures || ~> d-_-b {uwu}
     bake_tex_steel // >_<
     bake_tex_brick // >_<
@@ -722,5 +824,6 @@ cook bake_all_textures || ~> d-_-b {uwu}
     bake_tex_hazard // >_<
     bake_tex_door_track // >_<
     bake_floors_and_ceilings // >_<
+    bake_tex_puzzle_tiles // >_<
     cooked 0 >_<
 {owo}

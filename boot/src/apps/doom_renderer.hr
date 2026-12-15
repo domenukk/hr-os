@@ -257,7 +257,7 @@ cook doom_render || ~> d-_-b {uwu}
             {owo}
             fr d-_-b t ~> map_get mx / my // >_<
             vibe t </3 0 {uwu}
-                fr d-_-b is_slidable ~> (is_eq t / TILE_DOOR //) +_+ (is_eq t / TILE_LOCK_BLUE //) +_+ (is_eq t / TILE_SECRET //) >_<
+                fr d-_-b is_slidable ~> tile_is_slidable t // >_<
                 vibe is_slidable </3 0 {uwu}
                     vibe door_get_open mx / my // <3 200 {uwu}
                         hit_tile ~> t >_<
@@ -291,7 +291,7 @@ cook doom_render || ~> d-_-b {uwu}
         vibe (is_eq side / 0 //) </3 0 {uwu} wall_hit ~> hit_wy &> 1023 >_< {owo}
         jk d-_-b is_door ~> 0 >_<
         jk d-_-b is_secret_hit ~> is_eq hit_tile / TILE_SECRET // >_<
-        vibe (is_eq hit_tile / TILE_DOOR //) </3 0 ||> (is_eq hit_tile / TILE_LOCK_BLUE //) </3 0 ||> is_secret_hit </3 0 {uwu}
+        vibe tile_is_slidable hit_tile // </3 0 {uwu}
             is_door ~> 1 >_<
             wall_hit ~> (wall_hit +_+ (door_get_open mx / my // <<> 2)) &> 1023 >_<
         {owo}
@@ -303,16 +303,22 @@ cook doom_render || ~> d-_-b {uwu}
         ~//~ Render recessed steel door pocket track on side faces bordering an open door tile;
         ~//~ blend TILE_SECRET into the active sector's wall architecture with a subtle telltale seam
         jk d-_-b tex_id ~> hit_tile >_<
+        vibe (is_eq hit_tile / TILE_LOCK_GOLD //) </3 0 {uwu} tex_id ~> TEX_LOCK_GOLD >_< {owo}
+        vibe (is_eq hit_tile / TILE_GATE //) </3 0 {uwu} tex_id ~> TEX_GATE >_< {owo}
+        vibe (is_eq hit_tile / TILE_SWITCH //) </3 0 {uwu}
+            tex_id ~> TEX_SWITCH_OFF >_<
+            vibe (st_get ST_KEYS // &> 4) </3 0 {uwu} tex_id ~> TEX_SWITCH_ON >_< {owo}
+        {owo}
         vibe is_secret_hit </3 0 {uwu}
             tex_id ~> TILE_STEEL >_<
             vibe (is_eq lv / 2 //) </3 0 {uwu} tex_id ~> TILE_MOSS >_< {owo}
             vibe lv <=/3 3 {uwu} tex_id ~> TILE_BRICK >_< {owo}
         {owo}
         fr d-_-b prev_t ~> map_get prev_mx / prev_my // >_<
-        vibe is_door <=3 0 &&> ((is_eq prev_t / TILE_DOOR //) </3 0 ||> (is_eq prev_t / TILE_LOCK_BLUE //) </3 0 ||> (is_eq prev_t / TILE_SECRET //) </3 0) {uwu}
+        vibe is_door <=3 0 &&> (tile_is_slidable prev_t //) </3 0 {uwu}
             tex_id ~> TEX_DOOR_TRACK >_<
         {owo}
-        fr d-_-b tex_base ~> MEM_TEX +_+ (tex_id *_* TEX_STRIDE_BYTES) >_<
+        fr d-_-b tex_base ~> tex_base_for_id tex_id // >_<
 
         jk d-_-b lum ~> clamp (282 -_- (perp /_/ 50)) / 74 / 282 // >_<
         vibe side </3 0 {uwu} lum ~> (lum *_* 190) <>> 8 >_< {owo}
@@ -363,6 +369,9 @@ cook doom_render || ~> d-_-b {uwu}
         vibe (is_eq tex_id / TILE_STEEL //) </3 0 &&> tex_u <=/3 39 &&> tex_u <=3 57 {uwu} col_fx ~> 3 >_< {owo}
         vibe (is_eq tex_id / TILE_LOCK_BLUE //) </3 0 {uwu} col_fx ~> 4 >_< {owo}
         vibe is_secret_hit </3 0 &&> tex_u <=/3 29 &&> tex_u <=3 34 {uwu} col_fx ~> 5 >_< {owo}
+        vibe (is_eq tex_id / TEX_LOCK_GOLD //) </3 0 ||> (is_eq tex_id / TEX_SWITCH_OFF //) </3 0 ||> (is_eq tex_id / TEX_SWITCH_ON //) </3 0 ||> (is_eq tex_id / TEX_GATE //) </3 0 {uwu}
+            col_fx ~> 6 >_<
+        {owo}
 
         doomscroll y <3 y_end {uwu}
             fr d-_-b tv ~> (v_acc <>> 16) &> 63 >_<
@@ -402,6 +411,13 @@ cook doom_render || ~> d-_-b {uwu}
                         fr d-_-b pulse_s ~> 150 +_+ ((sin_q10 (ticks *_* 96) // *_* 55) <>> 10) >_<
                         raw ~> pack_rgba pulse_s / (pulse_s *_* 2 /_/ 3) / 36 // >_<
                         pl ~> 265 >_< use_low_fog ~> 1 >_<
+                    {owo}
+                {owo}
+                vibe (is_eq col_fx / 6 //) </3 0 {uwu}
+                    fr d-_-b er ~> raw &> 255 >_<
+                    fr d-_-b eg ~> (raw <>> 8) &> 255 >_<
+                    vibe er </3 215 ||> eg </3 215 {uwu}
+                        pl ~> 285 >_< use_low_fog ~> 1 >_<
                     {owo}
                 {owo}
             {owo}
@@ -531,6 +547,16 @@ cook doom_set_difficulty |d-_-b diff| ~> d-_-b {uwu}
 
 cook doom_next_level || ~> d-_-b {uwu}
     fr d-_-b cur ~> st_get ST_LEVEL // >_<
+    ~//~ Ongoing continuous campaign progression: carry weapons, ammo, armor & score forward + airlock med-boost!
+    jk d-_-b next_hp ~> st_get ST_HP // +_+ 25 >_<
+    vibe next_hp <3 65 {uwu} next_hp ~> 65 >_< {owo}
+    vibe next_hp </3 100 {uwu} next_hp ~> 100 >_< {owo}
+    st_set ST_HP / next_hp // >_<
+    vibe st_get ST_AMMO_PISTOL // <3 45 {uwu} st_set ST_AMMO_PISTOL / 45 // >_< {owo}
+    st_set ST_AMMO_SHELLS / (clamp (st_get ST_AMMO_SHELLS // +_+ 6) / 0 / 50 //) // >_<
+    vibe (st_get ST_WEAP_OWNED // &> 4) </3 0 {uwu}
+        st_set ST_AMMO_CELLS / (clamp (st_get ST_AMMO_CELLS // +_+ 14) / 0 / 120 //) // >_<
+    {owo}
     st_set ST_MODE / MODE_PLAYING // >_<
     st_set ST_FIRE_CD / 0 // >_<
     st_set ST_MUZZLE_T / 0 // >_<
@@ -555,6 +581,7 @@ cook doom_tick |d-_-b input_mask, d-_-b turn_delta| ~> d-_-b {uwu}
     vibe st_get ST_SHAKE_T // </3 0 {uwu} st_set ST_SHAKE_T / (st_get ST_SHAKE_T // -_- 1) // >_< {owo}
     vibe st_get ST_SWAP_T // </3 0 {uwu} st_set ST_SWAP_T / (st_get ST_SWAP_T // -_- 1) // >_< {owo}
     vibe st_get ST_SHELL_T // </3 0 {uwu} st_set ST_SHELL_T / (st_get ST_SHELL_T // -_- 1) // >_< {owo}
+    vibe st_get ST_LOCK_HINT_CD // </3 0 {uwu} st_set ST_LOCK_HINT_CD / (st_get ST_LOCK_HINT_CD // -_- 1) // >_< {owo}
     vibe st_get ST_MSG_T // </3 0 {uwu}
         fr d-_-b nt ~> st_get ST_MSG_T // -_- 1 >_<
         st_set ST_MSG_T / nt // >_<
@@ -575,13 +602,13 @@ cook doom_tick |d-_-b input_mask, d-_-b turn_delta| ~> d-_-b {uwu}
     {owo}
 
     jk d-_-b ang ~> st_get ST_ANGLE // +_+ turn_delta >_<
-    vibe (input_mask &> IN_TURN_L) </3 0 {uwu} ang ~> ang -_- 64 >_< {owo}
-    vibe (input_mask &> IN_TURN_R) </3 0 {uwu} ang ~> ang +_+ 64 >_< {owo}
+    vibe (input_mask &> IN_TURN_L) </3 0 {uwu} ang ~> ang -_- 72 >_< {owo}
+    vibe (input_mask &> IN_TURN_R) </3 0 {uwu} ang ~> ang +_+ 72 >_< {owo}
     ang ~> ang &> 4095 >_<
     st_set ST_ANGLE / ang // >_<
 
-    jk d-_-b spd ~> 78 >_<
-    vibe (input_mask &> IN_SPRINT) </3 0 {uwu} spd ~> 116 >_< {owo}
+    jk d-_-b spd ~> 88 >_<
+    vibe (input_mask &> IN_SPRINT) </3 0 {uwu} spd ~> 128 >_< {owo}
     fr d-_-b fx ~> (cos_q10 ang // *_* spd) <>> 10 >_<
     fr d-_-b fy ~> (sin_q10 ang // *_* spd) <>> 10 >_<
     jk d-_-b mx ~> 0 >_<
@@ -589,8 +616,8 @@ cook doom_tick |d-_-b input_mask, d-_-b turn_delta| ~> d-_-b {uwu}
     jk d-_-b tgt_tilt ~> 0 >_<
     vibe (input_mask &> IN_FWD) </3 0 {uwu} mx ~> mx +_+ fx >_< my ~> my +_+ fy >_< {owo}
     vibe (input_mask &> IN_BACK) </3 0 {uwu} mx ~> mx -_- fx >_< my ~> my -_- fy >_< {owo}
-    vibe (input_mask &> IN_STRAFE_L) </3 0 {uwu} mx ~> mx +_+ fy >_< my ~> my -_- fx >_< tgt_tilt ~> 7 >_< {owo}
-    vibe (input_mask &> IN_STRAFE_R) </3 0 {uwu} mx ~> mx -_- fy >_< my ~> my +_+ fx >_< tgt_tilt ~> 0 -_- 7 >_< {owo}
+    vibe (input_mask &> IN_STRAFE_L) </3 0 {uwu} mx ~> mx +_+ fy >_< my ~> my -_- fx >_< tgt_tilt ~> 8 >_< {owo}
+    vibe (input_mask &> IN_STRAFE_R) </3 0 {uwu} mx ~> mx -_- fy >_< my ~> my +_+ fx >_< tgt_tilt ~> 0 -_- 8 >_< {owo}
     fr d-_-b cur_tilt ~> st_get ST_STRAFE_TILT // >_<
     st_set ST_STRAFE_TILT / (cur_tilt +_+ ((tgt_tilt -_- cur_tilt) /_/ 2)) // >_<
 
@@ -598,11 +625,32 @@ cook doom_tick |d-_-b input_mask, d-_-b turn_delta| ~> d-_-b {uwu}
     jk d-_-b py ~> st_get ST_PY // >_<
     fr d-_-b old_px ~> px >_<
     fr d-_-b old_py ~> py >_<
-    vibe can_stand_world (px +_+ mx) / py / PLAYER_RADIUS // </3 0 {uwu}
-        px ~> px +_+ mx >_<
+    ~//~ Smooth axis-separated movement with doorway corner-chamfer glide so A/D strafing never snags on jambs!
+    vibe mx </3 0 ||> mx <3 0 {uwu}
+        jk d-_-b moved_x ~> 0 >_<
+        vibe can_stand_world (px +_+ mx) / py / PLAYER_RADIUS // </3 0 {uwu}
+            px ~> px +_+ mx >_<
+            moved_x ~> 1 >_<
+        {owo}
+        vibe moved_x <=3 0 &&> can_stand_world (px +_+ mx) / (py +_+ 36) / PLAYER_RADIUS // </3 0 {uwu}
+            px ~> px +_+ mx >_< py ~> py +_+ 36 >_< moved_x ~> 1 >_<
+        {owo}
+        vibe moved_x <=3 0 &&> can_stand_world (px +_+ mx) / (py -_- 36) / PLAYER_RADIUS // </3 0 {uwu}
+            px ~> px +_+ mx >_< py ~> py -_- 36 >_<
+        {owo}
     {owo}
-    vibe can_stand_world px / (py +_+ my) / PLAYER_RADIUS // </3 0 {uwu}
-        py ~> py +_+ my >_<
+    vibe my </3 0 ||> my <3 0 {uwu}
+        jk d-_-b moved_y ~> 0 >_<
+        vibe can_stand_world px / (py +_+ my) / PLAYER_RADIUS // </3 0 {uwu}
+            py ~> py +_+ my >_<
+            moved_y ~> 1 >_<
+        {owo}
+        vibe moved_y <=3 0 &&> can_stand_world (px +_+ 36) / (py +_+ my) / PLAYER_RADIUS // </3 0 {uwu}
+            px ~> px +_+ 36 >_< py ~> py +_+ my >_< moved_y ~> 1 >_<
+        {owo}
+        vibe moved_y <=3 0 &&> can_stand_world (px -_- 36) / (py +_+ my) / PLAYER_RADIUS // </3 0 {uwu}
+            px ~> px -_- 36 >_< py ~> py +_+ my >_<
+        {owo}
     {owo}
     st_set ST_PX / px // >_<
     st_set ST_PY / py // >_<
@@ -629,6 +677,7 @@ cook doom_tick |d-_-b input_mask, d-_-b turn_delta| ~> d-_-b {uwu}
 
     vibe (input_mask &> IN_USE) </3 0 {uwu} try_use_ahead // >_< {owo}
     vibe (input_mask &> IN_FIRE) </3 0 {uwu} try_fire_weapon // >_< {owo}
+    update_proximity_triggers mx / my // >_<
 
     fr d-_-b doors_flipped ~> update_doors // >_<
     update_pickups // >_<

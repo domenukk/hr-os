@@ -125,6 +125,7 @@ function initLiveDesktop(): void {
 
   toggleBtn.addEventListener("click", () => {
     if (!booted) {
+      frame.addEventListener("load", () => { frame.focus(); frame.contentWindow?.focus(); }, { once: true });
       frame.src = LIVE_DESKTOP_URL;
       wrap.hidden = false;
       booted = true;
@@ -141,6 +142,7 @@ function initLiveDesktop(): void {
       if (!booted) {
         return;
       }
+      frame.addEventListener("load", () => { frame.focus(); frame.contentWindow?.focus(); }, { once: true });
       frame.src = `${LIVE_DESKTOP_URL}?reboot=${Date.now()}`;
     });
   }
@@ -148,6 +150,7 @@ function initLiveDesktop(): void {
   const launchAppInDesktop = (appId: string): void => {
     const slug = appId.replace(/^app-/, "");
     if (!booted) {
+      frame.addEventListener("load", () => { frame.focus(); frame.contentWindow?.focus(); }, { once: true });
       frame.src = `${LIVE_DESKTOP_URL}?app=${encodeURIComponent(slug)}`;
       wrap.hidden = false;
       booted = true;
@@ -159,11 +162,13 @@ function initLiveDesktop(): void {
       try {
         win.dispatchEvent(new CustomEvent("hr:launch-app", { detail: { appId } }));
         frame.focus();
+        win.focus();
         return;
       } catch (err: unknown) {
         console.warn("Direct iframe launch fell back to URL reload:", err);
       }
     }
+    frame.addEventListener("load", () => { frame.focus(); frame.contentWindow?.focus(); }, { once: true });
     frame.src = `${LIVE_DESKTOP_URL}?app=${encodeURIComponent(slug)}`;
   };
 

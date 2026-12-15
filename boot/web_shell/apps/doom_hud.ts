@@ -103,15 +103,15 @@ export interface DoomSectorSpec {
   readonly entryComms: string;
   readonly objectiveNoKey: string;
   readonly objectiveHasKey: string;
+  readonly needsGoldKey: boolean;
+  readonly switchFirst: boolean;
   readonly mapX: number;
   readonly mapY: number;
 }
 
 export const DOM_EPISODE_TITLE = 'EPISODE I: KNEE-DEEP IN THE KERNEL';
-export const DOM_CAMPAIGN_PREMISE =
-  'Uplink lost from Cobalt Orbital Station. A rogue Ring-0 daemon hijacked the security grid and opened the containment gates. Breach five sectors and terminate the Cyber-Baron.';
-export const DOM_CAMPAIGN_EPILOGUE =
-  'The Cyber-Baron collapses into blinding static. Cobalt Station locks back into Ring-0 safe mode as the distress beacon clears across the orbital bus. Humanity still owns the kernel.';
+export const DOM_CAMPAIGN_PREMISE = 'Cobalt Station Breach';
+export const DOM_CAMPAIGN_EPILOGUE = 'Cobalt Station Restored';
 
 export const DOM_DIFFICULTY_LABELS: readonly string[] = ['Recruit', 'Marine', 'Nightmare'];
 
@@ -120,15 +120,15 @@ export const DOM_CAMPAIGN_SECTORS: readonly DoomSectorSpec[] = [
     level: 0,
     code: 'E1M1',
     name: 'Cobalt Hangar',
-    location: 'Docking Bay 01 — Outer Hull',
+    location: 'Docking Bay 01',
     parSec: 45,
-    briefing:
-      'Your drop pod slammed into Docking Bay 01 under radio silence. Grab the Pump Shotgun near the bulkhead, search for hidden armory panels, and pull the Blue Keycard from the north gallery.',
-    intermissionStory:
-      'Hangar airlocks sealed. Station telemetry confirms the intruder routed its root payload deeper into the Memory Vault. Reloading shells and descending to Deck 02.',
-    entryComms: 'E1M1 COBALT HANGAR — Recover the Blue Keycard to breach the airlock.',
-    objectiveNoKey: 'Find Blue Keycard in North Gallery',
-    objectiveHasKey: 'Unlock SE Blue Airlock & trigger Exit',
+    briefing: 'Flip West Breaker → Claim North Blue Key → Breach East Airlock.',
+    intermissionStory: 'Descending to Deck 02: Memory Vault.',
+    entryComms: 'E1M1 • COBALT HANGAR',
+    objectiveNoKey: 'Breaker → Blue Key',
+    objectiveHasKey: 'East Airlock → Exit',
+    needsGoldKey: false,
+    switchFirst: true,
     mapX: 34,
     mapY: 64,
   },
@@ -136,15 +136,15 @@ export const DOM_CAMPAIGN_SECTORS: readonly DoomSectorSpec[] = [
     level: 1,
     code: 'E1M2',
     name: 'Memory Vault',
-    location: 'Deck 02 — Paging Archives',
+    location: 'Deck 02 Archives',
     parSec: 60,
-    briefing:
-      'Corrupted page tables turned the archive stacks into a kill-box. Flank through the twin brick corridors, uncover the hidden SE supply panel, and secure the vault keycard.',
-    intermissionStory:
-      'Archive breakers restored. Coolant pressure warnings are spiking across Deck 03 — the daemon is venting toxic plasma into the central reactor ring.',
-    entryComms: 'E1M2 MEMORY VAULT — Flank the archive stacks and locate the Blue Keycard.',
-    objectiveNoKey: 'Secure Blue Keycard in East Archive',
-    objectiveHasKey: 'Breach NE Vault Lock & ride lift down',
+    briefing: 'West Blue Key → Core Breaker → SE Gold Key → NE Gold Vault.',
+    intermissionStory: 'Descending to Deck 03: Toxic Reactor.',
+    entryComms: 'E1M2 • MEMORY VAULT',
+    objectiveNoKey: 'Blue Key → Breaker → Gold Key',
+    objectiveHasKey: 'Gold Vault → Exit',
+    needsGoldKey: true,
+    switchFirst: false,
     mapX: 102,
     mapY: 44,
   },
@@ -152,15 +152,15 @@ export const DOM_CAMPAIGN_SECTORS: readonly DoomSectorSpec[] = [
     level: 2,
     code: 'E1M3',
     name: 'Toxic Reactor',
-    location: 'Deck 03 — Coolant Core Ring',
+    location: 'Deck 03 Core Ring',
     parSec: 70,
-    briefing:
-      'The 360-degree coolant conduit surrounds an active Plasma Core. Claim the prototype Plasma Rifle inside the central chamber, clear the SE sump for the keycard, and stabilize the core exit.',
-    intermissionStory:
-      'Reactor containment holding. Thermal sensors detect massive heat surges below: the Ring-0 Foundry furnaces are smelting armored Barons for the Sanctum guard.',
-    entryComms: 'E1M3 TOXIC REACTOR — Claim the Plasma Rifle in the core & grab the Blue Key.',
-    objectiveNoKey: 'Retrieve Blue Keycard from SE Sump',
-    objectiveHasKey: 'Unlock NE Bulkhead & exit Reactor',
+    briefing: 'Core Breaker → Sump Blue Key → SE Gold Key → NE Reactor Lift.',
+    intermissionStory: 'Descending to Deck 04: Ring-0 Foundry.',
+    entryComms: 'E1M3 • TOXIC REACTOR',
+    objectiveNoKey: 'Core Breaker → Blue & Gold Keys',
+    objectiveHasKey: 'NE Bulkhead → Exit',
+    needsGoldKey: true,
+    switchFirst: true,
     mapX: 170,
     mapY: 66,
   },
@@ -168,15 +168,15 @@ export const DOM_CAMPAIGN_SECTORS: readonly DoomSectorSpec[] = [
     level: 3,
     code: 'E1M4',
     name: 'Ring-0 Foundry',
-    location: 'Deck 04 — Molten Smelter Catwalks',
+    location: 'Deck 04 Smelters',
     parSec: 80,
-    briefing:
-      'Heavy Barons patrol the glowing iron grates above the slag pits. Chain explosive barrels to clear the twin furnaces, hunt down two hidden foundry caches, and unlock the Sanctum elevator.',
-    intermissionStory:
-      'Foundry smelters offline. Only one reinforced blast door stands between you and the Cyber Sanctum — where the Overlord itself is broadcasting on Ring-0.',
-    entryComms: 'E1M4 RING-0 FOUNDRY — Watch the Barons! Two secret caches lie in the walls.',
-    objectiveNoKey: 'Take Blue Keycard from North Smelter',
-    objectiveHasKey: 'Unlock SE Gate to the Cyber Sanctum',
+    briefing: 'West Breaker → East Blue Key → North Gold Key → Freight Lift.',
+    intermissionStory: 'Breaching Core Deck: Cyber Sanctum.',
+    entryComms: 'E1M4 • RING-0 FOUNDRY',
+    objectiveNoKey: 'Breaker → Blue & Gold Keys',
+    objectiveHasKey: 'SE Freight Lift → Exit',
+    needsGoldKey: true,
+    switchFirst: true,
     mapX: 238,
     mapY: 44,
   },
@@ -184,14 +184,15 @@ export const DOM_CAMPAIGN_SECTORS: readonly DoomSectorSpec[] = [
     level: 4,
     code: 'E1M5',
     name: 'Cyber Sanctum',
-    location: 'Core Deck — Kernel Cathedral',
+    location: 'Core Cathedral',
     parSec: 90,
-    briefing:
-      'The heart of the station has been twisted into a gothic obsidian citadel. Sweep the side transepts for the Blue Keycard, purge the Cyber-Baron Overlord, and trigger the final extraction portal.',
+    briefing: 'West Blue Key → East Breaker → NW Gold Key → Purge Cyber-Baron!',
     intermissionStory: DOM_CAMPAIGN_EPILOGUE,
-    entryComms: 'E1M5 CYBER SANCTUM — Breach the inner chamber and destroy the Cyber-Baron!',
-    objectiveNoKey: 'Sweep East Transept for Blue Keycard',
-    objectiveHasKey: 'Defeat the Cyber-Baron & hit the North Portal',
+    entryComms: 'E1M5 • CYBER SANCTUM',
+    objectiveNoKey: 'Blue Key → Breaker → Gold Key',
+    objectiveHasKey: 'Purge Cyber-Baron → North Portal',
+    needsGoldKey: true,
+    switchFirst: false,
     mapX: 306,
     mapY: 62,
   },
@@ -202,25 +203,29 @@ export const DOM_SECTOR_LABELS: readonly string[] = DOM_CAMPAIGN_SECTORS.map(
 );
 
 export const DOM_MESSAGES: Readonly<Record<number, string>> = {
-  1: '+ Medkit (+HP)',
-  2: '+ Shotgun Shells',
-  3: '+ Plasma Cells',
-  4: '+ Combat Armor',
-  5: '★ BLUE KEYCARD acquired! Proceed to Blue Airlock!',
-  6: '★ PUMP SHOTGUN [2] acquired!',
-  7: '★ PLASMA RIFLE [3] acquired!',
-  8: 'Locked — Requires BLUE KEYCARD',
-  9: '▸ Blast door opening...',
-  10: 'KABOOM! Barrel detonated!',
-  11: '✓ SECTOR CLEAR! Portal activated!',
-  12: 'Out of ammo — Switched to Pistol [1]',
-  13: '★ CYBER-BARON DESTROYED! (+1200)',
-  14: '★ SECRET CACHE DISCOVERED! (+250)',
+  1: '+25 HP',
+  2: '+SHELLS',
+  3: '+CELLS',
+  4: '+ARMOR',
+  5: '+ BLUE KEY',
+  6: '+ SHOTGUN [2]',
+  7: '+ PLASMA [3]',
+  8: 'LOCKED: BLUE KEY',
+  9: 'DOOR OPEN',
+  10: 'BOOM!',
+  11: 'SECTOR CLEAR!',
+  12: 'NO AMMO -> [1]',
+  13: 'CYBER-BARON PURGED!',
+  14: 'SECRET FOUND!',
   15: DOM_CAMPAIGN_SECTORS[0].entryComms,
   16: DOM_CAMPAIGN_SECTORS[1].entryComms,
   17: DOM_CAMPAIGN_SECTORS[2].entryComms,
   18: DOM_CAMPAIGN_SECTORS[3].entryComms,
   19: DOM_CAMPAIGN_SECTORS[4].entryComms,
+  20: '+ GOLD KEY',
+  21: 'LOCKED: GOLD KEY',
+  22: 'BREAKER ON — GATE OPEN!',
+  23: 'LOCKED: FLIP BREAKER',
 };
 
 export enum DomOverlayKind {
@@ -310,7 +315,70 @@ const DOOM_KEY_MAP: Readonly<Record<string, number>> = {
 };
 
 export function doomKeyEventToInputBit(e: KeyboardEvent): number {
-  return DOOM_CODE_MAP[e.code] || DOOM_KEY_MAP[e.key.toLowerCase()] || 0;
+  const k = (e.key || '').toLowerCase();
+  return DOOM_KEY_MAP[k] || DOOM_CODE_MAP[e.code] || 0;
+}
+
+/** Compact inline SVG badges for keycards, breaker switches, portals, weapons, and toolbar actions. */
+export const DOM_HUD_SVGS = {
+  keyCard: (fill: string, stroke: string, lit: boolean): string =>
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 14" width="14" height="12" style="display:inline-block;vertical-align:middle;opacity:${lit ? '1' : '0.28'};"><rect x="1" y="2" width="14" height="10" rx="1.6" fill="${lit ? fill : '#1e293b'}" stroke="${lit ? stroke : '#475569'}" stroke-width="1.2"/><rect x="3" y="4.5" width="3.5" height="3.5" fill="${lit ? '#fef08a' : '#475569'}"/><line x1="9" y1="5" x2="13" y2="5" stroke="${lit ? '#ffffff' : '#64748b'}" stroke-width="1.2"/><line x1="9" y1="8" x2="12" y2="8" stroke="${lit ? '#ffffff' : '#64748b'}" stroke-width="1.2"/></svg>`,
+  breaker: (lit: boolean): string =>
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="13" height="12" style="display:inline-block;vertical-align:middle;opacity:${lit ? '1' : '0.32'};"><rect x="1.5" y="1.5" width="11" height="11" rx="1.5" fill="${lit ? '#064e3b' : '#1e293b'}" stroke="${lit ? '#34d399' : '#475569'}" stroke-width="1.2"/><path d="M7.8 3.2L4.6 7.5h2.5L6.2 10.8l3.4-4.5H7.1z" fill="${lit ? '#4ade80' : '#64748b'}"/></svg>`,
+  portal: (lit: boolean): string =>
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="13" height="12" style="display:inline-block;vertical-align:middle;opacity:${lit ? '1' : '0.45'};"><polygon points="7,1 12.5,4 12.5,10 7,13 1.5,10 1.5,4" fill="${lit ? '#065f46' : '#1e293b'}" stroke="${lit ? '#4ade80' : '#64748b'}" stroke-width="1.2"/><circle cx="7" cy="7" r="2.6" fill="${lit ? '#86efac' : '#475569'}"/></svg>`,
+  secretStar: (got: number, total: number): string =>
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="11" height="11" style="display:inline-block;vertical-align:middle;"><polygon points="7,1 8.8,5 13,5.4 9.8,8.2 10.8,12.5 7,10.2 3.2,12.5 4.2,8.2 1,5.4 5.2,5" fill="${got >= total ? '#facc15' : '#475569'}" stroke="#fde047" stroke-width="0.9"/></svg>`,
+  weap1: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 14" width="18" height="12" style="display:inline-block;vertical-align:middle;pointer-events:none;"><path d="M3,4h13v3.5h-7l-1.5,4.5h-3.2l1-4.5h-2.3z" fill="currentColor"/></svg>`,
+  weap2: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 14" width="21" height="12" style="display:inline-block;vertical-align:middle;pointer-events:none;"><path d="M1,5h23v2.4h-13l-2.5,4.2h-4.5l1.8-4.2h-4.8z" fill="currentColor"/><rect x="11" y="7.6" width="6" height="1.8" fill="#f59e0b"/></svg>`,
+  weap3: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 14" width="21" height="12" style="display:inline-block;vertical-align:middle;pointer-events:none;"><rect x="2" y="3.5" width="21" height="5" rx="1" fill="currentColor"/><rect x="8" y="5" width="11" height="2" fill="#38bdf8"/><path d="M5,8.5l-1.5,3.8h3.5l1.2-3.8z" fill="currentColor"/></svg>`,
+  tbPlay: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="12" height="12" style="display:block;pointer-events:none;"><polygon points="3,2 12,7 3,12" fill="#b91c1c"/></svg>`,
+  tbMapPin: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="12" height="12" style="display:block;pointer-events:none;"><circle cx="3" cy="9" r="2" fill="#b45309"/><circle cx="7" cy="5" r="2" fill="#2563eb"/><circle cx="11" cy="8" r="2" fill="#16a34a"/><path d="M3,9L7,5L11,8" fill="none" stroke="#334155" stroke-width="1.2"/></svg>`,
+  tbRadar: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="12" height="12" style="display:block;pointer-events:none;"><rect x="1.5" y="1.5" width="11" height="11" fill="#0f172a" stroke="#0284c7" stroke-width="1.2"/><line x1="7" y1="2" x2="7" y2="12" stroke="#1e293b"/><line x1="2" y1="7" x2="12" y2="7" stroke="#1e293b"/><polygon points="7,4 9.5,9.5 7,8.2 4.5,9.5" fill="#4ade80"/></svg>`,
+  tbAim: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="12" height="12" style="display:block;pointer-events:none;"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/><line x1="7" y1="1" x2="7" y2="13" stroke="currentColor" stroke-width="1.1"/><line x1="1" y1="7" x2="13" y2="7" stroke="currentColor" stroke-width="1.1"/></svg>`,
+  tbSound: (on: boolean): string =>
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="12" height="12" style="display:block;pointer-events:none;"><polygon points="2,5 5,5 8.5,2.2 8.5,11.8 5,9 2,9" fill="${on ? '#0f172a' : '#94a3b8'}"/>${on ? '<path d="M10.2,4.5c1.3,1.3 1.3,3.7 0,5" fill="none" stroke="#0284c7" stroke-width="1.3"/>' : '<line x1="10" y1="5" x2="13" y2="9" stroke="#dc2626" stroke-width="1.4"/>'}</svg>`,
+  tbCode: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="12" height="12" style="display:block;pointer-events:none;"><polyline points="4.8,3.5 1.8,7 4.8,10.5" fill="none" stroke="#003c74" stroke-width="1.4"/><polyline points="9.2,3.5 12.2,7 9.2,10.5" fill="none" stroke="#003c74" stroke-width="1.4"/></svg>`,
+};
+
+export function renderDomKeyBadgesHtml(keysMask: number): string {
+  const hasBlue = (keysMask & 1) !== 0;
+  const hasGold = (keysMask & 2) !== 0;
+  const hasSw = (keysMask & 4) !== 0;
+  return (
+    `<span style="display:inline-flex;align-items:center;gap:2px;">` +
+    DOM_HUD_SVGS.keyCard('#0284c7', '#7dd3fc', hasBlue) +
+    DOM_HUD_SVGS.keyCard('#d97706', '#fde047', hasGold) +
+    DOM_HUD_SVGS.breaker(hasSw) +
+    `</span>`
+  );
+}
+
+export function renderDomObjectiveSvgStripHtml(
+  level: number,
+  keysMask: number,
+  secretsGot: number,
+  secretsTotal: number
+): string {
+  const sec = DOM_CAMPAIGN_SECTORS[level] || DOM_CAMPAIGN_SECTORS[0];
+  const hasBlue = (keysMask & 1) !== 0;
+  const hasGold = (keysMask & 2) !== 0;
+  const hasSw = (keysMask & 4) !== 0;
+  const blueSvg = DOM_HUD_SVGS.keyCard('#0284c7', '#7dd3fc', hasBlue);
+  const goldSvg = DOM_HUD_SVGS.keyCard('#d97706', '#fde047', hasGold);
+  const swSvg = DOM_HUD_SVGS.breaker(hasSw);
+  const allReady = hasBlue && hasSw && (!sec.needsGoldKey || hasGold);
+  const arrow = `<span style="color:#64748b;font-size:8px;">&#9656;</span>`;
+  const steps = sec.switchFirst
+    ? [swSvg, blueSvg, ...(sec.needsGoldKey ? [goldSvg] : []), DOM_HUD_SVGS.portal(allReady)]
+    : [blueSvg, swSvg, ...(sec.needsGoldKey ? [goldSvg] : []), DOM_HUD_SVGS.portal(allReady)];
+  return (
+    `<span style="display:inline-flex;align-items:center;gap:4px;">` +
+    `<span style="color:#fde047;font-weight:bold;">${escapeHtml(sec.code)}</span>` +
+    steps.join(arrow) +
+    `<span style="margin-left:3px;display:inline-flex;align-items:center;gap:2px;color:#e2e8f0;">${DOM_HUD_SVGS.secretStar(secretsGot, secretsTotal)}<span>${secretsGot}/${secretsTotal}</span></span>` +
+    `</span>`
+  );
 }
 
 export function renderDomPausedOverlayHtml(level: number): string {
@@ -421,10 +489,12 @@ export function renderCampaignFacilityMapSvg(
     const glyphDy = isBossNode ? '4.2' : '3.5';
     const labelY = sec.mapY > 52 ? sec.mapY + 21 : sec.mapY - 19;
     return (
+      `<g class="doom-sector-chip" data-sector="${sec.level}" style="cursor:pointer;">` +
       `${halo}` +
       `<circle cx="${sec.mapX}" cy="${sec.mapY}" r="10" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>` +
       `<text x="${sec.mapX}" y="${sec.mapY + Number(glyphDy)}" text-anchor="middle" fill="#ffffff" font-family="DejaVu Sans Mono,monospace" font-size="${glyphSz}" font-weight="bold">${glyph}</text>` +
-      `<text x="${sec.mapX}" y="${labelY}" text-anchor="middle" fill="${isCurrent ? '#fde047' : isCleared ? '#86efac' : '#94a3b8'}" font-family="DejaVu Sans Mono,monospace" font-size="7.5" font-weight="bold">${sec.code}</text>`
+      `<text x="${sec.mapX}" y="${labelY}" text-anchor="middle" fill="${isCurrent ? '#fde047' : isCleared ? '#86efac' : '#94a3b8'}" font-family="DejaVu Sans Mono,monospace" font-size="7.5" font-weight="bold">${sec.code}</text>` +
+      `</g>`
     );
   }).join('');
 
@@ -440,42 +510,42 @@ export function renderCampaignFacilityMapSvg(
   `;
 }
 
-/** Renders the Campaign Title & Briefing Overlay (shown on fresh launch). */
+/** Renders the Campaign Title Overlay — Icon-first SVG Station Map, Skill Icons & 1-Click Play. */
 export function renderDomTitleOverlayHtml(difficulty: DoomDifficulty): string {
+  const diffIcons = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="11" height="11" style="vertical-align:-1px;margin-right:3px;"><path d="M6,1L10.5,2.8V6.2C10.5,8.8,8.5,10.6,6,11.4C3.5,10.6,1.5,8.8,1.5,6.2V2.8Z" fill="#38bdf8"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="11" height="11" style="vertical-align:-1px;margin-right:3px;"><path d="M2,9L3,3.5L6,1.5L9,3.5L10,9Z" fill="#f59e0b"/><rect x="3.5" y="4.5" width="5" height="2" fill="#fef08a"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="11" height="11" style="vertical-align:-1px;margin-right:3px;"><circle cx="6" cy="5" r="3.8" fill="#f87171"/><rect x="4.2" y="7.8" width="3.6" height="2.4" fill="#fca5a5"/><circle cx="4.7" cy="5" r="0.9" fill="#0f172a"/><circle cx="7.3" cy="5" r="0.9" fill="#0f172a"/></svg>`,
+  ];
   const diffBtns = DOM_DIFFICULTY_LABELS.map((label, idx) => {
     const active = idx === difficulty;
     const bg = active ? '#b45309' : '#1e293b';
     const bdr = active ? '#facc15' : '#475569';
     const fg = active ? '#fef08a' : '#cbd5e1';
-    return `<button class="doom-diff-btn" data-diff="${idx}" style="background-color:${bg};border:1px solid ${bdr};color:${fg};font-family:DejaVu Sans Mono,monospace;font-size:9.5px;font-weight:bold;padding:2px 9px;cursor:pointer;">${label}</button>`;
+    return `<button class="doom-diff-btn" data-diff="${idx}" style="background-color:${bg};border:1px solid ${bdr};color:${fg};font-family:DejaVu Sans Mono,monospace;font-size:9px;font-weight:bold;padding:3px 8px;cursor:pointer;display:inline-flex;align-items:center;">${diffIcons[idx]}${label}</button>`;
   }).join('');
 
   const sectorChips = DOM_CAMPAIGN_SECTORS.map(
     s =>
-      `<button class="doom-sector-chip" data-sector="${s.level}" title="${escapeHtml(s.code + ': ' + s.name)}" style="background-color:#131c2e;border:1px solid #475569;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;font-weight:bold;padding:2px 6px;cursor:pointer;">${s.code}</button>`
+      `<button class="doom-sector-chip" data-sector="${s.level}" title="${escapeHtml(s.code + ': ' + s.name)}" style="background-color:#131c2e;border:1px solid #475569;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;font-weight:bold;padding:2px 7px;cursor:pointer;">${s.code}</button>`
   ).join('');
 
   return `
-    <div style="display:flex;flex-direction:column;align-items:center;gap:7px;max-width:440px;width:100%;">
-      ${renderDomLogoSvg(184)}
-      <div style="font-family:DejaVu Sans Mono,monospace;font-size:10px;font-weight:bold;color:#f59e0b;letter-spacing:1.4px;">${DOM_EPISODE_TITLE}</div>
-      <div style="background-color:#0c1322;border:1px solid #334155;border-left:3px solid #f59e0b;padding:6px 10px;font-size:10px;line-height:1.4;color:#e2e8f0;text-align:left;">
-        ${escapeHtml(DOM_CAMPAIGN_PREMISE)}
-      </div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;max-width:430px;width:100%;">
+      ${renderDomLogoSvg(176)}
+      ${renderCampaignFacilityMapSvg(0, -1, false)}
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:center;">
-        <span style="font-family:DejaVu Sans Mono,monospace;font-size:8.5px;color:#94a3b8;font-weight:bold;">SKILL:</span>
         ${diffBtns}
       </div>
-      <button id="doom-ov-action" style="background-color:#b91c1c;border-top:2px solid #fca5a5;border-left:2px solid #fca5a5;border-right:2px solid #450a0a;border-bottom:2px solid #450a0a;color:#fef08a;font-family:DejaVu Sans Mono,monospace;font-size:11.5px;font-weight:bold;padding:6px 22px;letter-spacing:0.8px;cursor:pointer;">&#9654; START CAMPAIGN [ENTER]</button>
+      <button id="doom-ov-action" style="background-color:#b91c1c;border-top:2px solid #fca5a5;border-left:2px solid #fca5a5;border-right:2px solid #450a0a;border-bottom:2px solid #450a0a;color:#fef08a;font-family:DejaVu Sans Mono,monospace;font-size:12px;font-weight:bold;padding:6px 26px;letter-spacing:1px;cursor:pointer;">&#9654; PLAY</button>
       <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:center;">
-        <span style="font-family:DejaVu Sans Mono,monospace;font-size:8px;color:#94a3b8;">JUMP TO SECTOR:</span>
         ${sectorChips}
       </div>
     </div>
   `;
 }
 
-/** Renders the Classic Retro Intermission Screen between sectors with Facility Map, Tally & Story Dispatch. */
+/** Renders the Seamless Visual Sector Transit Screen (auto-warps into next level!). */
 export function renderDomIntermissionOverlayHtml(stats: DoomTallyStats, timeStr: string): string {
   const sec = DOM_CAMPAIGN_SECTORS[stats.level] || DOM_CAMPAIGN_SECTORS[0];
   const nextSec = DOM_CAMPAIGN_SECTORS[stats.level + 1] || DOM_CAMPAIGN_SECTORS[0];
@@ -484,69 +554,60 @@ export function renderDomIntermissionOverlayHtml(stats: DoomTallyStats, timeStr:
   const secretsPct = pctRatio(stats.secretsGot, stats.secretsTotal);
   const parStr = formatParSeconds(sec.parSec);
   const statBox = (label: string, val: string, color: string): string =>
-    `<div style="flex:1;min-width:64px;background-color:#0b111d;border:1px solid #334155;padding:3px 4px;text-align:center;">` +
+    `<div style="flex:1;min-width:60px;background-color:#0b111d;border:1px solid #334155;padding:3px 4px;text-align:center;">` +
     `<div style="font-size:12px;font-weight:bold;color:${color};font-variant-numeric:tabular-nums;">${val}</div>` +
-    `<div style="font-size:7.5px;color:#94a3b8;letter-spacing:0.5px;">${label}</div></div>`;
+    `<div style="font-size:7px;color:#94a3b8;letter-spacing:0.5px;">${label}</div></div>`;
 
   return `
-    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;max-width:456px;width:100%;">
-      <div style="font-family:DejaVu Sans Mono,monospace;font-size:9.5px;color:#86efac;letter-spacing:1.4px;font-weight:bold;">SECTOR CLEARED &#8226; ${escapeHtml(sec.code)}: ${escapeHtml(sec.name.toUpperCase())}</div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;max-width:440px;width:100%;">
+      <div style="font-family:DejaVu Sans Mono,monospace;font-size:10px;color:#86efac;letter-spacing:1.2px;font-weight:bold;">${escapeHtml(sec.code)} &#10003; &#8594; ${escapeHtml(nextSec.code)}: ${escapeHtml(nextSec.name.toUpperCase())}</div>
       ${renderCampaignFacilityMapSvg(nextSec.level, sec.level, false)}
       <div style="display:flex;gap:4px;width:100%;font-family:DejaVu Sans Mono,monospace;">
         ${statBox('KILLS', `${killsPct}%`, '#f87171')}
         ${statBox('ITEMS', `${itemsPct}%`, '#38bdf8')}
         ${statBox('SECRETS', `${secretsPct}%`, '#facc15')}
-        ${statBox('TIME / PAR', `${timeStr}/${parStr}`, '#e2e8f0')}
+        ${statBox('TIME', `${timeStr}/${parStr}`, '#e2e8f0')}
         ${statBox('SCORE', String(stats.score), '#4ade80')}
       </div>
-      <div style="width:100%;background-color:#0c1322;border:1px solid #334155;border-left:3px solid #38bdf8;padding:5px 9px;font-size:9.5px;line-height:1.38;color:#e2e8f0;text-align:left;box-sizing:border-box;">
-        <div style="font-family:DejaVu Sans Mono,monospace;font-size:8.5px;color:#38bdf8;font-weight:bold;margin-bottom:2px;">INCOMING DISPATCH &#8594; NEXT: ${escapeHtml(nextSec.code)}: ${escapeHtml(nextSec.name)}</div>
-        ${escapeHtml(sec.intermissionStory)}
-      </div>
-      <button id="doom-ov-action" style="background-color:#15803d;border-top:2px solid #86efac;border-left:2px solid #86efac;border-right:2px solid #052e16;border-bottom:2px solid #052e16;color:#ffffff;font-family:DejaVu Sans Mono,monospace;font-size:11px;font-weight:bold;padding:5px 18px;cursor:pointer;">Enter ${escapeHtml(nextSec.code)}: ${escapeHtml(nextSec.name)} &#8594;</button>
+      <button id="doom-ov-action" style="background-color:#15803d;border-top:2px solid #86efac;border-left:2px solid #86efac;border-right:2px solid #052e16;border-bottom:2px solid #052e16;color:#ffffff;font-family:DejaVu Sans Mono,monospace;font-size:11px;font-weight:bold;padding:5px 20px;cursor:pointer;">&#9654; ${escapeHtml(nextSec.code)}: ${escapeHtml(nextSec.name)}</button>
     </div>
   `;
 }
 
-/** Renders the Campaign Victory Epilogue Screen after clearing E1M5. */
+/** Renders the Campaign Victory Screen after clearing E1M5. */
 export function renderDomVictoryOverlayHtml(stats: DoomTallyStats, timeStr: string): string {
   const killsPct = pctRatio(stats.kills, stats.totalEnemies);
   const secretsPct = pctRatio(stats.secretsGot, stats.secretsTotal);
   return `
-    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;max-width:456px;width:100%;">
-      ${renderDomLogoSvg(156)}
-      <div style="font-family:DejaVu Sans Mono,monospace;font-size:12px;font-weight:bold;color:#facc15;letter-spacing:1.2px;">EPISODE I COMPLETE &#8212; KERNEL PURGED!</div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;max-width:440px;width:100%;">
+      ${renderDomLogoSvg(152)}
+      <div style="font-family:DejaVu Sans Mono,monospace;font-size:11.5px;font-weight:bold;color:#facc15;letter-spacing:1.1px;">EPISODE I COMPLETE &#8212; KERNEL PURGED!</div>
       ${renderCampaignFacilityMapSvg(4, 4, true)}
-      <div style="width:100%;background-color:#0c1322;border:1px solid #ca8a04;border-left:3px solid #facc15;padding:6px 10px;font-size:10px;line-height:1.4;color:#fef9c3;text-align:left;box-sizing:border-box;">
-        ${escapeHtml(DOM_CAMPAIGN_EPILOGUE)}
-      </div>
       <div style="font-family:DejaVu Sans Mono,monospace;font-size:10px;color:#e2e8f0;font-variant-numeric:tabular-nums;">
-        Kills: ${killsPct}% (${stats.kills}/${stats.totalEnemies}) &#8226; Secrets: ${secretsPct}% (${stats.secretsGot}/${stats.secretsTotal}) &#8226; Time: ${timeStr} &#8226; Score: ${stats.score}
+        Kills ${killsPct}% &#8226; Secrets ${secretsPct}% &#8226; ${timeStr} &#8226; ${stats.score} pts
       </div>
-      <button id="doom-ov-action" style="background-color:#b45309;border-top:2px solid #fde047;border-left:2px solid #fde047;border-right:2px solid #451a03;border-bottom:2px solid #451a03;color:#ffffff;font-family:DejaVu Sans Mono,monospace;font-size:11px;font-weight:bold;padding:5px 20px;cursor:pointer;">Play Campaign Again [Enter]</button>
+      <button id="doom-ov-action" style="background-color:#b45309;border-top:2px solid #fde047;border-left:2px solid #fde047;border-right:2px solid #451a03;border-bottom:2px solid #451a03;color:#ffffff;font-family:DejaVu Sans Mono,monospace;font-size:11px;font-weight:bold;padding:5px 20px;cursor:pointer;">Play Campaign Again</button>
     </div>
   `;
 }
 
-/** Renders the Mission Dossier / Story Log Modal (opened via Toolbar `Story` button). */
+/** Renders the Visual Station Map & Puzzle Legend Modal (Toolbar Map-Pin button / H). */
 export function renderDomStoryDossierHtml(stats: DoomTallyStats): string {
   const sec = DOM_CAMPAIGN_SECTORS[stats.level] || DOM_CAMPAIGN_SECTORS[0];
-  const objText = stats.hasBlueKey ? sec.objectiveHasKey : sec.objectiveNoKey;
   return `
-    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;max-width:452px;width:100%;">
-      <div style="font-family:DejaVu Sans Mono,monospace;font-size:10px;color:#facc15;letter-spacing:1.2px;font-weight:bold;">MISSION DOSSIER &#8226; ${escapeHtml(sec.code)}: ${escapeHtml(sec.name.toUpperCase())}</div>
-      <div style="font-family:DejaVu Sans Mono,monospace;font-size:8.5px;color:#94a3b8;">${escapeHtml(sec.location)} &#8226; PAR ${formatParSeconds(sec.parSec)}</div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;max-width:436px;width:100%;">
+      <div style="font-family:DejaVu Sans Mono,monospace;font-size:10px;color:#facc15;letter-spacing:1.1px;font-weight:bold;">${escapeHtml(sec.code)}: ${escapeHtml(sec.name.toUpperCase())} &#8226; PAR ${formatParSeconds(sec.parSec)}</div>
       ${renderCampaignFacilityMapSvg(sec.level, sec.level - 1, false)}
-      <div style="width:100%;background-color:#0c1322;border:1px solid #334155;border-left:3px solid #f59e0b;padding:6px 9px;font-size:9.5px;line-height:1.4;color:#e2e8f0;text-align:left;box-sizing:border-box;">
-        ${escapeHtml(sec.briefing)}
-      </div>
-      <div style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;background-color:#0b111d;border:1px solid #334155;padding:4px 8px;font-family:DejaVu Sans Mono,monospace;font-size:9px;box-sizing:border-box;">
-        <span style="color:#4ade80;font-weight:bold;">OBJECTIVE: ${escapeHtml(objText)}</span>
-        <span style="color:#facc15;white-space:nowrap;">SECRETS ${stats.secretsGot}/${stats.secretsTotal}</span>
+      <div style="display:flex;align-items:center;justify-content:center;gap:10px;background-color:#0b111d;border:1px solid #334155;padding:5px 10px;font-family:DejaVu Sans Mono,monospace;font-size:9px;width:100%;box-sizing:border-box;">
+        <span>${DOM_HUD_SVGS.breaker(true)} Breaker</span>
+        <span>${DOM_HUD_SVGS.keyCard('#0284c7', '#7dd3fc', true)} Blue</span>
+        <span>${DOM_HUD_SVGS.keyCard('#d97706', '#fde047', true)} Gold</span>
+        <span>${DOM_HUD_SVGS.portal(true)} Portal</span>
+        <span style="color:#facc15;">${DOM_HUD_SVGS.secretStar(stats.secretsGot, stats.secretsTotal)} ${stats.secretsGot}/${stats.secretsTotal}</span>
       </div>
       <div style="display:flex;gap:8px;">
-        <button id="doom-ov-action" style="background-color:#1d4ed8;border-top:1px solid #93c5fd;border-left:1px solid #93c5fd;border-right:1px solid #1e3a8a;border-bottom:1px solid #1e3a8a;color:#ffffff;font-family:DejaVu Sans Mono,monospace;font-size:10.5px;font-weight:bold;padding:4px 16px;cursor:pointer;">Resume Mission [Esc]</button>
-        <button id="doom-ov-title-btn" style="background-color:#1e293b;border:1px solid #64748b;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:10px;font-weight:bold;padding:4px 10px;cursor:pointer;">Title Screen</button>
+        <button id="doom-ov-action" style="background-color:#1d4ed8;border:1px solid #93c5fd;color:#ffffff;font-family:DejaVu Sans Mono,monospace;font-size:10.5px;font-weight:bold;padding:4px 16px;cursor:pointer;">&#9654; Resume</button>
+        <button id="doom-ov-title-btn" style="background-color:#1e293b;border:1px solid #64748b;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:10px;font-weight:bold;padding:4px 10px;cursor:pointer;">Sectors</button>
       </div>
     </div>
   `;
@@ -719,7 +780,7 @@ export function computeMinimapDigest(
   level: number,
   kills: number
 ): number {
-  let h = (level * 31 + kills * 131 + pxQ6 * 977 + pyQ6 * 1999 + angQ5 * 3571) | 0;
+  let h = (level * 31 + kills * 131 + pxQ6 * 977 + pyQ6 * 1999 + angQ5 * 3571 + (mem32[(MEM_STATE_BASE + DoomStateOffset.Keys) >> 2] * 577)) | 0;
   const seenOff = MEM_SEEN_BASE >> 2;
   const mapOff = MEM_MAP_BASE >> 2;
   const doorOff = MEM_DOOR_BASE >> 2;
@@ -728,7 +789,7 @@ export function computeMinimapDigest(
     if (s !== 0) {
       const tile = mem32[mapOff + idx];
       const openBit =
-        (tile === 4 || tile === 6 || tile === 8) && (mem32[doorOff + idx] & 511) >= 200 ? 4 : 0;
+        (tile === 4 || tile === 6 || tile === 8 || tile === 9 || tile === 11) && (mem32[doorOff + idx] & 511) >= 200 ? 4 : 0;
       h = (Math.imul(h, MINIMAP_HASH_MUL) + (idx << 3) + s + openBit) | 0;
     }
   }
@@ -808,15 +869,21 @@ export function renderMinimapFromWasm(ctx: CanvasRenderingContext2D, mem32: Int3
         ctx.fillRect(rx, ry, cell - 1, cell - 1);
         continue;
       }
-      if (tile === 4 || tile === 6) {
+      if (tile === 4 || tile === 6 || tile === 9 || tile === 11) {
         const openQ8 = mem32[doorOff + idx] & 511;
         if (openQ8 >= 200) {
           ctx.fillStyle = '#1e293b';
           ctx.fillRect(rx, ry, cell, cell);
           continue;
         }
-        ctx.fillStyle = tile === 6 ? '#3b82f6' : '#facc15';
+        ctx.fillStyle = tile === 6 ? '#3b82f6' : tile === 9 ? '#f59e0b' : tile === 11 ? '#ef4444' : '#facc15';
         ctx.fillRect(rx, ry + 1, cell - 1, cell - 3);
+        continue;
+      }
+      if (tile === 10) {
+        const swOn = (mem32[(MEM_STATE_BASE + DoomStateOffset.Keys) >> 2] & 4) !== 0;
+        ctx.fillStyle = swOn ? '#22c55e' : '#f43f5e';
+        ctx.fillRect(rx + 1, ry + 1, cell - 2, cell - 2);
         continue;
       }
       if (tile === 7) {
@@ -848,7 +915,7 @@ export function renderMinimapFromWasm(ctx: CanvasRenderingContext2D, mem32: Int3
     const kind = mem32[b + 1];
     const ix = (wx * cell) / 1024;
     const iy = (wy * cell) / 1024;
-    ctx.fillStyle = kind === 5 ? '#38bdf8' : kind === 1 ? '#f8fafc' : kind >= 6 ? '#a855f7' : '#fde047';
+    ctx.fillStyle = kind === 5 ? '#38bdf8' : kind === 8 ? '#fbbf24' : kind === 1 ? '#f8fafc' : kind >= 6 ? '#a855f7' : '#fde047';
     ctx.fillRect(ix - 1, iy - 1, 3, 3);
   }
   for (let i = 0; i < DOOM_MAX_ENEMIES; i++) {
@@ -908,17 +975,17 @@ export function renderDoomHtml(): string {
   ).join('');
   return `
     <div id="doom-root" style="width:100%;height:100%;display:flex;flex-direction:column;background-color:#ece9d8;color:#0f172a;font-family:DejaVu Sans,sans-serif;box-sizing:border-box;user-select:none;overflow:hidden;">
-      <!-- Cobalt Classic Toolbar -->
+      <!-- Cobalt Classic Icon Toolbar -->
       <div style="flex:0 0 26px;background-color:#ece9d8;border-bottom:1px solid #aca899;padding:2px 6px;display:flex;align-items:center;gap:3px;box-sizing:border-box;overflow:hidden;">
-        <button id="doom-btn-new" title="Open Campaign Title & Briefing" style="${btnCss}">Campaign</button>
+        <button id="doom-btn-new" class="ed-btn" title="Campaign Menu" style="${btnCss}display:inline-flex;align-items:center;gap:3px;">${DOM_HUD_SVGS.tbPlay}</button>
         <select id="doom-level-select" style="background-color:#ffffff;border:1px solid #7f9db9;color:#0f172a;font-size:10px;height:20px;padding:0 2px;max-width:136px;">
           ${sectorOptions}
         </select>
-        <button id="doom-btn-story" title="Mission Dossier & Station Map (H)" style="${btnCss}color:#92400e;">Story</button>
-        <button id="doom-btn-map" title="Toggle Fog-of-War Automap (Tab / M)" style="${btnCss}">Map</button>
-        <button id="doom-btn-mlook" title="Toggle FPS Pointer-Lock Mouselook (Esc to release)" style="${btnCss}display:none;">Mouse</button>
-        <button id="doom-btn-sfx" title="Toggle Retro Synth SFX" style="${btnCss}">SFX</button>
-        <button id="doom-btn-src" title="Inspect DOM HR-Lang Engine Source" style="${btnCss}color:#003c74;">.hr</button>
+        <button id="doom-btn-story" class="ed-btn" title="Station Map &amp; Puzzle Legend (H)" style="${btnCss}display:inline-flex;align-items:center;">${DOM_HUD_SVGS.tbMapPin}</button>
+        <button id="doom-btn-map" class="ed-btn" title="Toggle Automap (Tab / M)" style="${btnCss}display:inline-flex;align-items:center;">${DOM_HUD_SVGS.tbRadar}</button>
+        <button id="doom-btn-mlook" class="ed-btn" title="Toggle Mouselook (Esc to release)" style="${btnCss}display:none;">${DOM_HUD_SVGS.tbAim}</button>
+        <button id="doom-btn-sfx" class="ed-btn" title="Toggle Retro Synth SFX" style="${btnCss}display:inline-flex;align-items:center;">${DOM_HUD_SVGS.tbSound(true)}</button>
+        <button id="doom-btn-src" class="ed-btn" title="Inspect HR-Lang Engine Source" style="${btnCss}display:inline-flex;align-items:center;">${DOM_HUD_SVGS.tbCode}</button>
         <span style="flex:1;min-width:0;"></span>
         <span id="doom-wasm-badge" style="font-family:DejaVu Sans Mono,monospace;font-size:9px;color:#92400e;font-weight:bold;letter-spacing:0.4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">MARINE</span>
       </div>
@@ -968,13 +1035,13 @@ export function renderDoomHtml(): string {
           <div style="font-size:7px;color:#94a3b8;font-family:DejaVu Sans,sans-serif;font-weight:bold;letter-spacing:0.6px;">ARMOR</div>
         </div>
         <div id="doom-hud-weaps" style="display:flex;gap:2px;flex-shrink:0;justify-content:center;">
-          <button class="doom-weap-btn" data-weap="1" style="background-color:#1f2630;border:1px solid #475569;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:9px;font-weight:bold;height:24px;padding:2px 4px;cursor:pointer;box-sizing:border-box;">1:PST</button>
-          <button class="doom-weap-btn" data-weap="2" style="background-color:#1f2630;border:1px solid #475569;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:9px;font-weight:bold;height:24px;padding:2px 4px;cursor:pointer;box-sizing:border-box;">2:SHG</button>
-          <button class="doom-weap-btn" data-weap="3" style="background-color:#1f2630;border:1px solid #475569;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:9px;font-weight:bold;height:24px;padding:2px 4px;cursor:pointer;box-sizing:border-box;">3:PLS</button>
+          <button class="doom-weap-btn" data-weap="1" title="1: Cobalt Pistol" style="background-color:#1f2630;border:1px solid #475569;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;font-weight:bold;height:24px;padding:1px 4px;cursor:pointer;box-sizing:border-box;display:inline-flex;align-items:center;gap:2px;"><span>1</span>${DOM_HUD_SVGS.weap1}</button>
+          <button class="doom-weap-btn" data-weap="2" title="2: Pump Shotgun" style="background-color:#1f2630;border:1px solid #475569;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;font-weight:bold;height:24px;padding:1px 4px;cursor:pointer;box-sizing:border-box;display:inline-flex;align-items:center;gap:2px;"><span>2</span>${DOM_HUD_SVGS.weap2}</button>
+          <button class="doom-weap-btn" data-weap="3" title="3: Plasma Rifle" style="background-color:#1f2630;border:1px solid #475569;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;font-weight:bold;height:24px;padding:1px 4px;cursor:pointer;box-sizing:border-box;display:inline-flex;align-items:center;gap:2px;"><span>3</span>${DOM_HUD_SVGS.weap3}</button>
         </div>
-        <div class="doom-hud-cell" style="min-width:42px;text-align:center;background-color:#0b0f15;border-top:1px solid #040608;border-left:1px solid #040608;border-right:1px solid #4a5568;border-bottom:1px solid #4a5568;padding:2px 2px 1px 2px;box-sizing:border-box;flex-shrink:0;">
-          <div id="doom-hud-key" style="font-size:9px;font-weight:bold;color:#64748b;line-height:1.5;">--</div>
-          <div style="font-size:7px;color:#94a3b8;font-family:DejaVu Sans,sans-serif;font-weight:bold;letter-spacing:0.6px;">KEY</div>
+        <div class="doom-hud-cell" style="min-width:52px;text-align:center;background-color:#0b0f15;border-top:1px solid #040608;border-left:1px solid #040608;border-right:1px solid #4a5568;border-bottom:1px solid #4a5568;padding:2px 3px 1px 3px;box-sizing:border-box;flex-shrink:0;">
+          <div id="doom-hud-key" style="line-height:1.2;">${renderDomKeyBadgesHtml(0)}</div>
+          <div style="font-size:7px;color:#94a3b8;font-family:DejaVu Sans,sans-serif;font-weight:bold;letter-spacing:0.6px;">ACCESS</div>
         </div>
         <div class="doom-hud-cell" style="min-width:48px;text-align:center;background-color:#0b0f15;border-top:1px solid #040608;border-left:1px solid #040608;border-right:1px solid #4a5568;border-bottom:1px solid #4a5568;padding:2px 2px 1px 2px;box-sizing:border-box;flex-shrink:0;">
           <div id="doom-hud-kills" style="font-size:11px;font-weight:bold;color:#f87171;line-height:1.25;">0/8</div>
@@ -989,14 +1056,16 @@ export function renderDoomHtml(): string {
       <!-- Desktop Key Hint & Compact Control Strip -->
       <div id="doom-bottom-strip" style="flex:0 0 24px;background-color:#ece9d8;border-top:1px solid #aca899;padding:1px 6px;display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:8.5px;color:#334155;box-sizing:border-box;overflow:hidden;">
         <div id="doom-desktop-pads" style="display:flex;align-items:center;gap:2px;flex-shrink:0;">
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.TurnLeft}" style="${padBtnCss}">&#9664;</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.Forward}" style="${padBtnCss}">&#9650;</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.Back}" style="${padBtnCss}">&#9660;</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.TurnRight}" style="${padBtnCss}">&#9654;</button>
+          <button class="doom-pad-btn" data-bit="${DoomInputBit.StrafeLeft}" title="Strafe Left [A]" style="${padBtnCss}">A</button>
+          <button class="doom-pad-btn" data-bit="${DoomInputBit.Forward}" title="Forward [W]" style="${padBtnCss}">&#9650;</button>
+          <button class="doom-pad-btn" data-bit="${DoomInputBit.Back}" title="Back [S]" style="${padBtnCss}">&#9660;</button>
+          <button class="doom-pad-btn" data-bit="${DoomInputBit.StrafeRight}" title="Strafe Right [D]" style="${padBtnCss}">D</button>
+          <button class="doom-pad-btn" data-bit="${DoomInputBit.TurnLeft}" title="Turn Left [←]" style="${padBtnCss}">&#8634;</button>
+          <button class="doom-pad-btn" data-bit="${DoomInputBit.TurnRight}" title="Turn Right [→]" style="${padBtnCss}">&#8635;</button>
           <button class="doom-pad-btn" data-bit="${DoomInputBit.Fire}" style="${padBtnCss}color:#b91c1c;">FIRE</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.Use}" style="${padBtnCss}color:#003c74;">USE [E]</button>
+          <button class="doom-pad-btn" data-bit="${DoomInputBit.Use}" style="${padBtnCss}color:#003c74;">USE</button>
         </div>
-        <span id="doom-key-hint" style="white-space:nowrap;flex:1;text-align:center;min-width:0;overflow:hidden;text-overflow:ellipsis;">WASD &#8226; Mouse &#8226; Space/LMB: Fire &#8226; E/RMB: Use/Secrets &#8226; H: Story</span>
+        <span id="doom-key-hint" style="white-space:nowrap;flex:1;text-align:center;min-width:0;overflow:hidden;text-overflow:ellipsis;">WASD &#8226; &#8592;/&#8594;/Drag &#8226; Space &#8226; E</span>
         <span id="doom-hud-fps" style="min-width:44px;margin-right:10px;flex-shrink:0;text-align:right;font-family:DejaVu Sans Mono,monospace;font-variant-numeric:tabular-nums;">30 FPS</span>
       </div>
     </div>

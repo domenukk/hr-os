@@ -230,110 +230,161 @@ export function bindBrowserMenubarDropdown(ctx: BrowserMenubarContext): () => vo
     if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
       document.getElementById('browser-menubar-dropdown')?.remove();
     }
+    activeMenuLabel = '';
+    menuTriggers.forEach(tr => syncTriggerAppearance(tr, false));
   };
 
-  ctx.body.querySelectorAll(".xp-menubar span[style*='cursor:pointer']").forEach(menuItem => {
-    (menuItem as HTMLElement).onclick = e => {
-      e.stopPropagation();
-      cleanupDropdown();
-      const label = (menuItem.textContent || '').trim().toLowerCase();
-      const rect = (menuItem as HTMLElement).getBoundingClientRect();
-      const drop = document.createElement('div');
-      drop.id = 'browser-menubar-dropdown';
-      drop.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.bottom + 1}px;min-width:170px;background-color:#ffffff;border:1px solid #7f9db9;z-index:1000001;font-family:'DejaVu Sans',sans-serif;font-size:11px;padding:2px;user-select:none;color:#000000;`;
-      const curZoom = ctx.getZoomPct();
-      const resetZoomText =
-        curZoom === DEFAULT_ZOOM_PCT
-          ? 'Reset Zoom (100%, Ctrl+0)'
-          : `Reset Zoom (100%, Ctrl+0) · ${formatZoomPct(curZoom)}`;
-      const toggleViewportDarkSurface = (): void => {
-        if (!ctx.viewSurface) return;
-        const isDark = ctx.viewSurface.getAttribute('data-dark-surface') === '1';
-        ctx.viewSurface.setAttribute('data-dark-surface', isDark ? '0' : '1');
-        ctx.viewSurface.style.backgroundColor = isDark ? '#ffffff' : '#0f172a';
-        ctx.viewSurface.style.color = isDark ? '#202122' : '#e2e8f0';
+  let activeMenuLabel = '';
+  const menuTriggers: HTMLElement[] = [];
+  const syncTriggerAppearance = (trigger: HTMLElement, highlighted: boolean): void => {
+    const isOpen = trigger === openTriggerEl && activeMenuLabel !== '';
+    trigger.classList.toggle('menu-open', isOpen);
+    if (highlighted || isOpen) {
+      applySolidSurface(trigger, '#316ac5');
+      trigger.style.color = '#ffffff';
+    } else {
+      trigger.style.backgroundImage = '';
+      trigger.style.backgroundColor = 'transparent';
+      trigger.style.color = '#000000';
+    }
+  };
+  let openTriggerEl: HTMLElement | null = null;
+
+  const openMenuForTrigger = (triggerEl: HTMLElement): void => {
+    const label = (triggerEl.textContent || '').trim().toLowerCase();
+    cleanupDropdown();
+    activeMenuLabel = label;
+    openTriggerEl = triggerEl;
+    syncTriggerAppearance(triggerEl, true);
+    const rect = triggerEl.getBoundingClientRect();
+    const drop = document.createElement('div');
+    drop.id = 'browser-menubar-dropdown';
+    drop.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.bottom + 1}px;min-width:176px;background-color:#ffffff;border:1px solid #7f9db9;border-right:2px solid #415c80;border-bottom:2px solid #415c80;z-index:1000001;font-family:'DejaVu Sans',sans-serif;font-size:11px;padding:2px;user-select:none;color:#000000;`;
+    applySolidSurface(drop, '#ffffff');
+    const curZoom = ctx.getZoomPct();
+    const resetZoomText =
+      curZoom === DEFAULT_ZOOM_PCT
+        ? 'Reset Zoom (100%, Ctrl+0)'
+        : `Reset Zoom (100%, Ctrl+0) · ${formatZoomPct(curZoom)}`;
+    const toggleViewportDarkSurface = (): void => {
+      if (!ctx.viewSurface) return;
+      const isDark = ctx.viewSurface.getAttribute('data-dark-surface') === '1';
+      ctx.viewSurface.setAttribute('data-dark-surface', isDark ? '0' : '1');
+      ctx.viewSurface.style.backgroundColor = isDark ? '#ffffff' : '#0f172a';
+      ctx.viewSurface.style.color = isDark ? '#202122' : '#e2e8f0';
+    };
+    const menuDefs: Record<string, Array<{ text: string; run: () => void }>> = {
+      file: [
+        { text: 'New Tab (Ctrl+T)', run: () => ctx.openNewBrowserTab(BROWSER_URLS.DEFAULT_HOME, 'Start Page') },
+        { text: 'Close Active Tab (Ctrl+W)', run: () => ctx.closeTabById(ctx.getActiveTabId()) },
+        { text: 'Refresh Current Page (F5)', run: ctx.reloadActiveTab },
+        {
+          text: 'Save Page to ExFAT...',
+          run: () => {
+            EXFAT_SERVICE.writeFile('/mnt/exfat/saved_page.html', ctx.viewSurface?.innerHTML || '');
+            if (ctx.statusText) ctx.statusText.textContent = 'Saved page to C:\\saved_page.html';
+          },
+        },
+      ],
+      edit: [
+        { text: 'Find on This Page (Ctrl+F)', run: () => ctx.toggleFindBar() },
+        {
+          text: 'Copy Current URL (Ctrl+C)',
+          run: () => {
+            const curUrl = ctx.getCurrentNavUrl();
+            if (typeof window !== 'undefined') window.__hros_clipboard = curUrl;
+            if (ctx.statusText) ctx.statusText.textContent = `Copied URL: ${curUrl}`;
+          },
+        },
+        { text: 'Focus Address Bar (Ctrl+L)', run: ctx.focusOmniboxSelectAll },
+      ],
+      view: [
+        { text: 'W3C Acid2 Standards Test', run: () => ctx.navigateTo(BROWSER_URLS.ACID2) },
+        { text: 'Zoom In (Ctrl++)', run: () => ctx.stepZoom(1) },
+        { text: 'Zoom Out (Ctrl+-)', run: () => ctx.stepZoom(-1) },
+        { text: resetZoomText, run: () => ctx.resetZoom() },
+        { text: 'Toggle Light / Dark Theme', run: toggleViewportDarkSurface },
+      ],
+      favorites: [
+        { text: '★ Bookmark Current Page...', run: () => ctx.starBtn?.click() },
+        ...loadPersistedBookmarks().map(b => ({ text: b.title, run: () => ctx.navigateTo(b.url) })),
+      ],
+      tools: [
+        { text: 'Developer Tools Hub', run: () => ctx.navigateTo('http://10.0.2.2:18080/tools.html') },
+        { text: 'Async Fetch & XHR Suite', run: () => ctx.navigateTo('http://10.0.2.2:18080/test_async_fetch.html') },
+      ],
+      help: [
+        { text: 'HR-OS Cluster Control Center', run: () => ctx.navigateTo('http://10.0.2.2:18080/test_dashboard.html') },
+        {
+          text: 'About CosmoBrowse 6.0',
+          run: () => {
+            if (ctx.statusText) ctx.statusText.textContent = 'CosmoBrowse 6.0 — Powered by Servo WebEngine & Stylo CSS';
+          },
+        },
+      ],
+    };
+    const items = menuDefs[label] || menuDefs.file;
+    items.forEach(it => {
+      const row = document.createElement('div');
+      row.className = 'xp-menu-dropdown-row';
+      row.style.cssText = 'padding:4px 12px;cursor:pointer;color:#000000;background-color:#ffffff;';
+      applySolidSurface(row, '#ffffff');
+      row.textContent = it.text;
+      row.onmouseenter = () => {
+        applySolidSurface(row, '#316ac5');
+        row.style.color = '#ffffff';
       };
-      const menuDefs: Record<string, Array<{ text: string; run: () => void }>> = {
-        file: [
-          { text: 'New Tab (Ctrl+T)', run: () => ctx.openNewBrowserTab(BROWSER_URLS.DEFAULT_HOME, 'Start Page') },
-          { text: 'Close Active Tab (Ctrl+W)', run: () => ctx.closeTabById(ctx.getActiveTabId()) },
-          { text: 'Refresh Current Page (F5)', run: ctx.reloadActiveTab },
-          {
-            text: 'Save Page to ExFAT...',
-            run: () => {
-              EXFAT_SERVICE.writeFile('/mnt/exfat/saved_page.html', ctx.viewSurface?.innerHTML || '');
-              if (ctx.statusText) ctx.statusText.textContent = 'Saved page to C:\\saved_page.html';
-            },
-          },
-        ],
-        edit: [
-          { text: 'Find on This Page (Ctrl+F)', run: () => ctx.toggleFindBar() },
-          {
-            text: 'Copy Current URL (Ctrl+C)',
-            run: () => {
-              const curUrl = ctx.getCurrentNavUrl();
-              if (typeof window !== 'undefined') window.__hros_clipboard = curUrl;
-              if (ctx.statusText) ctx.statusText.textContent = `Copied URL: ${curUrl}`;
-            },
-          },
-          { text: 'Focus Address Bar (Ctrl+L)', run: ctx.focusOmniboxSelectAll },
-        ],
-        view: [
-          { text: 'W3C Acid2 Standards Test', run: () => ctx.navigateTo(BROWSER_URLS.ACID2) },
-          { text: 'Zoom In (Ctrl++)', run: () => ctx.stepZoom(1) },
-          { text: 'Zoom Out (Ctrl+-)', run: () => ctx.stepZoom(-1) },
-          { text: resetZoomText, run: () => ctx.resetZoom() },
-          { text: 'Toggle Light / Dark Theme', run: toggleViewportDarkSurface },
-        ],
-        favorites: [
-          { text: '★ Bookmark Current Page...', run: () => ctx.starBtn?.click() },
-          ...loadPersistedBookmarks().map(b => ({ text: b.title, run: () => ctx.navigateTo(b.url) })),
-        ],
-        tools: [
-          { text: 'Developer Tools Hub', run: () => ctx.navigateTo('http://10.0.2.2:18080/tools.html') },
-          { text: 'Async Fetch & XHR Suite', run: () => ctx.navigateTo('http://10.0.2.2:18080/test_async_fetch.html') },
-        ],
-        help: [
-          { text: 'HR-OS Cluster Control Center', run: () => ctx.navigateTo('http://10.0.2.2:18080/test_dashboard.html') },
-          {
-            text: 'About CosmoBrowse 6.0',
-            run: () => {
-              if (ctx.statusText) ctx.statusText.textContent = 'CosmoBrowse 6.0 — Powered by Servo WebEngine & Stylo CSS';
-            },
-          },
-        ],
+      row.onmouseleave = () => {
+        applySolidSurface(row, '#ffffff');
+        row.style.color = '#000000';
       };
-      const items = menuDefs[label] || menuDefs.file;
-      items.forEach(it => {
-        const row = document.createElement('div');
-        row.style.cssText = 'padding:4px 12px;cursor:pointer;color:#000000;';
-        row.textContent = it.text;
-        row.onmouseenter = () => {
-          row.style.backgroundColor = '#316ac5';
-          row.style.color = '#ffffff';
-        };
-        row.onmouseleave = () => {
-          row.style.backgroundColor = 'transparent';
-          row.style.color = '#000000';
-        };
-        row.onclick = ev => {
-          ev.stopPropagation();
-          cleanupDropdown();
-          it.run();
-        };
-        drop.appendChild(row);
-      });
-      document.body.appendChild(drop);
-      const dismiss = () => {
+      row.onclick = ev => {
+        ev.stopPropagation();
+        openTriggerEl = null;
         cleanupDropdown();
+        it.run();
       };
-      activeDismiss = dismiss;
-      pendingTimer = setTimeout(() => {
-        pendingTimer = null;
-        if (activeDismiss === dismiss && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-          document.addEventListener('click', dismiss);
-        }
-      }, 0);
+      drop.appendChild(row);
+    });
+    document.body.appendChild(drop);
+    const dismiss = () => {
+      openTriggerEl = null;
+      cleanupDropdown();
+    };
+    activeDismiss = dismiss;
+    pendingTimer = setTimeout(() => {
+      pendingTimer = null;
+      if (activeDismiss === dismiss && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('click', dismiss);
+      }
+    }, 0);
+  };
+
+  ctx.body.querySelectorAll(".xp-menubar .xp-menu-item, .xp-menubar span[style*='cursor']").forEach(menuItem => {
+    const trigger = menuItem as HTMLElement;
+    trigger.classList.add('xp-menu-item');
+    menuTriggers.push(trigger);
+    trigger.style.padding = '1px 5px';
+    trigger.onmouseenter = () => {
+      if (activeMenuLabel && openTriggerEl !== trigger) {
+        openMenuForTrigger(trigger);
+      } else {
+        syncTriggerAppearance(trigger, true);
+      }
+    };
+    trigger.onmouseleave = () => {
+      syncTriggerAppearance(trigger, false);
+    };
+    trigger.onclick = e => {
+      e.stopPropagation();
+      const label = (trigger.textContent || '').trim().toLowerCase();
+      if (activeMenuLabel === label && openTriggerEl === trigger) {
+        openTriggerEl = null;
+        cleanupDropdown();
+        syncTriggerAppearance(trigger, true);
+        return;
+      }
+      openMenuForTrigger(trigger);
     };
   });
 
@@ -361,6 +412,8 @@ export function bindBrowserFavoritesAndHistory(deps: BrowserFavoritesAndHistoryD
     applySolidSurface(favoritesBar, '#eef4fc');
     const pinBtn = favoritesBar.querySelector('#fav-bar-pin') as HTMLElement | null;
     if (pinBtn) {
+      pinBtn.onmouseenter = () => { applySolidSurface(pinBtn, '#dbeafe'); pinBtn.style.borderColor = '#316ac5'; };
+      pinBtn.onmouseleave = () => { applySolidSurface(pinBtn, '#ece9d8'); pinBtn.style.borderColor = '#7f9db9'; };
       pinBtn.onclick = () => {
         const sess = deps.getActiveSession();
         const res = togglePersistedBookmark(sess.currentUrl, sess.title);
@@ -374,16 +427,28 @@ export function bindBrowserFavoritesAndHistory(deps: BrowserFavoritesAndHistoryD
       };
     }
     const closeFav = favoritesBar.querySelector('#fav-bar-close') as HTMLElement | null;
-    if (closeFav) closeFav.onclick = () => { favoritesBar.style.display = 'none'; };
+    if (closeFav) {
+      closeFav.onmouseenter = () => { applySolidSurface(closeFav, '#fee2e2'); closeFav.style.borderColor = '#dc2626'; closeFav.style.color = '#b91c1c'; };
+      closeFav.onmouseleave = () => { applySolidSurface(closeFav, '#ece9d8'); closeFav.style.borderColor = '#7f9db9'; closeFav.style.color = '#334155'; };
+      closeFav.onclick = () => { favoritesBar.style.display = 'none'; };
+    }
     favoritesBar.querySelectorAll('.fav-bar-open').forEach(el => {
-      (el as HTMLElement).onclick = () => {
-        const u = el.getAttribute('data-url');
+      const btn = el as HTMLElement;
+      const chip = btn.parentElement as HTMLElement | null;
+      const restBg = chip?.getAttribute('data-solid-hex') || '#ffffff';
+      btn.onmouseenter = () => { if (chip) { applySolidSurface(chip, '#dbeafe'); chip.style.borderColor = '#316ac5'; } };
+      btn.onmouseleave = () => { if (chip) { applySolidSurface(chip, restBg); chip.style.borderColor = '#919b9c'; } };
+      btn.onclick = () => {
+        const u = btn.getAttribute('data-url');
         if (u) deps.navigateTo(u);
       };
     });
     favoritesBar.querySelectorAll('.fav-bar-del').forEach(el => {
-      (el as HTMLElement).onclick = () => {
-        const u = el.getAttribute('data-url');
+      const btn = el as HTMLElement;
+      btn.onmouseenter = () => { applySolidSurface(btn, '#fee2e2'); btn.style.color = '#b91c1c'; };
+      btn.onmouseleave = () => { btn.style.backgroundImage = ''; btn.style.backgroundColor = 'transparent'; btn.style.color = '#64748b'; };
+      btn.onclick = () => {
+        const u = btn.getAttribute('data-url');
         if (u) {
           togglePersistedBookmark(u, u);
           deps.updateStarIcon(deps.getCurrentNavUrl());
@@ -437,9 +502,10 @@ export function bindBrowserFavoritesAndHistory(deps: BrowserFavoritesAndHistoryD
       items.forEach(it => {
         const row = document.createElement('div');
         row.style.cssText = 'padding:3px 7px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;color:#0f172a;white-space:nowrap;overflow:hidden;';
-        row.innerHTML = `<span style="font-weight:bold;overflow:hidden;text-overflow:ellipsis;">${escapeBrowserHtml(it.title)}</span><span style="color:#64748b;font-size:10px;overflow:hidden;text-overflow:ellipsis;">${escapeBrowserHtml(it.url)}</span>`;
-        row.onmouseenter = () => { applySolidSurface(row, '#316ac5'); row.style.color = '#ffffff'; };
-        row.onmouseleave = () => { applySolidSurface(row, '#ffffff'); row.style.color = '#0f172a'; };
+        row.innerHTML = `<span style="font-weight:bold;overflow:hidden;text-overflow:ellipsis;">${escapeBrowserHtml(it.title)}</span><span class="bnav-hist-url" style="color:#64748b;font-size:10px;overflow:hidden;text-overflow:ellipsis;">${escapeBrowserHtml(it.url)}</span>`;
+        const urlSpan = row.querySelector('.bnav-hist-url') as HTMLElement | null;
+        row.onmouseenter = () => { applySolidSurface(row, '#316ac5'); row.style.color = '#ffffff'; if (urlSpan) urlSpan.style.color = '#dbeafe'; };
+        row.onmouseleave = () => { applySolidSurface(row, '#ffffff'); row.style.color = '#0f172a'; if (urlSpan) urlSpan.style.color = '#64748b'; };
         row.onclick = () => { pop.remove(); deps.navigateTo(it.url); };
         pop.appendChild(row);
       });

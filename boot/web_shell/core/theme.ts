@@ -201,6 +201,14 @@ export function isCobaltThemeId(chromeId: ThemeChromeId | string): boolean {
   return chromeId.startsWith('cobalt-');
 }
 
+function lightenHex(hex: string, delta: number): string {
+  const s = hex.trim().replace(/^#/, '');
+  if (s.length !== 6) return hex;
+  const ch = (i: number) => Math.max(0, Math.min(255, (parseInt(s.slice(i, i + 2), 16) || 0) + delta));
+  const hx = (v: number) => v.toString(16).padStart(2, '0');
+  return `#${hx(ch(0))}${hx(ch(2))}${hx(ch(4))}`;
+}
+
 export function applyWindowChromeSurfaces(
   frameEl: HTMLElement | null | undefined,
   isWinActive: boolean,
@@ -225,19 +233,25 @@ export function applyWindowChromeSurfaces(
       applySolidSurface(headerEl, isWinActive ? palette.activeWindowHeader : palette.inactiveWindowHeader);
     }
     const stdBtnBg = isWinActive ? palette.activeBtnBg : palette.inactiveBtnBg;
+    const stdBtnHover = lightenHex(stdBtnBg, 24);
     const closeBtnBg = isWinActive ? palette.activeCloseBg : palette.inactiveCloseBg;
+    const closeBtnHover = lightenHex(closeBtnBg, 24);
     const btnBorder = isWinActive ? '#ffffff' : '#dce6fa';
     for (const sel of ['.win-btn-min', '.win-btn-max', '.win-btn-help']) {
       const btn = frameEl.querySelector(sel) as HTMLElement | null;
       if (btn) {
         applySolidSurface(btn, stdBtnBg);
         if (hasInlineStyle(btn)) btn.style.borderColor = btnBorder;
+        btn.onmouseenter = () => applySolidSurface(btn, stdBtnHover);
+        btn.onmouseleave = () => applySolidSurface(btn, stdBtnBg);
       }
     }
     const closeBtn = frameEl.querySelector('.win-btn-close') as HTMLElement | null;
     if (closeBtn) {
       applySolidSurface(closeBtn, closeBtnBg);
       if (hasInlineStyle(closeBtn)) closeBtn.style.borderColor = btnBorder;
+      closeBtn.onmouseenter = () => applySolidSurface(closeBtn, closeBtnHover);
+      closeBtn.onmouseleave = () => applySolidSurface(closeBtn, closeBtnBg);
     }
   }
 }
@@ -433,6 +447,9 @@ export class ThemeManager {
           }
         }
         applySolidSurface(startBtn, palette.startButton);
+        const startHoverBg = lightenHex(palette.startButton, 20);
+        startBtn.onmouseenter = () => applySolidSurface(startBtn, startHoverBg);
+        startBtn.onmouseleave = () => applySolidSurface(startBtn, palette.startButton);
       }
 
       const trayEl = document.getElementById('taskbar-system-tray');
@@ -444,7 +461,18 @@ export class ThemeManager {
     const isClassicTab = resolvedChromeId === 'classic-bevel' || resolvedChromeId === 'classic-slate';
     const tabTextColor = isClassicTab ? '#000000' : '#ffffff';
     const applyTabTheme = (tabEl: HTMLElement, isTabActive: boolean): void => {
-      applySolidSurface(tabEl, isTabActive ? palette.activeTab : palette.inactiveTab);
+      const restTabBg = isTabActive ? palette.activeTab : palette.inactiveTab;
+      applySolidSurface(tabEl, restTabBg);
+      tabEl.onmouseenter = () => {
+        const curPal = getActiveThemeChromePalette();
+        const curAct = Boolean(tabEl.classList?.contains('active') && !tabEl.classList?.contains('minimized'));
+        applySolidSurface(tabEl, lightenHex(curAct ? curPal.activeTab : curPal.inactiveTab, 18));
+      };
+      tabEl.onmouseleave = () => {
+        const curPal = getActiveThemeChromePalette();
+        const curAct = Boolean(tabEl.classList?.contains('active') && !tabEl.classList?.contains('minimized'));
+        applySolidSurface(tabEl, curAct ? curPal.activeTab : curPal.inactiveTab);
+      };
       if (hasInlineStyle(tabEl)) {
         tabEl.style.color = tabTextColor;
         if (isClassicTab) {

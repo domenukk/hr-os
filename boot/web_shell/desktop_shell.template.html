@@ -383,6 +383,12 @@
   .start-menu-item:hover {
     background-color: #316ac5;
     isolation: isolate; }
+  .start-menu-item:hover .start-menu-item-title {
+    color: #ffffff;
+  }
+  .start-menu-item:hover .start-menu-item-sub {
+    color: #e2e8f0;
+  }
   .start-menu-item-icon {
     width: 28px;
     height: 28px;
@@ -474,12 +480,44 @@
   .window-title-icon {
     width: 16px;
     height: 16px;
-    border-radius: 0;
+    border-radius: 2px;
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
     cursor: pointer;
+  }
+  .window-title-icon:hover {
+    outline: 1px solid #93c5fd;
+  }
+  .tray-icon {
+    border: 1px solid transparent;
+    border-radius: 2px;
+    box-sizing: border-box;
+  }
+  .tray-icon:hover {
+    border-color: #93c5fd;
+    background-color: #2563eb;
+    isolation: isolate;
+  }
+  #taskbar-clock:hover {
+    text-decoration: underline;
+  }
+  .start-footer-btn {
+    padding: 2px 5px;
+    border: 1px solid transparent;
+    border-radius: 3px;
+  }
+  .start-footer-btn:hover {
+    border-color: #bfdbfe;
+    background-color: #2563eb;
+    isolation: isolate;
+  }
+  #xp-balloon-close-btn:hover {
+    background-color: #e04328;
+    border-color: #991b1b;
+    color: #ffffff;
+    isolation: isolate;
   }
   .window-title-icon svg {
     width: 16px;
@@ -576,18 +614,45 @@
   .browser-header-left { display: flex; align-items: center; gap: 8px; flex: 1; overflow: hidden; height: 100%; }
   .browser-tab-strip { display: flex; align-items: flex-end; gap: 2px; height: 23px; max-height: 23px; flex-shrink: 0; overflow-x: auto; padding-top: 2px; }
   .b-tab { display: flex; align-items: center; gap: 5px; background-color: #ece9d8; color: #333333; border: 1px solid #919b9c; border-bottom: none; padding: 2px 8px; font-size: 11px; cursor: pointer; height: 20px; max-width: 140px; white-space: nowrap; isolation: isolate; }
-  .b-tab.active { background-color: #ffffff; color: #000000; border-color: #7f9db9; border-top: 2px solid #e68a00; font-weight: bold; isolation: isolate; }
+  .b-tab:not(.active):hover { background-color: #f7f5ed; color: #000000; border-color: #7f9db9; border-top: 2px solid #93c5fd; isolation: isolate; }
+  .b-tab.active { background-color: #ffffff; color: #000000; border-color: #7f9db9; border-top: 2px solid #e68a00; font-weight: bold; height: 21px; isolation: isolate; }
   .b-tab-favicon { display: flex; align-items: center; }
   .b-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .b-tab-close { background: none; border: none; color: #666666; cursor: pointer; font-size: 10px; padding: 0 2px; }
-  .b-tab-close:hover { background: rgba(239, 68, 68, 0.2); color: #ef4444; }
-  .b-tab-plus { background-color: #ece9d8; border: 1px solid #919b9c; color: #333333; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; font-size: 12px; cursor: pointer; isolation: isolate; }
-  .b-tab-plus:hover { background-color: #ffffff; color: #000000; isolation: isolate; }
+  .b-tab-close { background: none; border: none; color: #666666; cursor: pointer; font-size: 10px; padding: 0 2px; border-radius: 2px; }
+  .b-tab-close:hover { background-color: #fee2e2; color: #b91c1c; isolation: isolate; }
+  .b-tab-plus { background-color: #ece9d8; border: 1px solid #919b9c; border-bottom: none; color: #333333; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: bold; cursor: pointer; isolation: isolate; }
+  .b-tab-plus:hover { background-color: #ffffff; border-color: #316ac5; color: #003399; isolation: isolate; }
+  .xp-menu-item, .xp-menubar [data-ed-menu], .calc-menu-item, .paint-menubar > .paint-menu-item { padding: 1px 5px; border-radius: 1px; }
+  .xp-menu-item:hover, .xp-menubar .menu-open, .xp-menubar [data-ed-menu]:hover, .calc-menu-item:hover, .paint-menubar > .paint-menu-item:hover, .paint-menubar > .paint-menu-item.menu-open { background-color: #316ac5; color: #ffffff; isolation: isolate; }
+  .xp-menu-item:hover u, .xp-menubar .menu-open u, .xp-menubar [data-ed-menu]:hover u { color: #ffffff; }
+  .tb-btn { border: 1px solid transparent; box-sizing: border-box; }
+  .tb-btn:hover { background-color: #f8f6ee; border-color: #7f9db9; isolation: isolate; }
+  .tb-btn:active { background-color: #dbeafe; border-color: #316ac5; isolation: isolate; }
+  #bnav-go { background-color: #ece9d8; border: 1px solid #aca899; color: #000000; isolation: isolate; }
+  #bnav-go:hover { background-color: #eef4fc; border-color: #316ac5; color: #003399; isolation: isolate; }
+  #bnav-history-btn { background-color: #c1d2ee; border: 1px solid #7f9db9; color: #1e395b; isolation: isolate; }
+  #bnav-history-btn:hover { background-color: #316ac5; border-color: #003c74; color: #ffffff; isolation: isolate; }
+  #bnav-bookmark-star:hover { background-color: #fef3c7; border-radius: 2px; color: #b45309; }
+  #browser-zoom-pill { background-color: #eef4fc; color: #1e3a8a; border: 1px solid transparent; isolation: isolate; }
+  #browser-zoom-pill:hover { background-color: #dbeafe; border-color: #316ac5; color: #003399; isolation: isolate; }
+  #bnav-cookies-btn:hover { color: #003399; text-decoration: underline; }
+  #browser-find-prev, #browser-find-next, #browser-find-close { background-color: #ece9d8; border: 1px solid #7f9db9; color: #334155; isolation: isolate; }
+  #browser-find-prev:hover, #browser-find-next:hover, #browser-find-close:hover { background-color: #dbeafe; border-color: #316ac5; color: #0f2b5b; isolation: isolate; }
+  #browser-find-web { background-color: #dbeafe; border: 1px solid #5b7ea8; color: #0f2b5b; isolation: isolate; }
+  #browser-find-web:hover { background-color: #316ac5; border-color: #003c74; color: #ffffff; isolation: isolate; }
+  #fav-bar-pin, #fav-bar-close { background-color: #ece9d8; border: 1px solid #7f9db9; isolation: isolate; }
+  #fav-bar-pin:hover, #fav-bar-close:hover { background-color: #dbeafe; border-color: #316ac5; color: #003399; isolation: isolate; }
+  .fav-bar-open:hover { background-color: #dbeafe; color: #003399; isolation: isolate; }
+  .fav-bar-del:hover { background-color: #fee2e2; color: #b91c1c; isolation: isolate; }
+  .net-err-nav-btn { background-color: #ece9d8; border: 1px solid #7f9db9; color: #0f172a; isolation: isolate; }
+  .net-err-nav-btn:hover { background-color: #dbeafe; border-color: #316ac5; color: #003399; isolation: isolate; }
+  .net-err-reload:hover { color: #1d4ed8; background-color: #eff6ff; }
   .compact-unified-toolbar { display: flex; align-items: center; gap: 4px; padding: 2px 4px; background-color: #ece9d8; border-bottom: 1px solid #d4d0c8; isolation: isolate; }
   .browser-nav-group { display: flex; gap: 3px; }
   .b-btn { background-color: #ece9d8; border: 1px solid #aca899; color: #000000; padding: 2px 6px; font-size: 11px; cursor: pointer; display: flex; align-items: center; justify-content: center; isolation: isolate; }
-  .b-btn:hover { background-color: #f8f6ee; color: #000000; isolation: isolate; }
+  .b-btn:hover { background-color: #f8f6ee; border-color: #7f9db9; color: #000000; isolation: isolate; }
   .b-btn-go { background-color: #ece9d8; border: 1px solid #aca899; color: #000000; font-weight: bold; padding: 2px 8px; isolation: isolate; }
+  .b-btn-go:hover { background-color: #eef4fc; border-color: #316ac5; color: #003399; isolation: isolate; }
   .browser-omnibox-wrapper { flex: 0 0 25px; height: 25px; max-height: 25px; display: flex; align-items: center; gap: 5px; background-color: #ece9d8; border-bottom: 1px solid #d4d0c8; padding: 2px 6px 2px 4px; isolation: isolate; }
   .browser-omnibox { flex: 1; background: transparent; border: none; color: #000000; font-family: DejaVu Sans, sans-serif; font-size: 11px; outline: none; }
   .browser-compact-bookmarks { display: flex; align-items: center; gap: 4px; }
@@ -609,6 +674,7 @@
   .explorer-content-pane { flex: 1; overflow-y: auto; padding: 10px; background-color: #ffffff; isolation: isolate; }
   .file-grid { display: flex; flex-wrap: wrap; gap: 8px; }
   .file-card { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 2px 4px; border-radius: 0; cursor: pointer; text-align: center; border: 1px solid transparent; }
+  .file-card:not(.selected):hover { background-color: #eef4fc; border-color: #93c5fd; isolation: isolate; }
   .file-card.selected { background: rgba(2, 132, 199, 0.18); border-color: #0284c7; }
   .file-icon { font-size: 24px; }
   .file-name { font-size: 10px; color: #000000; word-break: break-all; max-width: 116px; }
@@ -627,6 +693,7 @@
   .calc-grid { display: table; flex: 1; }
   .calc-row { display: flex; gap: 4px; flex: 1; }
   .calc-btn { background-color: #ece9d8; border: 1px solid #7f9db9; color: #0000ff; font-size: 10.5px; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; isolation: isolate; }
+  .calc-btn:hover { background-color: #eef4fc; border-color: #316ac5; isolation: isolate; }
   .calc-btn.op { color: #cc0000; }
   .calc-btn.equals { color: #cc0000; font-weight: bold; }
   .taskmgr-container { height: 100%; display: flex; flex-direction: column; background-color: #ece9d8; color: #000000; isolation: isolate; }
@@ -639,9 +706,11 @@
   .tm-table { width: 100%; border-collapse: collapse; font-size: 11px; }
   .tm-table th { padding: 3px 5px; border-bottom: 1px solid #7f9db9; color: #333333; }
   .tm-table td { padding: 3px 5px; border-bottom: 1px solid #e0dfdb; }
+  .tm-table tbody tr:hover td { background-color: #eef4fc; }
   .editor-container { display: flex; flex-direction: column; height: 100%; background-color: #ece9d8; isolation: isolate; }
   .editor-toolbar { background-color: #ece9d8; border-bottom: 1px solid #d4d0c8; padding: 4px 8px; display: flex; align-items: center; gap: 6px; isolation: isolate; }
   .ed-btn { background-color: #ece9d8; border: 1px solid #7f9db9; color: #000000; padding: 2px 8px; font-size: 11px; cursor: pointer; isolation: isolate; }
+  .ed-btn:hover, .paint-tool-btn:hover { background-color: #eef4fc; border-color: #316ac5; isolation: isolate; }
   .editor-main-area { display: flex; flex: 1; overflow: hidden; }
   .editor-textarea { flex: 1; background-color: #ffffff; border: none; color: #0f172a; font-family: 'DejaVu Sans Mono', monospace; font-size: 12px; padding: 10px; resize: none; outline: none; line-height: 1.5; isolation: isolate; }
   @keyframes radar-sweep { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
