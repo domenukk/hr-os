@@ -213,7 +213,8 @@ export interface BrowserMenubarContext {
 }
 
 export function bindBrowserMenubarDropdown(ctx: BrowserMenubarContext): () => void {
-  let activeDismiss: (() => void) | null = null;
+  let activeDismiss: ((ev: Event) => void) | null = null;
+  let activeKeyDismiss: ((ev: KeyboardEvent) => void) | null = null;
   let pendingTimer: ReturnType<typeof setTimeout> | null = null;
 
   const cleanupDropdown = (): void => {
@@ -223,9 +224,16 @@ export function bindBrowserMenubarDropdown(ctx: BrowserMenubarContext): () => vo
     }
     if (activeDismiss) {
       if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('mousedown', activeDismiss, true);
         document.removeEventListener('click', activeDismiss);
       }
       activeDismiss = null;
+    }
+    if (activeKeyDismiss) {
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('keydown', activeKeyDismiss, true);
+      }
+      activeKeyDismiss = null;
     }
     if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
       document.getElementById('browser-menubar-dropdown')?.remove();
@@ -347,15 +355,30 @@ export function bindBrowserMenubarDropdown(ctx: BrowserMenubarContext): () => vo
       drop.appendChild(row);
     });
     document.body.appendChild(drop);
-    const dismiss = () => {
+    const dismiss = (ev: Event) => {
+      const tgt = ev?.target as HTMLElement | null;
+      if (tgt && typeof tgt.closest === 'function') {
+        if (tgt.closest('#browser-menubar-dropdown') || tgt.closest('.xp-menubar .xp-menu-item')) {
+          return;
+        }
+      }
       openTriggerEl = null;
       cleanupDropdown();
     };
+    const keyDismiss = (ke: KeyboardEvent) => {
+      if (ke.key === 'Escape' || ke.key === 'Esc') {
+        openTriggerEl = null;
+        cleanupDropdown();
+      }
+    };
     activeDismiss = dismiss;
+    activeKeyDismiss = keyDismiss;
     pendingTimer = setTimeout(() => {
       pendingTimer = null;
       if (activeDismiss === dismiss && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('mousedown', dismiss, true);
         document.addEventListener('click', dismiss);
+        document.addEventListener('keydown', keyDismiss, true);
       }
     }, 0);
   };
@@ -510,8 +533,19 @@ export function bindBrowserFavoritesAndHistory(deps: BrowserFavoritesAndHistoryD
         pop.appendChild(row);
       });
       document.body.appendChild(pop);
-      const dismiss = (): void => { pop.remove(); document.removeEventListener('click', dismiss); };
-      setTimeout(() => document.addEventListener('click', dismiss), 0);
+      const dismiss = (ev: Event): void => {
+        const tgt = ev?.target as HTMLElement | null;
+        if (tgt && typeof tgt.closest === 'function' && (tgt.closest('#bnav-history-popup') || tgt.closest('#bnav-history-btn'))) {
+          return;
+        }
+        pop.remove();
+        document.removeEventListener('mousedown', dismiss, true);
+        document.removeEventListener('click', dismiss);
+      };
+      setTimeout(() => {
+        document.addEventListener('mousedown', dismiss, true);
+        document.addEventListener('click', dismiss);
+      }, 0);
     };
   }
   return { toggleFavoritesBar };

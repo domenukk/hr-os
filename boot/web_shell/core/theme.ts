@@ -209,6 +209,20 @@ function lightenHex(hex: string, delta: number): string {
   return `#${hx(ch(0))}${hx(ch(2))}${hx(ch(4))}`;
 }
 
+export function bindTaskbarTabHover(tabEl: HTMLElement | null | undefined): void {
+  if (!tabEl) return;
+  tabEl.onmouseenter = () => {
+    const curPal = getActiveThemeChromePalette();
+    const curAct = Boolean(tabEl.classList?.contains('active') && !tabEl.classList?.contains('minimized'));
+    applySolidSurface(tabEl, lightenHex(curAct ? curPal.activeTab : curPal.inactiveTab, 18));
+  };
+  tabEl.onmouseleave = () => {
+    const curPal = getActiveThemeChromePalette();
+    const curAct = Boolean(tabEl.classList?.contains('active') && !tabEl.classList?.contains('minimized'));
+    applySolidSurface(tabEl, curAct ? curPal.activeTab : curPal.inactiveTab);
+  };
+}
+
 export function applyWindowChromeSurfaces(
   frameEl: HTMLElement | null | undefined,
   isWinActive: boolean,
@@ -463,16 +477,7 @@ export class ThemeManager {
     const applyTabTheme = (tabEl: HTMLElement, isTabActive: boolean): void => {
       const restTabBg = isTabActive ? palette.activeTab : palette.inactiveTab;
       applySolidSurface(tabEl, restTabBg);
-      tabEl.onmouseenter = () => {
-        const curPal = getActiveThemeChromePalette();
-        const curAct = Boolean(tabEl.classList?.contains('active') && !tabEl.classList?.contains('minimized'));
-        applySolidSurface(tabEl, lightenHex(curAct ? curPal.activeTab : curPal.inactiveTab, 18));
-      };
-      tabEl.onmouseleave = () => {
-        const curPal = getActiveThemeChromePalette();
-        const curAct = Boolean(tabEl.classList?.contains('active') && !tabEl.classList?.contains('minimized'));
-        applySolidSurface(tabEl, curAct ? curPal.activeTab : curPal.inactiveTab);
-      };
+      bindTaskbarTabHover(tabEl);
       if (hasInlineStyle(tabEl)) {
         tabEl.style.color = tabTextColor;
         if (isClassicTab) {

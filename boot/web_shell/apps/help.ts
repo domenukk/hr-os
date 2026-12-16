@@ -22,8 +22,8 @@ function escapeHelpHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
-const CHEVRON_RIGHT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle;flex-shrink:0;"><polyline points="6 3.5 10.5 8 6 12.5"/></svg>`;
-const CHEVRON_LEFT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><polyline points="10 3.5 5.5 8 10 12.5"/></svg>`;
+const CHEVRON_RIGHT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="#1e3a8a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle;flex-shrink:0;"><polyline points="6 3.5 10.5 8 6 12.5"/></svg>`;
+const CHEVRON_LEFT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#1e3a8a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><polyline points="10 3.5 5.5 8 10 12.5"/></svg>`;
 
 interface HelpArticle {
   id: string;

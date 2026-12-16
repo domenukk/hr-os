@@ -622,7 +622,7 @@
   .b-tab-close:hover { background-color: #fee2e2; color: #b91c1c; isolation: isolate; }
   .b-tab-plus { background-color: #ece9d8; border: 1px solid #919b9c; border-bottom: none; color: #333333; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: bold; cursor: pointer; isolation: isolate; }
   .b-tab-plus:hover { background-color: #ffffff; border-color: #316ac5; color: #003399; isolation: isolate; }
-  .xp-menu-item, .xp-menubar [data-ed-menu], .calc-menu-item, .paint-menubar > .paint-menu-item { padding: 1px 5px; border-radius: 1px; }
+  .xp-menu-item, .xp-menubar [data-ed-menu], .calc-menu-item, .paint-menubar > .paint-menu-item { padding: 1px 5px; border-radius: 1px; color: #000000; }
   .xp-menu-item:hover, .xp-menubar .menu-open, .xp-menubar [data-ed-menu]:hover, .calc-menu-item:hover, .paint-menubar > .paint-menu-item:hover, .paint-menubar > .paint-menu-item.menu-open { background-color: #316ac5; color: #ffffff; isolation: isolate; }
   .xp-menu-item:hover u, .xp-menubar .menu-open u, .xp-menubar [data-ed-menu]:hover u { color: #ffffff; }
   .tb-btn { border: 1px solid transparent; box-sizing: border-box; }
@@ -711,6 +711,12 @@
   .editor-toolbar { background-color: #ece9d8; border-bottom: 1px solid #d4d0c8; padding: 4px 8px; display: flex; align-items: center; gap: 6px; isolation: isolate; }
   .ed-btn { background-color: #ece9d8; border: 1px solid #7f9db9; color: #000000; padding: 2px 8px; font-size: 11px; cursor: pointer; isolation: isolate; }
   .ed-btn:hover, .paint-tool-btn:hover { background-color: #eef4fc; border-color: #316ac5; isolation: isolate; }
+  .doom-tb-btn, .doom-pad-desk { background-color: #f4f2e8; border-top: 1px solid #ffffff; border-left: 1px solid #ffffff; border-right: 1px solid #7f9db9; border-bottom: 1px solid #7f9db9; isolation: isolate; }
+  .doom-tb-btn:hover, .doom-pad-desk:hover { background-color: #dbeafe; border-color: #316ac5; isolation: isolate; }
+  .doom-tb-btn:active, .doom-pad-desk:active { background-color: #bfdbfe; border-color: #1d4ed8; isolation: isolate; }
+  .doom-weap-btn:hover, .doom-diff-btn:hover, .doom-sector-chip:hover, #doom-ov-action:hover, #doom-ov-title-btn:hover { outline: 1px solid #fde047; filter: brightness(1.16); }
+  g.doom-sector-chip:hover circle { stroke: #fde047; stroke-width: 2.2; }
+  #help-launch-related-btn:hover { outline: 1px solid #316ac5; filter: brightness(1.05); }
   .editor-main-area { display: flex; flex: 1; overflow: hidden; }
   .editor-textarea { flex: 1; background-color: #ffffff; border: none; color: #0f172a; font-family: 'DejaVu Sans Mono', monospace; font-size: 12px; padding: 10px; resize: none; outline: none; line-height: 1.5; isolation: isolate; }
   @keyframes radar-sweep { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }

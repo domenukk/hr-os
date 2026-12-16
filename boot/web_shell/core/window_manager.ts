@@ -17,7 +17,7 @@ import {
   hasInlineStyle,
 } from './types';
 import { applySolidSurface, isStandardRgbBrowser } from './surface';
-import { applyWindowChromeSurfaces, getActiveThemeChromePalette, isCobaltThemeId } from './theme';
+import { applyWindowChromeSurfaces, bindTaskbarTabHover, getActiveThemeChromePalette, isCobaltThemeId } from './theme';
 import {
   applyToggleMaximizeGeometry,
   applyWindowRestoredDomCoords,
@@ -238,6 +238,7 @@ export class WindowManager implements WindowManagerInterface {
   }
 
   private bindTaskbarButton(tbBtn: HTMLElement, winState: WindowState): void {
+    bindTaskbarTabHover(tbBtn);
     tbBtn.onclick = () => {
       if (winState.isMinimized) {
         this.restoreMinimizedWindow(winState.id);

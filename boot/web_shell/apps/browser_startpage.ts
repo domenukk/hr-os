@@ -105,7 +105,7 @@ export function renderCosmoStartPageHtml(bookmarks: BrowserBookmarkEntry[]): str
 
   return `<div class="cosmo-startpage" style="min-height:100%;background-color:#f4f7fc;color:#0f172a;font-family:'DejaVu Sans',sans-serif;padding:22px 24px 20px 24px;box-sizing:border-box;">
     <div style="max-width:610px;margin:0 auto;display:flex;flex-direction:column;gap:14px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #cbd5e1;padding-bottom:10px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;border-bottom:1px solid #cbd5e1;padding-bottom:10px;">
         <div style="display:flex;align-items:center;gap:10px;">
           <div style="width:30px;height:30px;display:flex;align-items:center;justify-content:center;"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28" style="display:block;pointer-events:none;"><circle cx="14" cy="14" r="11.5" fill="#2563eb" stroke="#1e3a8a" stroke-width="1.2"/><ellipse cx="14" cy="14" rx="5.5" ry="11.5" fill="none" stroke="#bfdbfe" stroke-width="1.1"/><line x1="3" y1="14" x2="25" y2="14" stroke="#bfdbfe" stroke-width="1.1"/><ellipse cx="14" cy="14" rx="13" ry="4.5" transform="rotate(-24 14 14)" fill="none" stroke="#facc15" stroke-width="1.8"/></svg></div>
           <div>

@@ -218,7 +218,7 @@ export const PaintApp: AppDefinition = {
           <div class="paint-container" style="background-color:#ece9d8;border:1px solid #7f9db9;border-radius: 0;box-shadow: none;box-sizing:border-box;height:100%;display:flex;flex-direction:column;font-family:DejaVu Sans,sans-serif;font-size:11px;color:#000000;user-select:none;">
             <!-- Menu Bar -->
             <div class="paint-menubar" style="display:flex;gap:12px;padding:2px 8px;border:1px solid #ece9d8;border-bottom:1px solid #7f9db9;box-sizing:border-box;background-color:#ece9d8;color:#000000;position:relative;">
-              <div class="paint-menu-item" id="paint-menu-file" style="cursor:pointer;position:relative;color:#000000;">
+              <div class="paint-menu-item" id="paint-menu-file" style="cursor:pointer;position:relative;">
                 <u>F</u>ile
                 <div class="paint-dropdown" id="paint-file-dropdown" style="display:none;position:absolute;top:18px;left:0;background-color:#ffffff;border:1px solid #7f9db9;border-radius: 0;box-shadow: none;box-sizing:border-box;min-width:140px;z-index:999;padding:2px 0;color:#000000;">
                   <div class="paint-menu-action" id="paint-act-new" style="padding:3px 12px;cursor:pointer;">New <span style="float:right;color:#888;">Ctrl+N</span></div>
@@ -229,7 +229,7 @@ export const PaintApp: AppDefinition = {
                   <div class="paint-menu-action" id="paint-act-exit" style="padding:3px 12px;cursor:pointer;">Exit</div>
                 </div>
               </div>
-              <div class="paint-menu-item" id="paint-menu-edit" style="cursor:pointer;position:relative;color:#000000;">
+              <div class="paint-menu-item" id="paint-menu-edit" style="cursor:pointer;position:relative;">
                 <u>E</u>dit
                 <div class="paint-dropdown" id="paint-edit-dropdown" style="display:none;position:absolute;top:18px;left:0;background-color:#ffffff;border:1px solid #7f9db9;border-radius: 0;box-shadow: none;box-sizing:border-box;min-width:140px;z-index:999;padding:2px 0;color:#000000;">
                   <div class="paint-menu-action" id="paint-act-undo" style="padding:3px 12px;cursor:pointer;">Undo <span style="float:right;color:#888;">Ctrl+Z</span></div>
@@ -238,10 +238,10 @@ export const PaintApp: AppDefinition = {
                   <div class="paint-menu-action" id="paint-act-clear" style="padding:3px 12px;cursor:pointer;">Clear Image</div>
                 </div>
               </div>
-              <span class="paint-menu-item" style="cursor:pointer;color:#000000;"><u>V</u>iew</span>
-              <span class="paint-menu-item" style="cursor:pointer;color:#000000;"><u>I</u>mage</span>
-              <span class="paint-menu-item" style="cursor:pointer;color:#000000;"><u>C</u>olors</span>
-              <span class="paint-menu-item" style="cursor:pointer;color:#000000;"><u>H</u>elp</span>
+              <span class="paint-menu-item" style="cursor:pointer;"><u>V</u>iew</span>
+              <span class="paint-menu-item" style="cursor:pointer;"><u>I</u>mage</span>
+              <span class="paint-menu-item" style="cursor:pointer;"><u>C</u>olors</span>
+              <span class="paint-menu-item" style="cursor:pointer;"><u>H</u>elp</span>
             </div>
 
             <!-- Workspace: Sidebar Tools + Canvas Area -->
@@ -783,10 +783,16 @@ export const PaintApp: AppDefinition = {
           };
         }
 
-        body.addEventListener('click', () => {
+        const onDocClosePaintMenus = (ev: Event) => {
+          const tgt = ev.target as HTMLElement | null;
+          if (tgt && typeof tgt.closest === 'function' && tgt.closest('.paint-menubar')) return;
           toggleDropdown(false);
           toggleEditDropdown(false);
-        });
+        };
+        body.addEventListener('click', onDocClosePaintMenus);
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          document.addEventListener('mousedown', onDocClosePaintMenus, true);
+        }
 
         body.querySelectorAll('.paint-menu-action').forEach(item => {
           const el = item as HTMLElement;
@@ -1000,6 +1006,9 @@ export const PaintApp: AppDefinition = {
             PAINT_OPEN_FILE_HOOKS.delete(winEl);
             window.removeEventListener('mouseup', onWindowMouseUp);
             window.removeEventListener('keydown', onWindowKeyDown);
+            if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+              document.removeEventListener('mousedown', onDocClosePaintMenus, true);
+            }
           });
         }
       }

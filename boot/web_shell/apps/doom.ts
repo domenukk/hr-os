@@ -380,6 +380,7 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
         applySolidSurface(el, active ? '#92400e' : '#1f2630');
         el.style.color = active ? '#fef08a' : '#cbd5e1';
         el.style.borderColor = active ? '#f59e0b' : '#475569';
+        el.innerHTML = `<span>${wId}</span>${DOM_HUD_SVGS.weap(wId, active)}`;
       }
     }
 
@@ -864,9 +865,15 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     const onPointerLockChange = (): void => {
       if (!mlookBtn) return;
       const locked = isPointerLocked();
-      mlookBtn.innerHTML = DOM_HUD_SVGS.tbAim;
-      applySolidSurface(mlookBtn, locked ? '#316ac5' : '#f4f2e8');
-      mlookBtn.style.color = locked ? '#ffffff' : '#0f172a';
+      mlookBtn.innerHTML = DOM_HUD_SVGS.tbAim(locked);
+      if (locked) {
+        applySolidSurface(mlookBtn, '#316ac5');
+        mlookBtn.style.color = '#ffffff';
+      } else {
+        mlookBtn.style.backgroundImage = '';
+        mlookBtn.style.backgroundColor = '';
+        mlookBtn.style.color = '#0f172a';
+      }
       if (!locked) heldMask &= ~DoomInputBit.Fire;
     };
     window.addEventListener('mousemove', onWinMouseMove);

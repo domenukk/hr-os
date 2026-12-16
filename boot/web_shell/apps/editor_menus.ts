@@ -920,6 +920,7 @@ export function bindEditorMenuBarDropdown(ctx: EditorMenuBarContext): {
     ctx.body.addEventListener('click', onOutsideClickCloseMenu);
   }
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('mousedown', onOutsideClickCloseMenu, true);
     document.addEventListener('click', onOutsideClickCloseMenu);
     document.addEventListener('keydown', onEscCloseMenu, true);
   }
@@ -931,6 +932,7 @@ export function bindEditorMenuBarDropdown(ctx: EditorMenuBarContext): {
         ctx.body.removeEventListener('click', onOutsideClickCloseMenu);
       }
       if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('mousedown', onOutsideClickCloseMenu, true);
         document.removeEventListener('click', onOutsideClickCloseMenu);
         document.removeEventListener('keydown', onEscCloseMenu, true);
       }

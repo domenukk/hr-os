@@ -321,21 +321,31 @@ export function doomKeyEventToInputBit(e: KeyboardEvent): number {
 
 /** Compact inline SVG badges for keycards, breaker switches, portals, weapons, and toolbar actions. */
 export const DOM_HUD_SVGS = {
-  keyCard: (fill: string, stroke: string, lit: boolean): string =>
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 14" width="14" height="12" style="display:inline-block;vertical-align:middle;opacity:${lit ? '1' : '0.28'};"><rect x="1" y="2" width="14" height="10" rx="1.6" fill="${lit ? fill : '#1e293b'}" stroke="${lit ? stroke : '#475569'}" stroke-width="1.2"/><rect x="3" y="4.5" width="3.5" height="3.5" fill="${lit ? '#fef08a' : '#475569'}"/><line x1="9" y1="5" x2="13" y2="5" stroke="${lit ? '#ffffff' : '#64748b'}" stroke-width="1.2"/><line x1="9" y1="8" x2="12" y2="8" stroke="${lit ? '#ffffff' : '#64748b'}" stroke-width="1.2"/></svg>`,
+  keyCard: (fill: string, stroke: string, lit: boolean, dimFill: string = '#0f172a', dimStroke: string = '#475569'): string =>
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 14" width="14" height="12" style="display:inline-block;vertical-align:middle;opacity:${lit ? '1' : '0.68'};"><rect x="1" y="2" width="14" height="10" rx="1.6" fill="${lit ? fill : dimFill}" stroke="${lit ? stroke : dimStroke}" stroke-width="1.2"/><rect x="3" y="4.5" width="3.5" height="3.5" fill="${lit ? '#fef08a' : dimStroke}"/><line x1="9" y1="5" x2="13" y2="5" stroke="${lit ? '#ffffff' : dimStroke}" stroke-width="1.2"/><line x1="9" y1="8" x2="12" y2="8" stroke="${lit ? '#ffffff' : dimStroke}" stroke-width="1.2"/></svg>`,
   breaker: (lit: boolean): string =>
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="13" height="12" style="display:inline-block;vertical-align:middle;opacity:${lit ? '1' : '0.32'};"><rect x="1.5" y="1.5" width="11" height="11" rx="1.5" fill="${lit ? '#064e3b' : '#1e293b'}" stroke="${lit ? '#34d399' : '#475569'}" stroke-width="1.2"/><path d="M7.8 3.2L4.6 7.5h2.5L6.2 10.8l3.4-4.5H7.1z" fill="${lit ? '#4ade80' : '#64748b'}"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="13" height="12" style="display:inline-block;vertical-align:middle;opacity:${lit ? '1' : '0.72'};"><rect x="1.5" y="1.5" width="11" height="11" rx="1.5" fill="${lit ? '#064e3b' : '#2b0f19'}" stroke="${lit ? '#34d399' : '#f43f5e'}" stroke-width="1.2"/><path d="M7.8 3.2L4.6 7.5h2.5L6.2 10.8l3.4-4.5H7.1z" fill="${lit ? '#4ade80' : '#fb7185'}"/></svg>`,
   portal: (lit: boolean): string =>
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="13" height="12" style="display:inline-block;vertical-align:middle;opacity:${lit ? '1' : '0.45'};"><polygon points="7,1 12.5,4 12.5,10 7,13 1.5,10 1.5,4" fill="${lit ? '#065f46' : '#1e293b'}" stroke="${lit ? '#4ade80' : '#64748b'}" stroke-width="1.2"/><circle cx="7" cy="7" r="2.6" fill="${lit ? '#86efac' : '#475569'}"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="13" height="12" style="display:inline-block;vertical-align:middle;opacity:${lit ? '1' : '0.65'};"><polygon points="7,1 12.5,4 12.5,10 7,13 1.5,10 1.5,4" fill="${lit ? '#065f46' : '#0a2216'}" stroke="${lit ? '#4ade80' : '#22c55e'}" stroke-width="1.2"/><circle cx="7" cy="7" r="2.6" fill="${lit ? '#86efac' : '#16a34a'}"/></svg>`,
   secretStar: (got: number, total: number): string =>
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="11" height="11" style="display:inline-block;vertical-align:middle;"><polygon points="7,1 8.8,5 13,5.4 9.8,8.2 10.8,12.5 7,10.2 3.2,12.5 4.2,8.2 1,5.4 5.2,5" fill="${got >= total ? '#facc15' : '#475569'}" stroke="#fde047" stroke-width="0.9"/></svg>`,
-  weap1: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 14" width="18" height="12" style="display:inline-block;vertical-align:middle;pointer-events:none;"><path d="M3,4h13v3.5h-7l-1.5,4.5h-3.2l1-4.5h-2.3z" fill="currentColor"/></svg>`,
-  weap2: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 14" width="21" height="12" style="display:inline-block;vertical-align:middle;pointer-events:none;"><path d="M1,5h23v2.4h-13l-2.5,4.2h-4.5l1.8-4.2h-4.8z" fill="currentColor"/><rect x="11" y="7.6" width="6" height="1.8" fill="#f59e0b"/></svg>`,
-  weap3: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 14" width="21" height="12" style="display:inline-block;vertical-align:middle;pointer-events:none;"><rect x="2" y="3.5" width="21" height="5" rx="1" fill="currentColor"/><rect x="8" y="5" width="11" height="2" fill="#38bdf8"/><path d="M5,8.5l-1.5,3.8h3.5l1.2-3.8z" fill="currentColor"/></svg>`,
+  weap: (id: number, active: boolean): string => {
+    const fg = active ? '#fef08a' : '#cbd5e1';
+    if (id === 2) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 14" width="21" height="12" style="display:inline-block;vertical-align:middle;pointer-events:none;"><path d="M1,5h23v2.4h-13l-2.5,4.2h-4.5l1.8-4.2h-4.8z" fill="${fg}"/><rect x="11" y="7.6" width="6" height="1.8" fill="#f59e0b"/></svg>`;
+    }
+    if (id === 3) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 14" width="21" height="12" style="display:inline-block;vertical-align:middle;pointer-events:none;"><rect x="2" y="3.5" width="21" height="5" rx="1" fill="${fg}"/><rect x="8" y="5" width="11" height="2" fill="#38bdf8"/><path d="M5,8.5l-1.5,3.8h3.5l1.2-3.8z" fill="${fg}"/></svg>`;
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 14" width="18" height="12" style="display:inline-block;vertical-align:middle;pointer-events:none;"><path d="M3,4h13v3.5h-7l-1.5,4.5h-3.2l1-4.5h-2.3z" fill="${fg}"/></svg>`;
+  },
   tbPlay: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="12" height="12" style="display:block;pointer-events:none;"><polygon points="3,2 12,7 3,12" fill="#b91c1c"/></svg>`,
   tbMapPin: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="12" height="12" style="display:block;pointer-events:none;"><circle cx="3" cy="9" r="2" fill="#b45309"/><circle cx="7" cy="5" r="2" fill="#2563eb"/><circle cx="11" cy="8" r="2" fill="#16a34a"/><path d="M3,9L7,5L11,8" fill="none" stroke="#334155" stroke-width="1.2"/></svg>`,
   tbRadar: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="12" height="12" style="display:block;pointer-events:none;"><rect x="1.5" y="1.5" width="11" height="11" fill="#0f172a" stroke="#0284c7" stroke-width="1.2"/><line x1="7" y1="2" x2="7" y2="12" stroke="#1e293b"/><line x1="2" y1="7" x2="12" y2="7" stroke="#1e293b"/><polygon points="7,4 9.5,9.5 7,8.2 4.5,9.5" fill="#4ade80"/></svg>`,
-  tbAim: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="12" height="12" style="display:block;pointer-events:none;"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/><line x1="7" y1="1" x2="7" y2="13" stroke="currentColor" stroke-width="1.1"/><line x1="1" y1="7" x2="13" y2="7" stroke="currentColor" stroke-width="1.1"/></svg>`,
+  tbAim: (locked: boolean = false): string => {
+    const c = locked ? '#ffffff' : '#0f172a';
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="12" height="12" style="display:block;pointer-events:none;"><circle cx="7" cy="7" r="4.5" fill="none" stroke="${c}" stroke-width="1.3"/><line x1="7" y1="1" x2="7" y2="13" stroke="${c}" stroke-width="1.1"/><line x1="1" y1="7" x2="13" y2="7" stroke="${c}" stroke-width="1.1"/></svg>`;
+  },
   tbSound: (on: boolean): string =>
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="12" height="12" style="display:block;pointer-events:none;"><polygon points="2,5 5,5 8.5,2.2 8.5,11.8 5,9 2,9" fill="${on ? '#0f172a' : '#94a3b8'}"/>${on ? '<path d="M10.2,4.5c1.3,1.3 1.3,3.7 0,5" fill="none" stroke="#0284c7" stroke-width="1.3"/>' : '<line x1="10" y1="5" x2="13" y2="9" stroke="#dc2626" stroke-width="1.4"/>'}</svg>`,
   tbCode: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="12" height="12" style="display:block;pointer-events:none;"><polyline points="4.8,3.5 1.8,7 4.8,10.5" fill="none" stroke="#003c74" stroke-width="1.4"/><polyline points="9.2,3.5 12.2,7 9.2,10.5" fill="none" stroke="#003c74" stroke-width="1.4"/></svg>`,
@@ -347,8 +357,8 @@ export function renderDomKeyBadgesHtml(keysMask: number): string {
   const hasSw = (keysMask & 4) !== 0;
   return (
     `<span style="display:inline-flex;align-items:center;gap:2px;">` +
-    DOM_HUD_SVGS.keyCard('#0284c7', '#7dd3fc', hasBlue) +
-    DOM_HUD_SVGS.keyCard('#d97706', '#fde047', hasGold) +
+    DOM_HUD_SVGS.keyCard('#0284c7', '#7dd3fc', hasBlue, '#0c2138', '#38bdf8') +
+    DOM_HUD_SVGS.keyCard('#d97706', '#fde047', hasGold, '#2c1d06', '#f59e0b') +
     DOM_HUD_SVGS.breaker(hasSw) +
     `</span>`
   );
@@ -364,8 +374,8 @@ export function renderDomObjectiveSvgStripHtml(
   const hasBlue = (keysMask & 1) !== 0;
   const hasGold = (keysMask & 2) !== 0;
   const hasSw = (keysMask & 4) !== 0;
-  const blueSvg = DOM_HUD_SVGS.keyCard('#0284c7', '#7dd3fc', hasBlue);
-  const goldSvg = DOM_HUD_SVGS.keyCard('#d97706', '#fde047', hasGold);
+  const blueSvg = DOM_HUD_SVGS.keyCard('#0284c7', '#7dd3fc', hasBlue, '#0c2138', '#38bdf8');
+  const goldSvg = DOM_HUD_SVGS.keyCard('#d97706', '#fde047', hasGold, '#2c1d06', '#f59e0b');
   const swSvg = DOM_HUD_SVGS.breaker(hasSw);
   const allReady = hasBlue && hasSw && (!sec.needsGoldKey || hasGold);
   const arrow = `<span style="color:#64748b;font-size:8px;">&#9656;</span>`;
@@ -373,7 +383,7 @@ export function renderDomObjectiveSvgStripHtml(
     ? [swSvg, blueSvg, ...(sec.needsGoldKey ? [goldSvg] : []), DOM_HUD_SVGS.portal(allReady)]
     : [blueSvg, swSvg, ...(sec.needsGoldKey ? [goldSvg] : []), DOM_HUD_SVGS.portal(allReady)];
   return (
-    `<span style="display:inline-flex;align-items:center;gap:4px;">` +
+    `<span style="display:inline-flex;align-items:center;gap:4px;background-color:#0b0f18;padding:1px 4px;">` +
     `<span style="color:#fde047;font-weight:bold;">${escapeHtml(sec.code)}</span>` +
     steps.join(arrow) +
     `<span style="margin-left:3px;display:inline-flex;align-items:center;gap:2px;color:#e2e8f0;">${DOM_HUD_SVGS.secretStar(secretsGot, secretsTotal)}<span>${secretsGot}/${secretsTotal}</span></span>` +
@@ -964,12 +974,15 @@ export function renderMinimapFromWasm(ctx: CanvasRenderingContext2D, mem32: Int3
 
 export function renderDoomHtml(): string {
   const btnCss =
-    'background-color:#f4f2e8;border-top:1px solid #ffffff;border-left:1px solid #ffffff;border-right:1px solid #7f9db9;border-bottom:1px solid #7f9db9;color:#0f172a;font-size:10px;font-weight:bold;height:20px;line-height:17px;padding:0 5px;white-space:nowrap;box-sizing:border-box;cursor:pointer;';
+    'color:#0f172a;font-size:10px;font-weight:bold;height:20px;line-height:17px;padding:0 5px;white-space:nowrap;box-sizing:border-box;cursor:pointer;';
   const padBtnCss =
-    'background-color:#f4f2e8;border-top:1px solid #ffffff;border-left:1px solid #ffffff;border-right:1px solid #7f9db9;border-bottom:1px solid #7f9db9;color:#0f172a;font-size:9px;font-weight:bold;height:18px;line-height:15px;padding:0 5px;white-space:nowrap;flex-shrink:0;box-sizing:border-box;cursor:pointer;touch-action:none;';
+    'color:#0f172a;font-size:9px;font-weight:bold;height:18px;line-height:15px;padding:0 5px;white-space:nowrap;flex-shrink:0;box-sizing:border-box;cursor:pointer;touch-action:none;';
   const deckBtnCss =
     'background-color:#1e293b;border-top:1px solid #475569;border-left:1px solid #475569;border-right:1px solid #0f172a;border-bottom:1px solid #0f172a;color:#e2e8f0;font-size:12px;font-weight:bold;min-width:46px;min-height:44px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;cursor:pointer;touch-action:none;user-select:none;';
-  const overlayBg = isStandardRgbBrowser() ? 'rgba(7,11,19,0.88)' : '#0b101a';
+  const isRgb = isStandardRgbBrowser();
+  const overlayBg = isRgb ? 'rgba(7,11,19,0.88)' : '#0b101a';
+  const bannerBg = isRgb ? 'rgba(15,23,42,0.92)' : '#0f172a';
+  const objBg = isRgb ? 'rgba(11,15,24,0.86)' : '#0b0f18';
   const sectorOptions = DOM_CAMPAIGN_SECTORS.map(
     s => `<option value="${s.level}">${escapeHtml(s.code)}: ${escapeHtml(s.name)}</option>`
   ).join('');
@@ -977,15 +990,15 @@ export function renderDoomHtml(): string {
     <div id="doom-root" style="width:100%;height:100%;display:flex;flex-direction:column;background-color:#ece9d8;color:#0f172a;font-family:DejaVu Sans,sans-serif;box-sizing:border-box;user-select:none;overflow:hidden;">
       <!-- Cobalt Classic Icon Toolbar -->
       <div style="flex:0 0 26px;background-color:#ece9d8;border-bottom:1px solid #aca899;padding:2px 6px;display:flex;align-items:center;gap:3px;box-sizing:border-box;overflow:hidden;">
-        <button id="doom-btn-new" class="ed-btn" title="Campaign Menu" style="${btnCss}display:inline-flex;align-items:center;gap:3px;">${DOM_HUD_SVGS.tbPlay}</button>
+        <button id="doom-btn-new" class="doom-tb-btn" title="Campaign Menu" style="${btnCss}display:inline-flex;align-items:center;gap:3px;">${DOM_HUD_SVGS.tbPlay}</button>
         <select id="doom-level-select" style="background-color:#ffffff;border:1px solid #7f9db9;color:#0f172a;font-size:10px;height:20px;padding:0 2px;max-width:136px;">
           ${sectorOptions}
         </select>
-        <button id="doom-btn-story" class="ed-btn" title="Station Map &amp; Puzzle Legend (H)" style="${btnCss}display:inline-flex;align-items:center;">${DOM_HUD_SVGS.tbMapPin}</button>
-        <button id="doom-btn-map" class="ed-btn" title="Toggle Automap (Tab / M)" style="${btnCss}display:inline-flex;align-items:center;">${DOM_HUD_SVGS.tbRadar}</button>
-        <button id="doom-btn-mlook" class="ed-btn" title="Toggle Mouselook (Esc to release)" style="${btnCss}display:none;">${DOM_HUD_SVGS.tbAim}</button>
-        <button id="doom-btn-sfx" class="ed-btn" title="Toggle Retro Synth SFX" style="${btnCss}display:inline-flex;align-items:center;">${DOM_HUD_SVGS.tbSound(true)}</button>
-        <button id="doom-btn-src" class="ed-btn" title="Inspect HR-Lang Engine Source" style="${btnCss}display:inline-flex;align-items:center;">${DOM_HUD_SVGS.tbCode}</button>
+        <button id="doom-btn-story" class="doom-tb-btn" title="Station Map &amp; Puzzle Legend (H)" style="${btnCss}display:inline-flex;align-items:center;">${DOM_HUD_SVGS.tbMapPin}</button>
+        <button id="doom-btn-map" class="doom-tb-btn" title="Toggle Automap (Tab / M)" style="${btnCss}display:inline-flex;align-items:center;">${DOM_HUD_SVGS.tbRadar}</button>
+        <button id="doom-btn-mlook" class="doom-tb-btn" title="Toggle Mouselook (Esc to release)" style="${btnCss}display:none;align-items:center;">${DOM_HUD_SVGS.tbAim(false)}</button>
+        <button id="doom-btn-sfx" class="doom-tb-btn" title="Toggle Retro Synth SFX" style="${btnCss}display:inline-flex;align-items:center;">${DOM_HUD_SVGS.tbSound(true)}</button>
+        <button id="doom-btn-src" class="doom-tb-btn" title="Inspect HR-Lang Engine Source" style="${btnCss}display:inline-flex;align-items:center;">${DOM_HUD_SVGS.tbCode}</button>
         <span style="flex:1;min-width:0;"></span>
         <span id="doom-wasm-badge" style="font-family:DejaVu Sans Mono,monospace;font-size:9px;color:#92400e;font-weight:bold;letter-spacing:0.4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">MARINE</span>
       </div>
@@ -995,8 +1008,8 @@ export function renderDoomHtml(): string {
         <div id="doom-viewport" style="position:relative;aspect-ratio:320/192;max-width:100%;max-height:100%;height:100%;margin:auto;overflow:hidden;display:flex;align-items:center;justify-content:center;">
           <canvas id="doom-canvas" width="${DOOM_FB_WIDTH}" height="${DOOM_FB_HEIGHT}" style="width:100%;height:100%;display:block;image-rendering:pixelated;touch-action:none;"></canvas>
           <canvas id="doom-minimap" width="112" height="112" style="display:none;position:absolute;top:6px;right:6px;width:112px;height:112px;border:1px solid #38bdf8;background-color:#060910;image-rendering:pixelated;pointer-events:none;"></canvas>
-          <div id="doom-msg-banner" style="display:none;position:absolute;top:6px;left:6px;max-width:calc(100% - 130px);background-color:rgba(15,23,42,0.92);color:#fde047;border:1px solid #ca8a04;padding:2px 7px;font-family:DejaVu Sans Mono,monospace;font-size:9.5px;line-height:1.25;font-weight:bold;pointer-events:none;white-space:normal;"></div>
-          <div id="doom-obj-strip" style="display:none;position:absolute;bottom:5px;left:6px;background-color:rgba(11,15,24,0.82);color:#cbd5e1;border-left:2px solid #38bdf8;padding:1px 6px;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;pointer-events:none;white-space:nowrap;max-width:calc(100% - 12px);overflow:hidden;text-overflow:ellipsis;"></div>
+          <div id="doom-msg-banner" style="display:none;position:absolute;top:6px;left:6px;max-width:calc(100% - 130px);background-color:${bannerBg};color:#fde047;border:1px solid #ca8a04;padding:2px 7px;font-family:DejaVu Sans Mono,monospace;font-size:9.5px;line-height:1.25;font-weight:bold;pointer-events:none;white-space:normal;"></div>
+          <div id="doom-obj-strip" style="display:none;position:absolute;bottom:5px;left:6px;background-color:${objBg};color:#cbd5e1;border-left:2px solid #38bdf8;padding:2px 6px;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;pointer-events:none;white-space:nowrap;max-width:calc(100% - 12px);overflow:hidden;text-overflow:ellipsis;"></div>
         </div>
         <div id="doom-overlay" style="display:none;position:absolute;inset:0;z-index:12;background-color:${overlayBg};color:#ffffff;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:10px 14px;text-align:center;cursor:default;overflow-y:auto;box-sizing:border-box;"></div>
       </div>
@@ -1035,9 +1048,9 @@ export function renderDoomHtml(): string {
           <div style="font-size:7px;color:#94a3b8;font-family:DejaVu Sans,sans-serif;font-weight:bold;letter-spacing:0.6px;">ARMOR</div>
         </div>
         <div id="doom-hud-weaps" style="display:flex;gap:2px;flex-shrink:0;justify-content:center;">
-          <button class="doom-weap-btn" data-weap="1" title="1: Cobalt Pistol" style="background-color:#1f2630;border:1px solid #475569;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;font-weight:bold;height:24px;padding:1px 4px;cursor:pointer;box-sizing:border-box;display:inline-flex;align-items:center;gap:2px;"><span>1</span>${DOM_HUD_SVGS.weap1}</button>
-          <button class="doom-weap-btn" data-weap="2" title="2: Pump Shotgun" style="background-color:#1f2630;border:1px solid #475569;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;font-weight:bold;height:24px;padding:1px 4px;cursor:pointer;box-sizing:border-box;display:inline-flex;align-items:center;gap:2px;"><span>2</span>${DOM_HUD_SVGS.weap2}</button>
-          <button class="doom-weap-btn" data-weap="3" title="3: Plasma Rifle" style="background-color:#1f2630;border:1px solid #475569;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;font-weight:bold;height:24px;padding:1px 4px;cursor:pointer;box-sizing:border-box;display:inline-flex;align-items:center;gap:2px;"><span>3</span>${DOM_HUD_SVGS.weap3}</button>
+          <button class="doom-weap-btn" data-weap="1" title="1: Cobalt Pistol" style="background-color:#1f2630;border:1px solid #475569;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;font-weight:bold;height:24px;padding:1px 4px;cursor:pointer;box-sizing:border-box;display:inline-flex;align-items:center;gap:2px;"><span>1</span>${DOM_HUD_SVGS.weap(1, true)}</button>
+          <button class="doom-weap-btn" data-weap="2" title="2: Pump Shotgun" style="background-color:#1f2630;border:1px solid #475569;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;font-weight:bold;height:24px;padding:1px 4px;cursor:pointer;box-sizing:border-box;display:inline-flex;align-items:center;gap:2px;"><span>2</span>${DOM_HUD_SVGS.weap(2, false)}</button>
+          <button class="doom-weap-btn" data-weap="3" title="3: Plasma Rifle" style="background-color:#1f2630;border:1px solid #475569;color:#cbd5e1;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;font-weight:bold;height:24px;padding:1px 4px;cursor:pointer;box-sizing:border-box;display:inline-flex;align-items:center;gap:2px;"><span>3</span>${DOM_HUD_SVGS.weap(3, false)}</button>
         </div>
         <div class="doom-hud-cell" style="min-width:52px;text-align:center;background-color:#0b0f15;border-top:1px solid #040608;border-left:1px solid #040608;border-right:1px solid #4a5568;border-bottom:1px solid #4a5568;padding:2px 3px 1px 3px;box-sizing:border-box;flex-shrink:0;">
           <div id="doom-hud-key" style="line-height:1.2;">${renderDomKeyBadgesHtml(0)}</div>
@@ -1056,14 +1069,14 @@ export function renderDoomHtml(): string {
       <!-- Desktop Key Hint & Compact Control Strip -->
       <div id="doom-bottom-strip" style="flex:0 0 24px;background-color:#ece9d8;border-top:1px solid #aca899;padding:1px 6px;display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:8.5px;color:#334155;box-sizing:border-box;overflow:hidden;">
         <div id="doom-desktop-pads" style="display:flex;align-items:center;gap:2px;flex-shrink:0;">
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.StrafeLeft}" title="Strafe Left [A]" style="${padBtnCss}">A</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.Forward}" title="Forward [W]" style="${padBtnCss}">&#9650;</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.Back}" title="Back [S]" style="${padBtnCss}">&#9660;</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.StrafeRight}" title="Strafe Right [D]" style="${padBtnCss}">D</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.TurnLeft}" title="Turn Left [←]" style="${padBtnCss}">&#8634;</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.TurnRight}" title="Turn Right [→]" style="${padBtnCss}">&#8635;</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.Fire}" style="${padBtnCss}color:#b91c1c;">FIRE</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.Use}" style="${padBtnCss}color:#003c74;">USE</button>
+          <button class="doom-pad-btn doom-pad-desk" data-bit="${DoomInputBit.StrafeLeft}" title="Strafe Left [A]" style="${padBtnCss}">A</button>
+          <button class="doom-pad-btn doom-pad-desk" data-bit="${DoomInputBit.Forward}" title="Forward [W]" style="${padBtnCss}">&#9650;</button>
+          <button class="doom-pad-btn doom-pad-desk" data-bit="${DoomInputBit.Back}" title="Back [S]" style="${padBtnCss}">&#9660;</button>
+          <button class="doom-pad-btn doom-pad-desk" data-bit="${DoomInputBit.StrafeRight}" title="Strafe Right [D]" style="${padBtnCss}">D</button>
+          <button class="doom-pad-btn doom-pad-desk" data-bit="${DoomInputBit.TurnLeft}" title="Turn Left [←]" style="${padBtnCss}">&#8634;</button>
+          <button class="doom-pad-btn doom-pad-desk" data-bit="${DoomInputBit.TurnRight}" title="Turn Right [→]" style="${padBtnCss}">&#8635;</button>
+          <button class="doom-pad-btn doom-pad-desk" data-bit="${DoomInputBit.Fire}" style="${padBtnCss}color:#b91c1c;">FIRE</button>
+          <button class="doom-pad-btn doom-pad-desk" data-bit="${DoomInputBit.Use}" style="${padBtnCss}color:#003c74;">USE</button>
         </div>
         <span id="doom-key-hint" style="white-space:nowrap;flex:1;text-align:center;min-width:0;overflow:hidden;text-overflow:ellipsis;">WASD &#8226; &#8592;/&#8594;/Drag &#8226; Space &#8226; E</span>
         <span id="doom-hud-fps" style="min-width:44px;margin-right:10px;flex-shrink:0;text-align:right;font-family:DejaVu Sans Mono,monospace;font-variant-numeric:tabular-nums;">30 FPS</span>
