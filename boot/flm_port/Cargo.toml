@@ -17,17 +17,17 @@ default = []
 flm-get = ["dep:flm-get", "dep:tokio"]
 
 [dependencies]
-flm-engine = { version = "0.2.3", git = "https://github.com/domenukk/ferrislm.git", rev = "34aa3213ab764de9094b59350cf774b153705f6f", default-features = false, features = ["spirv"] }
-flm-get = { version = "0.2.3", git = "https://github.com/domenukk/ferrislm.git", rev = "34aa3213ab764de9094b59350cf774b153705f6f", optional = true }
-flm-ops = { version = "0.2.3", git = "https://github.com/domenukk/ferrislm.git", rev = "34aa3213ab764de9094b59350cf774b153705f6f", default-features = false, features = ["spirv"] }
-flm-tokenizer = { version = "0.2.3", git = "https://github.com/domenukk/ferrislm.git", rev = "34aa3213ab764de9094b59350cf774b153705f6f", default-features = false }
-gpu-compute = { version = "0.2.2", git = "https://github.com/domenukk/ferrislm.git", rev = "34aa3213ab764de9094b59350cf774b153705f6f", default-features = false, features = ["half", "wgsl", "spirv-compile"] }
+flm-engine = { version = "0.2.3", default-features = false, features = ["spirv"] }
+flm-get = { version = "0.2.3", optional = true }
+flm-ops = { version = "0.2.3", default-features = false, features = ["spirv"] }
+flm-tokenizer = { version = "0.2.3", default-features = false }
+gpu-compute = { version = "0.2.2", default-features = false, features = ["half", "wgsl", "spirv-compile"] }
 libhr_common = "0.1.0"
 rustix = { version = "1.1.6", default-features = false, features = ["use-libc"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", optional = true, default-features = false, features = ["rt", "net", "time"] }
-wgsl-tmpl = { version = "0.2.2", git = "https://github.com/domenukk/ferrislm.git", rev = "34aa3213ab764de9094b59350cf774b153705f6f" }
+wgsl-tmpl = "0.2.2"
 
 [profile.release]
 opt-level = 3

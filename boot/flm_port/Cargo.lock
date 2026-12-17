@@ -5,7 +5,8 @@ version = 4
 [[package]]
 name = "agent-vcs-core"
 version = "0.2.2"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "276d4677f9a16eadc37e798986e058f33cca0c52112b34b2770094909dfe33ef"
 dependencies = [
  "hex",
  "serde",
@@ -393,7 +394,8 @@ dependencies = [
 [[package]]
 name = "flm-audio"
 version = "0.2.3"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "265938942ae5874b1807955f1e6f137ea0095c66568b26abfef9fc167002a8d7"
 dependencies = [
  "flm-common",
  "flm-cpu-kernels",
@@ -408,7 +410,8 @@ dependencies = [
 [[package]]
 name = "flm-common"
 version = "0.2.3"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6070d5e6b77047051b35ce91b61dd572e75df7082e6bcd7f7416cffba584dee"
 dependencies = [
  "agent-vcs-core",
  "bytemuck",
@@ -428,7 +431,8 @@ dependencies = [
 [[package]]
 name = "flm-config"
 version = "0.2.3"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15d8e04163544ed829006a487e46571440b34b0269e2b52734e5ce3336d86763"
 dependencies = [
  "agent-vcs-core",
  "md-tmpl",
@@ -445,7 +449,8 @@ dependencies = [
 [[package]]
 name = "flm-cpu-kernels"
 version = "0.2.2"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cdc836ed27024ec4c34bcb4f2b363df80abb0c85d06d36df5b04286834b77f53"
 dependencies = [
  "bytemuck",
  "half",
@@ -457,7 +462,8 @@ dependencies = [
 [[package]]
 name = "flm-engine"
 version = "0.2.3"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "307978bc1a94223a7efcf4e2889b983624fe83636ed703a20f39c834a844d537"
 dependencies = [
  "bytemuck",
  "fast_rands",
@@ -485,7 +491,8 @@ dependencies = [
 [[package]]
 name = "flm-get"
 version = "0.2.3"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12368480195656604e878282facea16e5dc1d8f53b58a4c6f8f74a0d5318253e"
 dependencies = [
  "bytemuck",
  "flm-common",
@@ -511,7 +518,8 @@ dependencies = [
 [[package]]
 name = "flm-model"
 version = "0.2.3"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a940bed3d8ea84afe85a16850c4639e25c499fc7418dfbe2c23b73b009a0f7c1"
 dependencies = [
  "bytemuck",
  "fast_rands",
@@ -536,7 +544,8 @@ dependencies = [
 [[package]]
 name = "flm-ops"
 version = "0.2.3"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dfb1b419143b1b12cc4dc34843c9990599a6c8ecc37f44fa155d228cfb024225"
 dependencies = [
  "blake3",
  "bytemuck",
@@ -557,7 +566,8 @@ dependencies = [
 [[package]]
 name = "flm-quant"
 version = "0.2.3"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "faf923a07ea9bd6a88c56993e9b65c8a55d91bfe1c497deab208684bd0a0e7d2"
 dependencies = [
  "bytemuck",
  "flm-common",
@@ -578,7 +588,8 @@ dependencies = [
 [[package]]
 name = "flm-safetensors"
 version = "0.2.3"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d61e3abc07d5b2b1bea80682a5ebcef881e38abb6156621ab949262cae40fa3a"
 dependencies = [
  "bytemuck",
  "flm-common",
@@ -596,7 +607,8 @@ dependencies = [
 [[package]]
 name = "flm-simd"
 version = "0.2.2"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b01e18b657449ce01acb7649a75d509011ed051b86670d2ed976108aebc9782b"
 dependencies = [
  "bytemuck",
  "tracing",
@@ -606,7 +618,8 @@ dependencies = [
 [[package]]
 name = "flm-stream"
 version = "0.2.3"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8ead91442835489364e1757b12317d378a05c1ed5037e3742ed60409973e0098"
 dependencies = [
  "crossbeam-queue",
  "flm-common",
@@ -623,7 +636,8 @@ dependencies = [
 [[package]]
 name = "flm-tokenizer"
 version = "0.2.3"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1252eea8a775448da827e7f544c23e532a90d150a0aeb13219daae6de7548b61"
 dependencies = [
  "bytemuck",
  "flm-common",
@@ -777,7 +791,8 @@ dependencies = [
 [[package]]
 name = "gpu-compute"
 version = "0.2.2"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92e05d0b6ef63ae2e649d6da7be1164c69c965b5bd8dce07abfbaba9e8fd38f2"
 dependencies = [
  "blake3",
  "bytemuck",
@@ -794,7 +809,8 @@ dependencies = [
 [[package]]
 name = "gpu-compute-derive"
 version = "0.2.2"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "349bdf03a01b8eb33746723c9f805fc126ba055f551870b589cbd171c8cf8819"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -804,7 +820,8 @@ dependencies = [
 [[package]]
 name = "graph-device"
 version = "0.2.3"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc558817c9304bbfeda1ad89022681f950fad1635fc435f06bab705b17032311"
 dependencies = [
  "bytemuck",
  "flm-common",
@@ -2376,7 +2393,8 @@ dependencies = [
 [[package]]
 name = "wgsl-tmpl"
 version = "0.2.2"
-source = "git+https://github.com/domenukk/ferrislm.git?rev=34aa3213ab764de9094b59350cf774b153705f6f#34aa3213ab764de9094b59350cf774b153705f6f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dfc4d4d3db0dbc5ebdd4bdb2ece739028def9cb890023e29e3ec2212fa580d8b"
 dependencies = [
  "thiserror",
  "tmpl-core",
