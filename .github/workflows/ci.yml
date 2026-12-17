@@ -55,7 +55,7 @@ jobs:
           rel_yml = pathlib.Path(".github/workflows/release.yml").read_text(encoding="utf-8")
           pkg_py = pathlib.Path("boot/package_os_release.py").read_text(encoding="utf-8")
           pkg_os_names = {
-              f"hr-os-${{TAG}}-{m}.tar.gz"
+              "hr-os-${TAG}-" + m + ".tar.gz"
               for m in re.findall(r'f"hr-os-\{tag\}-([A-Za-z0-9_-]+)"', pkg_py)
               if m != "x86_64-desktop"
           }
