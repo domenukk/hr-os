@@ -104,8 +104,7 @@ def main() -> int:
     if not hr_lang_root.is_dir() or not (hr_lang_root / "Cargo.toml").is_file():
         raise FileNotFoundError(
             f"Sibling HR-Lang checkout not found at {hr_lang_root}. "
-            "Clone https://github.com/domenukk/cit into ../cit and "
-            "https://github.com/domenukk/hr-lang into ../hr-lang (or set HR_LANG_ROOT)."
+            "Clone https://github.com/domenukk/hr-lang into ../hr-lang or set HR_LANG_ROOT."
         )
 
     hr_lang_bin = resolve_hr_lang_bin(hr_lang_root)

@@ -211,7 +211,7 @@ function init(): void {
     wireCopyButton(
       heroCopyBtn,
       () =>
-        "git clone https://github.com/domenukk/cit.git && git clone https://github.com/domenukk/hr-lang.git && git clone https://github.com/domenukk/hr-os.git",
+        "git clone https://github.com/domenukk/hr-lang.git && git clone https://github.com/domenukk/hr-os.git",
     );
   }
 

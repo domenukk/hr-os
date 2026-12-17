@@ -152,8 +152,7 @@ export const BOOT_SNIPPETS: readonly BootSnippet[] = [
     id: "source-kernel",
     label: "Build from Source",
     code: [
-      "# Clone HR-OS alongside the sibling CIT runtime and HR-Lang compiler repositories",
-      "git clone https://github.com/domenukk/cit.git",
+      "# Clone HR-OS alongside the sibling HR-Lang compiler repository",
       "git clone https://github.com/domenukk/hr-lang.git",
       "git clone https://github.com/domenukk/hr-os.git",
       "cd hr-os",

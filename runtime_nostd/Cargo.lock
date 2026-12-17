@@ -26,6 +26,8 @@ dependencies = [
 [[package]]
 name = "cit"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc55e109851f71cbd5c0960b31714c8089c14de8fc9298b76824796ddfa9bed1"
 dependencies = [
  "hashbrown 0.16.1",
  "rustc-hash",
