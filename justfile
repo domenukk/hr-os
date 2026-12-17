@@ -1,3 +1,4 @@
+version := `python3 -B -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("Cargo.toml").read_text(encoding="utf-8"))["package"]["version"])'`
 qemu_x86_accel := `os="$(uname -s)"; arch="$(uname -m)"; if [ "$os" = "Linux" ] && [ "$arch" = "x86_64" ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo "-accel kvm -cpu host"; elif [ "$os" = "Darwin" ] && [ "$arch" = "x86_64" ]; then echo "-accel hvf -cpu host"; else echo "-accel tcg -cpu max"; fi`
 qemu_aarch64_accel := `os="$(uname -s)"; arch="$(uname -m)"; if [ "$os" = "Linux" ] && { [ "$arch" = "aarch64" ] || [ "$arch" = "arm64" ]; } && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo "-accel kvm -cpu host"; elif [ "$os" = "Darwin" ] && { [ "$arch" = "arm64" ] || [ "$arch" = "aarch64" ]; }; then echo "-accel hvf -cpu host"; else echo "-accel tcg -cpu max"; fi`
 
@@ -465,6 +466,35 @@ os-release-bundle tag="v0.1.0": full-kernel codegen-kernel aarch64-kernel webshe
     python3 -B boot/package_os_release.py --tag "{{tag}}" --out-dir dist
 
 # Build the static GitHub Pages HR-OS site and live browser OS bundle into dist/site/
-[group('hr-os')]
+[group('release')]
 site-build:
     python3 -B site/build_site.py --out-dir dist/site
+
+# Serve the built HR-OS browser desktop locally on all interfaces (default port 8092)
+[group('release')]
+site-serve port="8092": site-build
+    python3 -B -c 'import socket; print(f"Serving dist/site at http://{socket.getfqdn()}:{{port}}/")'
+    python3 -B -m http.server "{{port}}" --bind 0.0.0.0 --directory dist/site
+
+# Print the current HR-OS release version from Cargo.toml
+[group('release')]
+release-version:
+    @echo "{{version}}"
+
+# Verify version parity across all 6 HR-OS Cargo manifests and Cobalt Web Shell
+[group('release')]
+check-versions:
+    python3 -B -c 'import json, pathlib, sys, tomllib; v = sys.argv[1]; ms = ["Cargo.toml", "runtime_nostd/Cargo.toml", "libc_stubs/Cargo.toml", "libhr_user/Cargo.toml", "boot/flm_port/Cargo.toml", "boot/servo_port/Cargo.toml"]; errs = [f"{m}: {got} != {v}" for m in ms for got in (tomllib.loads(pathlib.Path(m).read_text(encoding="utf-8"))["package"]["version"],) if got != v]; wp = json.loads(pathlib.Path("boot/web_shell/package.json").read_text(encoding="utf-8"))["version"]; errs += [f"boot/web_shell/package.json: {wp} != {v}"] if wp != v else []; sys.exit("Version mismatch: " + ", ".join(errs) if errs else 0)' "{{version}}"
+    @echo "[OK] Verified version {{version}} across all 6 HR-OS crates and Cobalt Web Shell"
+
+# Create annotated git tag v<version> from a clean verified working tree (does not push)
+[group('release')]
+release-tag: check-versions
+    test -z "$(git status --porcelain)"
+    git rev-parse -q --verify "refs/tags/v{{version}}^{commit}" >/dev/null || git tag -a "v{{version}}" -m "HR-OS v{{version}}"
+
+# Publish HR-OS GitHub release and Pages by tagging v<version> and pushing main + tag
+[group('release')]
+publish: release-tag
+    git push origin main
+    git push origin "v{{version}}"
