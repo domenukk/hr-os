@@ -39,6 +39,8 @@ dependencies = [
 [[package]]
 name = "libhr_common"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02bcef815633e23855d3d4d72c271751b683dafc6f921e4dd7e4ea85a0a16448"
 
 [[package]]
 name = "libhr_user"

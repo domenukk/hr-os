@@ -14,9 +14,9 @@ crate-type = ["staticlib", "rlib"]
 cit = { version = "0.1.0", default-features = false }
 libhr_common = { version = "0.1.0", default-features = false }
 # Cranelift-based compiler for in-OS code compilation
-hr-codegen-cl = { path = "../../hr-lang/hr-codegen-cl" }
+hr-codegen-cl = "0.1.0"
 # WebAssembly JIT compiler and WASI runtime — runs .wasm inside the OS
-hr_wasm = { path = "../../hr-lang/hr_wasm" }
+hr_wasm = "0.1.0"
 log = { version = "0.4", default-features = false }
 
 [features]

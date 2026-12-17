@@ -211,6 +211,8 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 [[package]]
 name = "hr-codegen-cl"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e772f09467c2ce272077e74164776e623fcd0b5478fb19bb9f9abdf7c985015f"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -221,6 +223,8 @@ dependencies = [
 [[package]]
 name = "hr-frontend"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f27554288c28a122cbfdef27d7c212641a50aea703a8ffb1292f536c1bae75de"
 dependencies = [
  "rustc-hash",
 ]
@@ -239,6 +243,8 @@ dependencies = [
 [[package]]
 name = "hr_wasm"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89aeb84692ffad9fb73472df91f58a4903ddc3f62f268a3ae02a8a7082c39337"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
