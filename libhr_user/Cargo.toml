@@ -20,7 +20,7 @@ panic = "abort"
 
 
 [dependencies]
-libhr_common = { path = "../../hr-lang/crates/libhr_common", default-features = false }
+libhr_common = { version = "0.1.0", default-features = false }
 
 [[bin]]
 name = "servo"

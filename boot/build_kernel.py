@@ -397,9 +397,8 @@ def _ensure_x86_64_nostd_archives(
         PROJECT_ROOT / "runtime_nostd/target/x86_64-hros-none/release/libhr_runtime_nostd.a"
     )
     hr_lang_root = resolve_hr_lang_root(PROJECT_ROOT)
-    common_dep = hr_lang_root / "crates/libhr_common"
-    libc_deps = (common_dep,)
-    nostd_deps = (common_dep, hr_lang_root / "hr_wasm", hr_lang_root / "hr-codegen-cl")
+    libc_deps: tuple[pathlib.Path, ...] = ()
+    nostd_deps = (hr_lang_root / "hr_wasm", hr_lang_root / "hr-codegen-cl")
     if force_rebuild or not _is_crate_archive_fresh(libc_a, PROJECT_ROOT / "libc_stubs", libc_deps):
         label = "libc_stubs (slim_arena)" if slim_arena else "libc_stubs"
         print(f"=== Build {label} ===")

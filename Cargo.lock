@@ -259,6 +259,8 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 [[package]]
 name = "hr-lang"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4baa95d5bc331a94e1ec76732db49b9f78ff34a8d3b58b6e14e24d6d5e71644b"
 dependencies = [
  "clap",
  "colored",
@@ -292,6 +294,8 @@ dependencies = [
 [[package]]
 name = "hr-runtime"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2004f5118b49bff8e9fd8a16f49a38a7f942255fc03bcfe70672d4db6b3faee8"
 dependencies = [
  "md-tmpl",
  "regex",
@@ -359,6 +363,8 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 [[package]]
 name = "libhr_common"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02bcef815633e23855d3d4d72c271751b683dafc6f921e4dd7e4ea85a0a16448"
 
 [[package]]
 name = "linux-raw-sys"

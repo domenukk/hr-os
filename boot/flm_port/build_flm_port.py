@@ -15,7 +15,6 @@ sys.dont_write_bytecode = True
 
 PORT_DIR = pathlib.Path(__file__).resolve().parent
 HROS_ROOT = PORT_DIR.parent.parent
-DEFAULT_FLM_ROOT = HROS_ROOT.parent / "edge0-rs"
 VENDOR_LIBS_DIR = HROS_ROOT / "boot" / "vendor_libs"
 RING3_LINKER_SCRIPT = HROS_ROOT / "boot" / "linker_servo_user_no_phdrs.ld"
 RING3_ENTRY_C = PORT_DIR / "flm_user_entry.c"
@@ -101,16 +100,6 @@ def resolve_target_spec(arch: str) -> tuple[str, pathlib.Path]:
     return stem, spec
 
 
-def resolve_flm_root() -> pathlib.Path:
-    env_root = os.environ.get("FLM_ROOT", "").strip()
-    root = pathlib.Path(env_root).resolve() if env_root else DEFAULT_FLM_ROOT.resolve()
-    if not (root / "crates" / "flm-engine" / "Cargo.toml").is_file():
-        raise FileNotFoundError(
-            f"ferrisLM checkout not found at {root} (set FLM_ROOT or clone ../edge0-rs)"
-        )
-    return root
-
-
 def build_staticlib(
     arch: str,
     jobs: int,
@@ -118,13 +107,6 @@ def build_staticlib(
     target_dir: pathlib.Path,
     features: str = "",
 ) -> pathlib.Path:
-    flm_root = resolve_flm_root()
-    if flm_root != DEFAULT_FLM_ROOT.resolve():
-        raise ValueError(
-            f"FLM_ROOT ({flm_root}) differs from Cargo.toml relative path ({DEFAULT_FLM_ROOT.resolve()}); "
-            "place or symlink the ferrisLM checkout at ../edge0-rs."
-        )
-
     stem, target_spec = resolve_target_spec(arch)
     env = os.environ.copy()
     existing_rustflags = env.get("RUSTFLAGS", "").strip()

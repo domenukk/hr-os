@@ -12,7 +12,7 @@ crate-type = ["staticlib", "rlib"]
 doctest = false
 
 [dependencies]
-libhr_common = { path = "../../hr-lang/crates/libhr_common", default-features = false }
+libhr_common = { version = "0.1.0", default-features = false }
 libm = "0.2"
 miniz_oxide = { version = "0.9", default-features = false }
 p384 = { version = "0.14", default-features = false, features = ["ecdsa"] }

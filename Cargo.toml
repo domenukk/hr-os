@@ -43,13 +43,13 @@ opt-level = 3
 strip = "debuginfo"
 
 [dependencies]
-hr-lang = { path = "../hr-lang" }
+hr-lang = "0.1.0"
 clap = { version = "4", features = ["derive"] }
 colored = "3"
 rustc-hash = "2.1.5"
 
 [dev-dependencies]
-libhr_common = { path = "../hr-lang/crates/libhr_common" }
+libhr_common = "0.1.0"
 libc = "0.2"
 regex = "1"
 serde_json = "1"

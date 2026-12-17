@@ -24,7 +24,7 @@ name = "fuzz_url_security"
 path = "src/bin/fuzz_url_security.rs"
 
 [dependencies]
-libhr_common = { path = "../../hr-lang/crates/libhr_common" }
+libhr_common = "0.1.0"
 libafl = { version = "0.16.1", default-features = false, features = ["std", "derive", "serdeany_autoreg", "rand_trait"] }
 libafl_bolts = { version = "0.16.1", default-features = false, features = ["std", "alloc", "derive", "serdeany_autoreg", "rand_trait"] }
 serde = { version = "1", features = ["derive"] }

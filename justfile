@@ -498,3 +498,8 @@ release-tag: check-versions
 publish: release-tag
     git push origin main
     git push origin "v{{version}}"
+
+# Switch remaining path/git deps (hr-codegen-cl, hr_wasm, flm-*) to pure crates.io once published
+[group('release')]
+use-upstream-crates:
+    python3 -B scripts/use_upstream_crates.py
