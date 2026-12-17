@@ -323,26 +323,32 @@ pub extern "C" fn _servo_start(fb_addr: u64, fb_width: u64, fb_height: u64, fb_p
     unsafe {
         log(b"[SERVO-ELF] _servo_start entered");
 
-        // 1. Store framebuffer info in globals (clamped to MAX_SCREEN_WIDTH x MAX_SCREEN_HEIGHT)
-        //    and mirror initial VRAM backdrop into DRAM_BACKBUFFER
-        let eff_width = (if fb_width > 0 {
-            fb_width
+        // 1. Preserve live framebuffer geometry (incl. folded portrait < 800px); default only if unset.
+        let (live_w, live_h, live_p) = (hr_fb_width(), hr_fb_height(), hr_fb_pitch());
+        let fallback_w = if live_w > 0 { live_w as u64 } else { 800 };
+        let fallback_h = if live_h > 0 { live_h as u64 } else { 600 };
+        let eff_width = u64::min(
+            if fb_width > 0 { fb_width } else { fallback_w },
+            MAX_SCREEN_WIDTH as u64,
+        );
+        let eff_height = u64::min(
+            if fb_height > 0 { fb_height } else { fallback_h },
+            MAX_SCREEN_HEIGHT as u64,
+        );
+        let min_pitch = eff_width * 4;
+        let fallback_p = if live_p >= min_pitch as i64 {
+            live_p as u64
         } else {
-            hr_fb_width().max(800) as u64
-        })
-        .min(MAX_SCREEN_WIDTH as u64);
-        let eff_height = (if fb_height > 0 {
-            fb_height
-        } else {
-            hr_fb_height().max(600) as u64
-        })
-        .min(MAX_SCREEN_HEIGHT as u64);
-        let eff_pitch = if fb_pitch >= eff_width * 4 {
+            min_pitch
+        };
+        let eff_pitch = if fb_pitch >= min_pitch {
             fb_pitch
         } else {
-            hr_fb_pitch().max((eff_width * 4) as i64) as u64
+            fallback_p
         };
-        if hr_fb_set_mode(eff_width as i64, eff_height as i64, eff_pitch as i64, 32) < 0 {
+        if ((fb_width > 0 && fb_height > 0) || live_w <= 0 || live_h <= 0)
+            && hr_fb_set_mode(eff_width as i64, eff_height as i64, eff_pitch as i64, 32) < 0
+        {
             log(b"[SERVO-ELF] WARNING: hr_fb_set_mode rejected dimensions");
         }
         FB_ADDR.store(fb_addr, Ordering::SeqCst);
@@ -609,8 +615,8 @@ unsafe fn reset_input_state_after_boot() {
     } else {
         FB_HEIGHT.load(Ordering::Relaxed) as i32
     };
-    CUR_MOUSE_X = (hr_mouse_x() as i32).clamp(0, (init_w - 1).max(799));
-    CUR_MOUSE_Y = (hr_mouse_y() as i32).clamp(0, (init_h - 1).max(599));
+    CUR_MOUSE_X = (hr_mouse_x() as i32).clamp(0, if init_w > 0 { init_w - 1 } else { 799 });
+    CUR_MOUSE_Y = (hr_mouse_y() as i32).clamp(0, if init_h > 0 { init_h - 1 } else { 599 });
     LAST_MOUSE_BUTTONS = 0;
 }
 

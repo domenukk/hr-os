@@ -326,9 +326,9 @@ export const DOM_HUD_SVGS = {
   breaker: (lit: boolean): string =>
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="13" height="12" style="display:inline-block;vertical-align:middle;opacity:${lit ? '1' : '0.72'};"><rect x="1.5" y="1.5" width="11" height="11" rx="1.5" fill="${lit ? '#064e3b' : '#2b0f19'}" stroke="${lit ? '#34d399' : '#f43f5e'}" stroke-width="1.2"/><path d="M7.8 3.2L4.6 7.5h2.5L6.2 10.8l3.4-4.5H7.1z" fill="${lit ? '#4ade80' : '#fb7185'}"/></svg>`,
   portal: (lit: boolean): string =>
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="13" height="12" style="display:inline-block;vertical-align:middle;opacity:${lit ? '1' : '0.65'};"><polygon points="7,1 12.5,4 12.5,10 7,13 1.5,10 1.5,4" fill="${lit ? '#065f46' : '#0a2216'}" stroke="${lit ? '#4ade80' : '#22c55e'}" stroke-width="1.2"/><circle cx="7" cy="7" r="2.6" fill="${lit ? '#86efac' : '#16a34a'}"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="13" height="12" style="display:inline-block;vertical-align:middle;"><path d="M7 1L12.5 4V10L7 13L1.5 10V4Z" fill="${lit ? '#065f46' : '#0f2f1f'}" stroke="${lit ? '#4ade80' : '#22c55e'}" stroke-width="1.3"/><rect x="5" y="5" width="4" height="4" rx="2" fill="${lit ? '#86efac' : '#22c55e'}"/></svg>`,
   secretStar: (got: number, total: number): string =>
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="11" height="11" style="display:inline-block;vertical-align:middle;"><polygon points="7,1 8.8,5 13,5.4 9.8,8.2 10.8,12.5 7,10.2 3.2,12.5 4.2,8.2 1,5.4 5.2,5" fill="${got >= total ? '#facc15' : '#475569'}" stroke="#fde047" stroke-width="0.9"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="12" height="12" style="display:inline-block;vertical-align:middle;"><path d="M7 1.2L8.7 5L12.8 5.4L9.7 8.1L10.6 12.2L7 10L3.4 12.2L4.3 8.1L1.2 5.4L5.3 5Z" fill="${got >= total ? '#facc15' : '#475569'}" stroke="#fde047" stroke-width="1"/></svg>`,
   weap: (id: number, active: boolean): string => {
     const fg = active ? '#fef08a' : '#cbd5e1';
     if (id === 2) {
@@ -1009,14 +1009,14 @@ export function renderDoomHtml(): string {
           <canvas id="doom-canvas" width="${DOOM_FB_WIDTH}" height="${DOOM_FB_HEIGHT}" style="width:100%;height:100%;display:block;image-rendering:pixelated;touch-action:none;"></canvas>
           <canvas id="doom-minimap" width="112" height="112" style="display:none;position:absolute;top:6px;right:6px;width:112px;height:112px;border:1px solid #38bdf8;background-color:#060910;image-rendering:pixelated;pointer-events:none;"></canvas>
           <div id="doom-msg-banner" style="display:none;position:absolute;top:6px;left:6px;max-width:calc(100% - 130px);background-color:${bannerBg};color:#fde047;border:1px solid #ca8a04;padding:2px 7px;font-family:DejaVu Sans Mono,monospace;font-size:9.5px;line-height:1.25;font-weight:bold;pointer-events:none;white-space:normal;"></div>
-          <div id="doom-obj-strip" style="display:none;position:absolute;bottom:5px;left:6px;background-color:${objBg};color:#cbd5e1;border-left:2px solid #38bdf8;padding:2px 6px;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;pointer-events:none;white-space:nowrap;max-width:calc(100% - 12px);overflow:hidden;text-overflow:ellipsis;"></div>
+          <div id="doom-obj-strip" style="display:inline-flex;visibility:hidden;align-items:center;position:absolute;bottom:5px;left:6px;background-color:${objBg};color:#cbd5e1;border-left:2px solid #38bdf8;padding:2px 6px;font-family:DejaVu Sans Mono,monospace;font-size:8.5px;pointer-events:none;white-space:nowrap;max-width:calc(100% - 12px);overflow:hidden;text-overflow:ellipsis;">${renderDomObjectiveSvgStripHtml(0, 0, 0, 1)}</div>
         </div>
         <div id="doom-overlay" style="display:none;position:absolute;inset:0;z-index:12;background-color:${overlayBg};color:#ffffff;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:10px 14px;text-align:center;cursor:default;overflow-y:auto;box-sizing:border-box;"></div>
       </div>
 
       <!-- Portrait / Mobile Dual-Thumb Touch Deck (>= 44x44 px touch targets + Strafe L/R) -->
-      <div id="doom-touch-deck" style="display:none;flex:0 0 auto;margin:3px 6px;padding:10px 12px;background-color:#0f172a;border:1px solid #334155;align-items:center;justify-content:space-between;gap:12px;box-sizing:border-box;">
-        <div style="display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,44px);gap:6px;">
+      <div id="doom-touch-deck" style="display:none;flex:0 0 auto;margin:3px 6px;padding:14px 14px;background-color:#0f172a;border:1px solid #334155;align-items:center;justify-content:space-between;gap:12px;box-sizing:border-box;">
+        <div style="display:grid;grid-template-columns:repeat(3,54px);grid-template-rows:repeat(2,48px);gap:6px;">
           <button class="doom-pad-btn" data-bit="${DoomInputBit.StrafeLeft}" title="Strafe Left" style="${deckBtnCss}font-size:10px;">SL</button>
           <button class="doom-pad-btn" data-bit="${DoomInputBit.Forward}" title="Forward" style="${deckBtnCss}">&#9650;</button>
           <button class="doom-pad-btn" data-bit="${DoomInputBit.StrafeRight}" title="Strafe Right" style="${deckBtnCss}font-size:10px;">SR</button>
@@ -1024,9 +1024,9 @@ export function renderDoomHtml(): string {
           <button class="doom-pad-btn" data-bit="${DoomInputBit.Back}" title="Back" style="${deckBtnCss}">&#9660;</button>
           <button class="doom-pad-btn" data-bit="${DoomInputBit.TurnRight}" title="Turn Right" style="${deckBtnCss}">&#9654;</button>
         </div>
-        <div style="display:flex;flex-direction:column;gap:8px;align-items:stretch;min-width:96px;">
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.Fire}" style="${deckBtnCss}min-height:52px;background-color:#7f1d1d;border-top-color:#ef4444;border-left-color:#ef4444;color:#fef2f2;font-size:13px;letter-spacing:1px;">FIRE</button>
-          <button class="doom-pad-btn" data-bit="${DoomInputBit.Use}" style="${deckBtnCss}min-height:42px;background-color:#1e3a8a;border-top-color:#3b82f6;border-left-color:#3b82f6;color:#eff6ff;font-size:11px;">USE</button>
+        <div style="display:flex;flex-direction:column;gap:8px;align-items:stretch;min-width:108px;">
+          <button class="doom-pad-btn" data-bit="${DoomInputBit.Fire}" style="${deckBtnCss}min-height:56px;background-color:#7f1d1d;border-top-color:#ef4444;border-left-color:#ef4444;color:#fef2f2;font-size:13px;letter-spacing:1px;">FIRE</button>
+          <button class="doom-pad-btn" data-bit="${DoomInputBit.Use}" style="${deckBtnCss}min-height:44px;background-color:#1e3a8a;border-top-color:#3b82f6;border-left-color:#3b82f6;color:#eff6ff;font-size:11px;">USE</button>
         </div>
       </div>
 

@@ -66,8 +66,8 @@ tar -xzf hr-os-v0.1.0-aarch64-microkernel.tar.gz
 ```
 
 ```bash
-# Build from source alongside sibling ../hr-lang (override via HR_LANG_ROOT)
-git clone https://github.com/domenukk/hr-lang.git && git clone https://github.com/domenukk/hr-os.git && cd hr-os
+# Build from source alongside sibling ../cit and ../hr-lang (override via HR_LANG_ROOT)
+git clone https://github.com/domenukk/cit.git && git clone https://github.com/domenukk/hr-lang.git && git clone https://github.com/domenukk/hr-os.git && cd hr-os
 just full-kernel && just run-full          # x86_64 Ring-3 microkernel
 just codegen-kernel && just run-disk-net   # ExFAT disk + E1000 (:8080 -> :80)
 just uefi-disk && just run-uefi            # OVMF UEFI + FAT32 ESP + ExFAT GPT

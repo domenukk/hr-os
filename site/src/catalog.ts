@@ -46,7 +46,7 @@ export const OS_SLIDES: readonly OsSlide[] = [
     src: "assets/09_qemu_hr_doom.gif",
     alt: "Animated capture of DOM retro HR-Lang raycaster running in bare-metal HR-OS",
     caption:
-      "Live animated capture of DOM — a 320x192 software-rendered 2.5D raycaster written in HR-Lang (textured floors/ceilings, dynamic lights, 3 weapons, 3 levels), compiled to WebAssembly, and running on bare-metal QEMU.",
+      "Live animated capture of DOM — a 320x192 software-rendered 2.5D raycaster written in HR-Lang (textured floors/ceilings, dynamic lights, 3 weapons, 5 interconnected puzzle sectors with keycards, breaker switches, laser gates, and secrets), compiled to WebAssembly, and running on bare-metal QEMU.",
   },
   {
     id: "acid2",
@@ -152,7 +152,8 @@ export const BOOT_SNIPPETS: readonly BootSnippet[] = [
     id: "source-kernel",
     label: "Build from Source",
     code: [
-      "# Clone HR-OS alongside the sibling HR-Lang compiler repository",
+      "# Clone HR-OS alongside the sibling CIT runtime and HR-Lang compiler repositories",
+      "git clone https://github.com/domenukk/cit.git",
       "git clone https://github.com/domenukk/hr-lang.git",
       "git clone https://github.com/domenukk/hr-os.git",
       "cd hr-os",

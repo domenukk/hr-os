@@ -243,7 +243,7 @@ mod servo_runtime_glue {
     fn create_servo_preferences() -> Preferences {
         let mut preferences = Preferences::default();
         preferences.user_agent =
-            String::from("CosmoBrowse/0.1 (https://github.com/domenukk/hr-lang) Servo/0.9.0");
+            String::from("CosmoBrowse/0.1 (https://github.com/domenukk/hr-os) Servo/0.9.0");
         preferences.fonts_default = "sans-serif".to_string();
         preferences.fonts_sans_serif = "DejaVu Sans, sans-serif".to_string();
         preferences.fonts_serif = "DejaVu Serif, serif".to_string();

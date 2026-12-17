@@ -223,10 +223,11 @@ unsafe fn handle_ring3_write(fd: usize, buf_uaddr: usize, count: usize) -> i64 {
 }
 
 unsafe fn handle_ring3_fb_info(out_uaddr: usize) -> i64 {
+    let (w, h, pitch) = crate::framebuffer::active_dimensions();
     let info = Ring3FbInfo {
-        width: crate::framebuffer::hr_fb_width(),
-        height: crate::framebuffer::hr_fb_height(),
-        pitch: crate::framebuffer::hr_fb_pitch(),
+        width: i64::from(w),
+        height: i64::from(h),
+        pitch: i64::from(pitch),
         bpp: 32,
     };
     let rc = crate::paging::hr_copy_to_user(

@@ -8,6 +8,7 @@
 
 #[cfg(target_arch = "x86_64")]
 use core::arch::asm;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 pub use crate::fb_blend::{copy_row_avx512_stream, hr_fb_avx512_stream_copy};
 
@@ -31,6 +32,41 @@ pub(crate) static mut FB: FbState = FbState {
     bpp: 0,
     ready: false,
 };
+
+const FB_GEOM_WIDTH_SHIFT: u32 = 48;
+const FB_GEOM_HEIGHT_SHIFT: u32 = 32;
+const FB_GEOM_DIM_MASK: u64 = 0xFFFF;
+const FB_GEOM_PITCH_MASK: u64 = 0xFFFF_FFFF;
+
+/// Lock-free packed framebuffer geometry: `(width: u16 << 48) | (height: u16 << 32) | (pitch: u32)`.
+/// Guarantees torn-free SMP reads across concurrent AVF `SET_VIEWPORT` resizes and `HROS_SYS_FB_INFO`.
+static FB_GEOMETRY_PACKED: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+const fn pack_fb_geometry(width: u32, height: u32, pitch: u32) -> u64 {
+    (((width as u64) & FB_GEOM_DIM_MASK) << FB_GEOM_WIDTH_SHIFT)
+        | (((height as u64) & FB_GEOM_DIM_MASK) << FB_GEOM_HEIGHT_SHIFT)
+        | ((pitch as u64) & FB_GEOM_PITCH_MASK)
+}
+
+#[inline]
+pub(crate) unsafe fn store_fb_geometry(width: u32, height: u32, pitch: u32) {
+    FB.width = width;
+    FB.height = height;
+    FB.pitch = pitch;
+    FB_GEOMETRY_PACKED.store(pack_fb_geometry(width, height, pitch), Ordering::Release);
+}
+
+/// Atomically loads `(width, height, pitch)` in a single `Acquire` load.
+#[inline]
+pub(crate) fn active_dimensions() -> (u32, u32, u32) {
+    let packed = FB_GEOMETRY_PACKED.load(Ordering::Acquire);
+    (
+        ((packed >> FB_GEOM_WIDTH_SHIFT) & FB_GEOM_DIM_MASK) as u32,
+        ((packed >> FB_GEOM_HEIGHT_SHIFT) & FB_GEOM_DIM_MASK) as u32,
+        (packed & FB_GEOM_PITCH_MASK) as u32,
+    )
+}
 
 // ─── Target Resolution ──────────────────────────────────────────────────────
 
@@ -148,9 +184,7 @@ mod bga {
         );
 
         FB.addr = BGA_LFB_ADDR;
-        FB.width = FB_WIDTH;
-        FB.height = FB_HEIGHT;
-        FB.pitch = FB_WIDTH * (FB_BPP / 8);
+        store_fb_geometry(FB_WIDTH, FB_HEIGHT, FB_WIDTH * (FB_BPP / 8));
         FB.bpp = FB_BPP;
         FB.ready = true;
 
@@ -180,9 +214,7 @@ mod aarch64_fb {
         } else {
             AARCH64_FB_ADDR
         };
-        FB.width = FB_WIDTH;
-        FB.height = FB_HEIGHT;
-        FB.pitch = FB_WIDTH * (FB_BPP / 8);
+        store_fb_geometry(FB_WIDTH, FB_HEIGHT, FB_WIDTH * (FB_BPP / 8));
         FB.bpp = FB_BPP;
         FB.ready = true;
 
@@ -212,9 +244,7 @@ pub unsafe extern "C" fn hr_fb_init() -> i64 {
     if crate::virtio_gpu::hr_gpu_init() > 0 {
         if let Some((addr, width, height)) = crate::virtio_gpu::active_geometry() {
             FB.addr = addr;
-            FB.width = width;
-            FB.height = height;
-            FB.pitch = width * (FB_BPP / 8);
+            store_fb_geometry(width, height, width * (FB_BPP / 8));
             FB.bpp = FB_BPP;
             FB.ready = true;
             return 1;
@@ -255,7 +285,7 @@ pub unsafe extern "C" fn hr_fb_addr() -> i64 {
 /// # Safety
 /// Caller must ensure the framebuffer subsystem was initialized via `hr_fb_init`.
 pub unsafe extern "C" fn hr_fb_width() -> i64 {
-    FB.width as i64
+    active_dimensions().0 as i64
 }
 
 /// Get framebuffer height in pixels.
@@ -263,7 +293,7 @@ pub unsafe extern "C" fn hr_fb_width() -> i64 {
 /// # Safety
 /// Caller must ensure the framebuffer subsystem was initialized via `hr_fb_init`.
 pub unsafe extern "C" fn hr_fb_height() -> i64 {
-    FB.height as i64
+    active_dimensions().1 as i64
 }
 
 /// Get framebuffer pitch (bytes per scanline).
@@ -271,7 +301,7 @@ pub unsafe extern "C" fn hr_fb_height() -> i64 {
 /// # Safety
 /// Caller must ensure the framebuffer subsystem was initialized via `hr_fb_init`.
 pub unsafe extern "C" fn hr_fb_pitch() -> i64 {
-    FB.pitch as i64
+    active_dimensions().2 as i64
 }
 
 /// Dynamically configure the active framebuffer geometry (`width`, `height`, `pitch`, `bpp`).
@@ -321,9 +351,7 @@ pub extern "C" fn hr_fb_set_mode(width: i64, height: i64, pitch: i64, bpp: i64) 
         }
     }
     unsafe {
-        FB.width = width as u32;
-        FB.height = height as u32;
-        FB.pitch = resolved_pitch as u32;
+        store_fb_geometry(width as u32, height as u32, resolved_pitch as u32);
         FB.bpp = 32;
     }
     0
@@ -755,9 +783,7 @@ mod tests {
             let saved_ready = FB.ready;
 
             FB.addr = fb_slice_ptr as u64;
-            FB.width = W as u32;
-            FB.height = H as u32;
-            FB.pitch = (W * 4) as u32;
+            store_fb_geometry(W as u32, H as u32, (W * 4) as u32);
             FB.bpp = 32;
             FB.ready = true;
 
@@ -770,9 +796,7 @@ mod tests {
             hr_fb_copy_rect(1, 2, 2, 2, 4, 1);
 
             FB.addr = saved_addr;
-            FB.width = saved_w;
-            FB.height = saved_h;
-            FB.pitch = saved_pitch;
+            store_fb_geometry(saved_w, saved_h, saved_pitch);
             FB.bpp = saved_bpp;
             FB.ready = saved_ready;
 
@@ -790,6 +814,25 @@ mod tests {
             assert_eq!(*fb_slice_ptr.add(2 * W + 2), (3 << 8) | 2);
             assert_eq!(*fb_slice_ptr.add(2 * W + 5), (3 << 8) | 5);
             assert_eq!(*fb_slice_ptr.add(5 * W + 7), (6 << 8) | 7);
+        }
+    }
+
+    #[test]
+    fn fb_geometry_packed_roundtrips_portrait_and_landscape_modes() {
+        let saved = active_dimensions();
+        let cases: [(u32, u32, u32); 3] = [(512, 992, 2048), (776, 648, 3104), (1920, 1080, 8192)];
+        unsafe {
+            for (w, h, pitch) in cases {
+                assert_eq!(
+                    hr_fb_set_mode(i64::from(w), i64::from(h), i64::from(pitch), 32),
+                    0
+                );
+                assert_eq!(active_dimensions(), (w, h, pitch));
+                assert_eq!(hr_fb_width(), i64::from(w));
+                assert_eq!(hr_fb_height(), i64::from(h));
+                assert_eq!(hr_fb_pitch(), i64::from(pitch));
+            }
+            store_fb_geometry(saved.0, saved.1, saved.2);
         }
     }
 }

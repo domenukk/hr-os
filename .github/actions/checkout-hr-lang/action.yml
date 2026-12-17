@@ -8,9 +8,9 @@ description: >
 
 inputs:
   hr-lang-ref:
-    description: Git ref (branch, tag, or SHA) of domenukk/hr-lang to check out.
+    description: Git ref (branch, tag, or commit SHA) of domenukk/hr-lang matching hr-os/Cargo.lock.
     required: false
-    default: main
+    default: 57f9b85de2e60cdfd342a2a3df0ac951f269a69f
   cit-ref:
     description: Optional override for domenukk/cit ref (defaults to hr-lang's pinned SHA).
     required: false

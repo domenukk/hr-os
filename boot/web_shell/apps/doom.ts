@@ -200,15 +200,16 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     const overlayActive = activeOverlay !== DomOverlayKind.None;
     if (touchDeck) {
       touchDeck.style.display = isPortraitTouch ? 'flex' : 'none';
-      touchDeck.style.flex = isPortraitTouch && !overlayActive ? '1 1 auto' : '0 0 auto';
+      touchDeck.style.flex = '0 0 auto';
     }
     if (stage) {
-      stage.style.flex = isPortraitTouch && !overlayActive ? '0 0 auto' : '1 1 auto';
-      stage.style.aspectRatio = isPortraitTouch && !overlayActive ? '320 / 192' : '';
+      stage.style.flex = '1 1 auto';
+      stage.style.aspectRatio = '';
     }
     if (viewport) {
       viewport.style.width = isPortraitTouch ? '100%' : 'auto';
-      viewport.style.height = isPortraitTouch && overlayActive ? 'auto' : '100%';
+      viewport.style.height = isPortraitTouch ? 'auto' : '100%';
+      viewport.style.aspectRatio = isPortraitTouch && !overlayActive ? '4 / 3' : '320 / 192';
     }
     if (minimap) {
       const mSz = isPortraitTouch ? '80px' : '112px';
@@ -455,25 +456,15 @@ export function bindDoomControls(body: HTMLElement, wm?: WindowManagerInterface)
     }
     if (objStripEl) {
       const kMask = snap.keys & 7;
-      const objKey =
-        (gameplayHudVisible ? 1 : 0) |
-        ((snap.level & 15) << 1) |
-        (kMask << 5) |
-        ((snap.secretsGot & 31) << 8) |
-        ((snap.secretsTotal & 31) << 13);
+      const objHtmlKey = (snap.level & 15) | (kMask << 4) | ((snap.secretsGot & 31) << 7) | ((snap.secretsTotal & 31) << 12);
+      const objKey = (gameplayHudVisible ? 1 : 0) | (objHtmlKey << 1);
       if (objKey !== lastObjKey) {
+        const prevHtmlKey = lastObjKey < 0 ? 1 << 12 : lastObjKey >>> 1;
         lastObjKey = objKey;
-        if (gameplayHudVisible) {
-          objStripEl.innerHTML = renderDomObjectiveSvgStripHtml(
-            snap.level,
-            kMask,
-            snap.secretsGot,
-            snap.secretsTotal
-          );
-          objStripEl.style.display = 'block';
-        } else {
-          objStripEl.style.display = 'none';
+        if (gameplayHudVisible && objHtmlKey !== prevHtmlKey) {
+          objStripEl.innerHTML = renderDomObjectiveSvgStripHtml(snap.level, kMask, snap.secretsGot, snap.secretsTotal);
         }
+        objStripEl.style.visibility = gameplayHudVisible ? 'visible' : 'hidden';
       }
     }
 

@@ -776,14 +776,8 @@ pub(crate) fn apply_viewport_resize(width: u16, height: u16) -> bool {
     if total_bytes == 0 || total_bytes > super::AVF_FB_MAX_BYTES {
         return false;
     }
-    // SAFETY: Framebuffer mode dimensions are read-only boot/mode state.
-    let (cur_w, cur_h) = unsafe {
-        (
-            crate::framebuffer::hr_fb_width(),
-            crate::framebuffer::hr_fb_height(),
-        )
-    };
-    if cur_w == i64::from(w) && cur_h == i64::from(h) {
+    let (cur_w, cur_h, _) = crate::framebuffer::active_dimensions();
+    if cur_w == u32::from(w) && cur_h == u32::from(h) {
         return false;
     }
     if crate::framebuffer::hr_fb_set_mode(i64::from(w), i64::from(h), i64::from(w) * 4, 32) != 0 {
