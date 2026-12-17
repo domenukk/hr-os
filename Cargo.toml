@@ -46,7 +46,7 @@ strip = "debuginfo"
 hr-lang = { path = "../hr-lang" }
 clap = { version = "4", features = ["derive"] }
 colored = "3"
-rustc-hash = "2.1.4"
+rustc-hash = "2.1.5"
 
 [dev-dependencies]
 libhr_common = { path = "../hr-lang/crates/libhr_common" }
