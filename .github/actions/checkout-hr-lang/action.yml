@@ -8,13 +8,13 @@ inputs:
   hr-lang-ref:
     description: Git ref (branch, tag, or commit SHA) of domenukk/hr-lang matching hr-os/Cargo.lock.
     required: false
-    default: 21826102bb628493718d01982a849854f19baf0c
+    default: 29c0c184e11b9b24f2adc1fb4487208711c85be1
 
 runs:
   using: composite
   steps:
     - name: Checkout sibling domenukk/hr-lang
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: domenukk/hr-lang
         ref: ${{ inputs.hr-lang-ref }}

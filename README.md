@@ -4,7 +4,7 @@ Capability-based `x86_64` and `AArch64` microkernel and bare-metal Servo desktop
 
 HR-OS exercises HR-Lang end to end on real systems software — page-table isolation, capability IPC, device drivers, TCP + TLS 1.3 networking, and a 21-app desktop running on QEMU, OVMF UEFI, unrooted Android AVF/pKVM devices, and WebAssembly in the browser.
 
-**[Live Browser OS](https://domenukk.github.io/hr-os/)** · **[Fullscreen Desktop](https://domenukk.github.io/hr-os/desktop_shell.html)** · **[Play DOM](https://domenukk.github.io/hr-os/desktop_shell.html?app=app-doom)** · **[HR-Lang](https://github.com/domenukk/hr-lang)** · **[HR-Lang Playground](https://domenukk.github.io/hr-lang/#playground)** · **[Releases](https://github.com/domenukk/hr-os/releases/latest)**
+**[Live Browser OS](https://dmnk.co/hr-os/)** · **[Fullscreen Desktop](https://dmnk.co/hr-os/desktop_shell.html)** · **[Play DOM](https://dmnk.co/hr-os/desktop_shell.html?app=app-doom)** · **[HR-Lang](https://github.com/domenukk/hr-lang)** · **[HR-Lang Playground](https://dmnk.co/hr-lang/#playground)** · **[Releases](https://github.com/domenukk/hr-os/releases/latest)**
 
 ---
 
@@ -60,7 +60,7 @@ All Rust dependencies resolve directly from `crates.io` (`hr-lang`, `hr-frontend
 
 ### 1. Run in the Browser (No Install)
 
-Open **[domenukk.github.io/hr-os/](https://domenukk.github.io/hr-os/)** (or **[fullscreen desktop](https://domenukk.github.io/hr-os/desktop_shell.html)** / **[DOM directly](https://domenukk.github.io/hr-os/desktop_shell.html?app=app-doom)**). Everything runs client-side in WebAssembly:
+Open **[dmnk.co/hr-os/](https://dmnk.co/hr-os/)** (or **[fullscreen desktop](https://dmnk.co/hr-os/desktop_shell.html)** / **[DOM directly](https://dmnk.co/hr-os/desktop_shell.html?app=app-doom)**). Everything runs client-side in WebAssembly:
 
 - **Command Prompt** executes the compiled microkernel (`hros_kernel.wasm`) via `kernel sysinfo`, `kernel ps`, `kernel ipc_demo`, and WASI (`wasi run /mnt/exfat/hello.wasm`).
 - **HR-Code 6.0** compiles and runs HR-Lang programs in the browser via `hr_frontend.wasm`.

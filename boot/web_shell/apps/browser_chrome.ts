@@ -238,6 +238,7 @@ export interface BrowserTabSession {
 }
 
 const DEFAULT_BOOKMARKS: BrowserBookmarkEntry[] = [
+  { title: 'HR-Lang Playground', url: 'https://dmnk.co/hr-lang/#playground' },
   { title: 'Example Domain (HTTPS)', url: BROWSER_URLS.EXAMPLE_ORG },
   { title: 'Servo Browser Engine', url: 'https://servo.org' },
   { title: 'HR-OS Tools Hub', url: BROWSER_URLS.TOOLS_PORTAL },

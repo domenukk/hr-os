@@ -484,13 +484,13 @@ release-version:
 # Verify version parity across all 6 HR-OS Cargo manifests and Cobalt Web Shell
 [group('release')]
 check-versions:
-    python3 -B -c 'import json, pathlib, sys, tomllib; v = sys.argv[1]; ms = ["Cargo.toml", "runtime_nostd/Cargo.toml", "libc_stubs/Cargo.toml", "libhr_user/Cargo.toml", "boot/flm_port/Cargo.toml", "boot/servo_port/Cargo.toml"]; errs = [f"{m}: {got} != {v}" for m in ms for got in (tomllib.loads(pathlib.Path(m).read_text(encoding="utf-8"))["package"]["version"],) if got != v]; wp = json.loads(pathlib.Path("boot/web_shell/package.json").read_text(encoding="utf-8"))["version"]; errs += [f"boot/web_shell/package.json: {wp} != {v}"] if wp != v else []; sys.exit("Version mismatch: " + ", ".join(errs) if errs else 0)' "{{version}}"
-    @echo "[OK] Verified version {{version}} across all 6 HR-OS crates and Cobalt Web Shell"
+    python3 -B scripts/check_versions.py --expected "{{version}}"
 
 # Create annotated git tag v<version> from a clean verified working tree (does not push)
 [group('release')]
-release-tag: check-versions
+release-tag:
     test -z "$(git status --porcelain)"
+    python3 -B scripts/check_versions.py --expected "{{version}}" --check-remote-tag
     git rev-parse -q --verify "refs/tags/v{{version}}^{commit}" >/dev/null || git tag -a "v{{version}}" -m "HR-OS v{{version}}"
 
 # Publish HR-OS GitHub release and Pages by tagging v<version> and pushing main + tag

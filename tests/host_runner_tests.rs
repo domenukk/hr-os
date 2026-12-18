@@ -8,7 +8,9 @@
 //! 4) Servo Browser rendering integration on host framebuffer.
 //! 5) Tear-free VBLANK flip synchronization and graceful OS shutdown.
 
-use std::sync::Once;
+use std::sync::{Mutex, Once};
+
+static HOST_RUNNER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 use hr_lang::{
     interpreter::{env::Env, interpret_with_env, value::Value},
@@ -52,6 +54,9 @@ fn setup_host_runner_bridge() {
 
 #[test]
 fn test_host_runner_http_request_handling() {
+    let _guard = HOST_RUNNER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     setup_host_runner_bridge();
     clear_simulated_memory();
 
@@ -111,6 +116,9 @@ cooked is_ok_root >_<
 
 #[test]
 fn test_host_runner_full_boot_subsystems() {
+    let _guard = HOST_RUNNER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     setup_host_runner_bridge();
     clear_simulated_memory();
 
@@ -154,6 +162,9 @@ cooked root_pid +_+ inode +_+ vb >_<
 
 #[test]
 fn test_host_runner_input_injection_and_event_pump() {
+    let _guard = HOST_RUNNER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     setup_host_runner_bridge();
     clear_simulated_memory();
 
@@ -200,6 +211,9 @@ cooked processed >_<
 
 #[test]
 fn test_host_runner_graceful_shutdown() {
+    let _guard = HOST_RUNNER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     setup_host_runner_bridge();
     clear_simulated_memory();
     hr_os::host_os::gfx::GLOBAL_HOST_GFX

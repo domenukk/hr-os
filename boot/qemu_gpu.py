@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import fcntl
 import os
 import pathlib
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -27,6 +29,10 @@ DEFAULT_HOSTMEM_MB = 256
 DEFAULT_XRES = 1280
 DEFAULT_YRES = 720
 PROBE_TIMEOUT_SEC = 5.0
+KVM_DEVICE_PATH = "/dev/kvm"
+KVM_GET_API_VERSION = 0xAE00
+KVM_EXPECTED_API_VERSION = 12
+X86_KVM_REQUIRED_FLAGS = ("smep", "smap", "umip")
 VALID_MODES = ("auto", "venus", "virgl", "2d", "vga")
 VALID_DISPLAYS = ("auto", "headless", "gui", "none")
 
@@ -117,6 +123,66 @@ def _run_probe(cmd: list[str]) -> str:
         return ""
 
 
+def _probe_kvm_usable(arch: str) -> bool:
+    """Return True iff `/dev/kvm` is functional and host CPU exposes required security flags."""
+    if os.environ.get("HROS_QEMU_FORCE_TCG") == "1":
+        return False
+    if not os.access(KVM_DEVICE_PATH, os.R_OK | os.W_OK):
+        return False
+    if arch == "x86_64":
+        cpuinfo = pathlib.Path("/proc/cpuinfo")
+        if cpuinfo.is_file():
+            flags_text = cpuinfo.read_text(encoding="utf-8", errors="replace")
+            if not all(re.search(rf"\b{feat}\b", flags_text) for feat in X86_KVM_REQUIRED_FLAGS):
+                return False
+    try:
+        fd = os.open(KVM_DEVICE_PATH, os.O_RDWR | os.O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        return fcntl.ioctl(fd, KVM_GET_API_VERSION, 0) == KVM_EXPECTED_API_VERSION
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def _probe_egl_headless_usable(qbin: str, rendernode: str | None) -> bool:
+    """Verify QEMU can actually initialize `egl-headless` against `rendernode`."""
+    if rendernode is None:
+        return False
+    try:
+        res = subprocess.run(
+            [
+                qbin,
+                *extra_bios_args(),
+                "-accel",
+                "tcg",
+                "-m",
+                "64M",
+                "-vga",
+                "none",
+                "-display",
+                f"egl-headless,rendernode={rendernode}",
+                "-monitor",
+                "none",
+                "-serial",
+                "none",
+                "-S",
+                "-qmp",
+                "stdio",
+            ],
+            input='{"execute":"qmp_capabilities"}\n{"execute":"quit"}\n',
+            capture_output=True,
+            text=True,
+            timeout=PROBE_TIMEOUT_SEC,
+            check=False,
+        )
+        return res.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def probe_host_gpu(arch: str = "x86_64", qemu_bin: str | None = None) -> HostGpuCapabilities:
     """Probe QEMU device/display plugins and host GPU acceleration support."""
     qbin = qemu_bin or resolve_qemu_binary(arch)
@@ -126,31 +192,35 @@ def probe_host_gpu(arch: str = "x86_64", qemu_bin: str | None = None) -> HostGpu
 
     gl_props = _run_probe([qbin, "-device", "virtio-gpu-gl-pci,help"]) if has_gl else ""
     disp_help = _run_probe([qbin, "-display", "help"])
+    rendernode = discover_rendernode()
+    has_egl = (
+        ("egl-headless" in disp_help)
+        and (rendernode is None or _probe_egl_headless_usable(qbin, rendernode))
+    )
 
     sys_os = platform.system()
     sys_arch = platform.machine()
     same_arch = (arch == "x86_64" and sys_arch == "x86_64") or (
         arch == "aarch64" and sys_arch in ("aarch64", "arm64")
     )
-    has_kvm = (
-        sys_os == "Linux"
+    has_kvm = sys_os == "Linux" and same_arch and _probe_kvm_usable(arch)
+    has_hvf = (
+        sys_os == "Darwin"
         and same_arch
-        and os.path.exists("/dev/kvm")
-        and os.access("/dev/kvm", os.R_OK | os.W_OK)
+        and os.environ.get("HROS_QEMU_FORCE_TCG") != "1"
     )
-    has_hvf = sys_os == "Darwin" and same_arch
 
     return HostGpuCapabilities(
         qemu_bin=qbin,
         arch=arch,
-        rendernode=discover_rendernode(),
+        rendernode=rendernode,
         has_virtio_gpu_gl=has_gl,
         has_virtio_gpu_2d=has_2d,
         has_virgl_prop="virgl=" in gl_props,
         has_blob_prop="blob=" in gl_props,
         has_venus_prop="venus=" in gl_props,
         has_hostmem_prop="hostmem=" in gl_props,
-        has_egl_headless="egl-headless" in disp_help,
+        has_egl_headless=has_egl,
         has_gtk_gl="gtk" in disp_help,
         has_sdl_gl="sdl" in disp_help,
         has_kvm=has_kvm,
@@ -284,7 +354,7 @@ def build_qemu_command(
         else:
             cmd.extend(["-display", "none"])
     else:
-        cmd.extend(["-device", "VGA,vgamem_mb=16"])
+        cmd.extend(["-vga", "none", "-device", "VGA,vgamem_mb=16"])
         if display in ("headless", "none") or not has_gui_env:
             cmd.extend(["-display", "none"])
 

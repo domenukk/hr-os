@@ -7,7 +7,9 @@
 //! 4) Keyboard, mouse, and scroll event injection and polling
 //! 5) HR-Lang HostGfxDriver execution via the interpreter
 
-use std::sync::Once;
+use std::sync::{Mutex, Once};
+
+static HOST_GFX_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 use hr_lang::{
     interpreter::{env::Env, interpret_with_env, value::Value},
@@ -82,6 +84,7 @@ fn test_host_gfx_put_and_read_pixel() {
 
 #[test]
 fn test_host_gfx_present_rect_dirty_tracking() {
+    let _guard = HOST_GFX_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     clear_simulated_memory();
     let mut driver = HostGfxDriver::new(800, 600);
     driver.init(800, 600);
@@ -151,6 +154,7 @@ fn test_host_gfx_composite_surface_alpha_blending() {
 
 #[test]
 fn test_host_gfx_event_injection_and_polling() {
+    let _guard = HOST_GFX_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     clear_simulated_memory();
     let mut driver = HostGfxDriver::new(800, 600);
     driver.init(800, 600);
@@ -204,6 +208,7 @@ fn test_host_gfx_event_injection_and_polling() {
 
 #[test]
 fn test_host_gfx_hr_lang_driver_execution() {
+    let _guard = HOST_GFX_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     setup_bridge();
     clear_simulated_memory();
 

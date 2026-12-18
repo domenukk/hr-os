@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import os
 import pathlib
@@ -21,6 +22,24 @@ if _BOOT_DIR not in sys.path:
     sys.path.insert(0, _BOOT_DIR)
 from hr_lang_paths import resolve_hr_frontend_wasm
 KVM_DEVICE_PATH = "/dev/kvm"
+KVM_GET_API_VERSION = 0xAE00
+KVM_EXPECTED_API_VERSION = 12
+
+
+def probe_linux_kvm_usable() -> bool:
+    """Return True iff `/dev/kvm` opens read-write and responds to `KVM_GET_API_VERSION == 12`."""
+    if not os.access(KVM_DEVICE_PATH, os.R_OK | os.W_OK):
+        return False
+    try:
+        fd = os.open(KVM_DEVICE_PATH, os.O_RDWR | os.O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        return fcntl.ioctl(fd, KVM_GET_API_VERSION, 0) == KVM_EXPECTED_API_VERSION
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
 
 SHARED_DOCS: tuple[str, ...] = (
     "README.md",
@@ -157,7 +176,7 @@ def qemu_accel_args(
         can_use_kvm = (
             kvm_accessible
             if kvm_accessible is not None
-            else os.access(KVM_DEVICE_PATH, os.R_OK | os.W_OK)
+            else probe_linux_kvm_usable()
         )
         if can_use_kvm:
             return ["-accel", "kvm", "-cpu", "host"]

@@ -7,7 +7,7 @@
  */
 
 import { AppId, BROWSER_URLS, ShellEvent, escapeHtml } from '../core/types';
-import { applySolidSurface } from '../core/surface';
+import { applySolidSurface, isStaticWebHost } from '../core/surface';
 import { AUDIO_ENGINE } from '../core/audio';
 import { HR_HOST_SDK } from '../core/hr_host_sdk';
 import { VS6_SVG_ICONS } from '../core/hr_debugger_theme';
@@ -96,11 +96,14 @@ export function renderCosmoStartPageHtml(bookmarks: BrowserBookmarkEntry[]): str
     </button>`
   ).join('');
 
+  const staticWeb = isStaticWebHost();
   const favChips = bookmarks
     .slice(0, 8)
-    .map(
-      b => `<a href="#" class="sp-fav-chip" data-url="${escapeHtml(b.url)}" style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;background-color:#eef4fc;border:1px solid #b8cbe6;color:#0f2b5b;text-decoration:none;font-size:10.5px;max-width:180px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">${VS6_SVG_ICONS.starFav}<span>${escapeHtml(b.title)}</span></a>`
-    )
+    .map(b => {
+      const extNewTab = staticWeb && /^https:\/\/dmnk\.co\/hr-lang\b/i.test(b.url);
+      const hrefAttr = extNewTab ? `${escapeHtml(b.url)}" target="_blank" rel="noopener` : '#';
+      return `<a href="${hrefAttr}" class="sp-fav-chip"${extNewTab ? ' data-ext-tab="1"' : ''} data-url="${escapeHtml(b.url)}" style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;background-color:#eef4fc;border:1px solid #b8cbe6;color:#0f2b5b;text-decoration:none;font-size:10.5px;max-width:180px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">${VS6_SVG_ICONS.starFav}<span>${escapeHtml(b.title)}</span></a>`;
+    })
     .join('');
 
   return `<div class="cosmo-startpage" style="min-height:100%;background-color:#f4f7fc;color:#0f172a;font-family:'DejaVu Sans',sans-serif;padding:22px 24px 20px 24px;box-sizing:border-box;">
@@ -236,6 +239,7 @@ export function bindCosmoBuiltinPage(
         a.style.color = '#0f2b5b';
       };
       a.onclick = ev => {
+        if (a.getAttribute('data-ext-tab') === '1') return;
         ev.preventDefault();
         const u = a.getAttribute('data-url');
         if (u) navigateTo(u);

@@ -905,14 +905,27 @@ export class DesktopShell {
     if (typeof document !== 'undefined' && isStaticWebHost()) {
       const trayEl = document.getElementById('taskbar-system-tray');
       if (trayEl && !document.getElementById('tray-hros-home') && typeof document.createElement === 'function') {
+        const trayLinkCss =
+          'color:inherit;text-decoration:none;font-family:DejaVu Sans,sans-serif;font-size:10px;font-weight:bold;opacity:0.92;padding:1px 5px;margin-right:2px;white-space:nowrap;border-radius:2px;';
+        const langLink = document.createElement('a');
+        langLink.id = 'tray-hrlang-home';
+        langLink.className = 'tray-ext-link';
+        langLink.href = 'https://dmnk.co/hr-lang/#playground';
+        langLink.target = '_blank';
+        langLink.rel = 'noopener';
+        langLink.title = 'Try HR-Lang in the browser playground';
+        langLink.textContent = 'HR-Lang';
+        langLink.style.cssText = trayLinkCss;
         const homeLink = document.createElement('a');
         homeLink.id = 'tray-hros-home';
+        homeLink.className = 'tray-ext-link';
         homeLink.href = './';
+        homeLink.target = '_top';
         homeLink.title = 'Return to HR-OS home page';
         homeLink.textContent = 'HR-OS';
-        homeLink.style.cssText =
-          'color:inherit;text-decoration:none;font-family:DejaVu Sans,sans-serif;font-size:10px;font-weight:bold;opacity:0.9;padding:1px 5px;margin-right:2px;white-space:nowrap;';
-        trayEl.insertBefore(homeLink, trayEl.firstChild);
+        homeLink.style.cssText = trayLinkCss;
+        trayEl.insertBefore(langLink, trayEl.firstChild);
+        trayEl.insertBefore(homeLink, langLink);
       }
     }
     if (typeof document !== 'undefined' && document.body && rgbBrowser) {

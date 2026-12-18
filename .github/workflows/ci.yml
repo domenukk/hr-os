@@ -27,7 +27,7 @@ jobs:
     name: Hygiene, Formatting & Release Manifest Parity
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: hr-os
       - uses: ./hr-os/.github/actions/checkout-hr-lang
@@ -50,6 +50,7 @@ jobs:
         run: |
           python3 -B scripts/lint_hygiene.py --self-test
           python3 -B scripts/lint_hygiene.py
+          python3 -B scripts/check_versions.py
           python3 -B - <<'PY'
           import pathlib, re, sys
           rel_yml = pathlib.Path(".github/workflows/release.yml").read_text(encoding="utf-8")
@@ -70,7 +71,7 @@ jobs:
     name: HR-OS Bare-Metal Crates, Host Suites, Fuzzers & Web Shell
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: hr-os
       - uses: ./hr-os/.github/actions/checkout-hr-lang
@@ -82,7 +83,7 @@ jobs:
         with:
           components: clippy
           targets: wasm32-unknown-unknown,wasm32-wasip1
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -164,8 +165,9 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       LLVM_SYS_211_PREFIX: /usr/lib/llvm-21
+      HROS_QEMU_FORCE_TCG: "1"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: hr-os
       - uses: ./hr-os/.github/actions/checkout-hr-lang
