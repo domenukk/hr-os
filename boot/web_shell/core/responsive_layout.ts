@@ -209,9 +209,29 @@ html[data-hros-layout="phone"] #taskbar {
   height: ${PHONE_TASKBAR_HEIGHT_PX}px;
 }
 html[data-hros-layout="phone"] #start-menu-btn {
+  width: 68px;
+  min-width: 68px;
+  max-width: 68px;
   height: ${PHONE_TASKBAR_HEIGHT_PX}px;
-  padding: 0 13px;
-  font-size: 13px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+html[data-hros-layout="phone"] #taskbar-system-tray {
+  padding: 0 6px;
+  gap: 4px;
+}
+html[data-hros-layout="phone"] #tray-hros-home {
+  display: none;
+}
+@media (max-width: 350px) {
+  html[data-hros-layout="phone"] #tray-hrlang-home {
+    display: none;
+  }
+}
+html[data-hros-layout="phone"] .window-frame {
+  max-width: 100%;
+  max-height: calc(100vh - ${PHONE_TASKBAR_HEIGHT_PX}px);
+  max-height: calc(100dvh - ${PHONE_TASKBAR_HEIGHT_PX}px);
 }
 html[data-hros-layout="phone"] #taskbar-window-tabs {
   overflow: hidden;
@@ -261,6 +281,7 @@ html[data-hros-layout="phone"] #start-menu-popup {
   width: calc(100vw - 12px);
   max-width: 344px;
   max-height: calc(100vh - ${PHONE_TASKBAR_HEIGHT_PX + 10}px);
+  max-height: calc(100dvh - ${PHONE_TASKBAR_HEIGHT_PX + 10}px);
   overflow-y: auto;
   bottom: ${PHONE_TASKBAR_HEIGHT_PX}px;
 }
@@ -472,9 +493,18 @@ export function installResponsiveShellController(wm: WindowManagerInterface): vo
   installTextSelectionController();
   installTextContextMenu();
 
+  const readViewportSize = (): { vw: number; vh: number } => {
+    const innerW = window.innerWidth || 0;
+    const clientW = document.documentElement ? document.documentElement.clientWidth || 0 : 0;
+    const innerH = window.innerHeight || 0;
+    const clientH = document.documentElement ? document.documentElement.clientHeight || 0 : 0;
+    const vw = innerW > 0 && clientW > 0 ? Math.min(innerW, clientW) : innerW || clientW || 800;
+    const vh = innerH > 0 && clientH > 0 ? Math.min(innerH, clientH) : innerH || clientH || 600;
+    return { vw, vh };
+  };
+
   const applyViewportLayout = () => {
-    const vw = window.innerWidth || 800;
-    const vh = window.innerHeight || 600;
+    const { vw, vh } = readViewportSize();
     const nextMode = classifyLayoutMode(vw, vh);
     currentLayoutMode = nextMode;
     if (document.documentElement && typeof document.documentElement.setAttribute === 'function') {
@@ -489,8 +519,7 @@ export function installResponsiveShellController(wm: WindowManagerInterface): vo
   const origOpenWindow = wm.openWindow.bind(wm);
   wm.openWindow = config => {
     const win = origOpenWindow(config);
-    const vw = window.innerWidth || 800;
-    const vh = window.innerHeight || 600;
+    const { vw, vh } = readViewportSize();
     if (classifyLayoutMode(vw, vh) === 'phone') {
       adaptWindowForViewport(win, 'phone', vw, vh);
     }
